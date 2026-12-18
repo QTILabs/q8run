@@ -27,6 +27,8 @@ export function ssoErrorMessage(code: string | null): string | null {
       return "Single sign-on was cancelled.";
     case "conflict":
       return "This sign-in identity or email already belongs to another account. Sign in with your password, then link single sign-on from the flow list.";
+    case "not_provisioned":
+      return "Your account is not provisioned for single sign-on. Ask a workspace owner for an invite link.";
     case "failed":
       return "Single sign-on failed. Please try again.";
     default:

@@ -622,6 +622,7 @@ async fn switch_workspace_for_flow(
 struct ProvidersResponse {
     oidc_enabled: bool,
     local_enabled: bool,
+    oidc_only: bool,
     oidc_button_label: Option<String>,
 }
 
@@ -642,6 +643,7 @@ async fn oidc_providers(State(state): State<Arc<AppState>>) -> Json<ProvidersRes
     Json(ProvidersResponse {
         oidc_enabled: mode.is_some(),
         local_enabled: !mode.as_ref().is_some_and(|mode| mode.only),
+        oidc_only: mode.as_ref().is_some_and(|mode| mode.only),
         oidc_button_label: mode.map(|mode| mode.button_label),
     })
 }
@@ -725,6 +727,8 @@ async fn oidc_callback(
         Err(error) => {
             let code = if error.status == axum::http::StatusCode::CONFLICT {
                 "conflict"
+            } else if error.status == axum::http::StatusCode::FORBIDDEN {
+                "not_provisioned"
             } else if provider_denied {
                 "denied"
             } else {
@@ -805,7 +809,9 @@ async fn oidc_callback_inner(
             .exchange(code, &attempt.nonce, &attempt.pkce_verifier)
             .await
             .map_err(|_| ApiError::unauthorized("OIDC authentication failed"))?;
-        let user = resolve_oidc_login_user(state, &identity).await?;
+        let allow_create = provider.auto_provision()
+            || invite_allows_sign_up(state, &attempt.return_to, &identity.email).await?;
+        let user = resolve_oidc_login_user(state, &identity, allow_create).await?;
         record_groups(state, &identity).await?;
         state
             .workspaces
@@ -845,9 +851,36 @@ async fn authenticated_link_user(
     }
 }
 
+/// True when `return_to` is a live invite link addressed to this email (or to anyone).
+async fn invite_allows_sign_up(
+    state: &AppState,
+    return_to: &str,
+    email: &str,
+) -> Result<bool, ApiError> {
+    let Some(token) = return_to.strip_prefix("/invite/") else {
+        return Ok(false);
+    };
+    if !crate::workspace::is_invite_token(token) {
+        return Ok(false);
+    }
+    let preview = state
+        .workspaces
+        .get_invite_preview(
+            &crate::workspace::invite_token_hash(token),
+            chrono::Utc::now(),
+        )
+        .await?;
+    Ok(preview.is_some_and(|preview| {
+        preview
+            .invited_email
+            .is_none_or(|invited| invited.eq_ignore_ascii_case(email))
+    }))
+}
+
 async fn resolve_oidc_login_user(
     state: &AppState,
     identity: &crate::oidc::OidcIdentity,
+    allow_create: bool,
 ) -> Result<UserRecord, ApiError> {
     if let Some(user) = state
         .user_storage
@@ -855,6 +888,10 @@ async fn resolve_oidc_login_user(
         .await?
     {
         return Ok(user);
+    }
+
+    if !allow_create {
+        return Err(ApiError::forbidden("OIDC account is not provisioned"));
     }
 
     if state

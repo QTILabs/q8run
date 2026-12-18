@@ -23,10 +23,13 @@ config:
   trustedProxies: ""
   egressPolicy: strict
   egressAllow: "" # in-cluster targets (hosts/IPs/CIDRs) must be listed here
+  resonateUrl: "" # default: in-chart Resonate service when resonate.enabled
+  duckleUrl: "" # default server URL for Duckle nodes (Z8_DUCKLE_URL)
 
 oidc:
   enabled: false
   issuer: ""
+  autoProvision: true # false: only existing/linked identities or valid invite links may sign in
   clientId: "" # client secret comes from existingSecret (Z8_OIDC_CLIENT_SECRET)
   only: false # disable local password login/registration (no break-glass; unset to recover)
   buttonLabel: "" # login button text (default "Continue with single sign-on")

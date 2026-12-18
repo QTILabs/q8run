@@ -316,7 +316,7 @@ pub(crate) fn is_invite_token(token: &str) -> bool {
     })
 }
 
-fn invite_token_hash(token: &str) -> String {
+pub(crate) fn invite_token_hash(token: &str) -> String {
     use sha2::{Digest, Sha256};
     hex::encode(Sha256::digest(token.as_bytes()))
 }

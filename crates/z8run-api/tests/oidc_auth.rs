@@ -424,7 +424,7 @@ async fn oidc_sign_in_scenarios() {
         (r.status, &r.body),
         (
             StatusCode::OK,
-            &json!({"oidc_enabled": false, "local_enabled": true, "oidc_button_label": null})
+            &json!({"oidc_enabled": false, "local_enabled": true, "oidc_only": false, "oidc_button_label": null})
         )
     );
     assert_eq!(
@@ -486,6 +486,7 @@ async fn oidc_sign_in_scenarios() {
         json!({
             "oidc_enabled": true,
             "local_enabled": true,
+            "oidc_only": false,
             "oidc_button_label": "Continue with single sign-on",
         })
     );
@@ -836,6 +837,7 @@ async fn oidc_sign_in_scenarios() {
         json!({
             "oidc_enabled": true,
             "local_enabled": false,
+            "oidc_only": true,
             "oidc_button_label": "Sign in with Keycloak",
         })
     );
@@ -863,4 +865,74 @@ async fn oidc_sign_in_scenarios() {
         .await,
         "/",
     );
+
+    // --- Auto-provisioning off: only known identities or invites may sign in ---
+    drop(app);
+    std::env::set_var("Z8_OIDC_AUTO_PROVISION", "false");
+    let provider = OidcProvider::discover(OidcConfig::from_env().unwrap().unwrap())
+        .await
+        .expect("discover mock provider");
+    Arc::get_mut(&mut state)
+        .expect("router dropped, so the AppState has a single owner")
+        .oidc = Some(Arc::new(provider));
+    let app = build_router(Arc::clone(&state));
+
+    let stranger = Identity::new("sub-stranger", "stranger@idp.example");
+    assert_denied(
+        &login(&app, &mock, "/", &stranger).await,
+        "/login?sso_error=not_provisioned",
+    );
+    assert!(!state
+        .user_storage
+        .email_exists_case_insensitive("stranger@idp.example")
+        .await
+        .unwrap());
+
+    // A live invite link lets the new identity be created.
+    let owner = assert_signed_in(
+        &login(
+            &app,
+            &mock,
+            "/",
+            &Identity::new("sub-only", "only@idp.example"),
+        )
+        .await,
+        "/",
+    );
+    let workspaces = get(&app, "/api/v1/workspaces", &[session_cookie(&owner)]).await;
+    let ws = workspaces.body["workspaces"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let invite = call(
+        &app,
+        base_request(
+            "POST",
+            &format!("/api/v1/workspaces/{ws}/invites"),
+            &[session_cookie(&owner)],
+        )
+        .header("origin", BASE)
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"role": "editor"}).to_string()))
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
+    let invite_url = invite.body["url"].as_str().unwrap();
+    let invite_url = invite_url
+        .strip_prefix(BASE)
+        .unwrap_or(invite_url)
+        .to_owned();
+    assert_signed_in(
+        &login(&app, &mock, &invite_url, &stranger).await,
+        &invite_url,
+    );
+    assert!(state
+        .user_storage
+        .email_exists_case_insensitive("stranger@idp.example")
+        .await
+        .unwrap());
+
+    // An identity provisioned earlier still signs in.
+    assert_signed_in(&login(&app, &mock, "/", &stranger).await, "/");
 }

@@ -30,7 +30,9 @@
         "trustProxy": { "type": "boolean" },
         "trustedProxies": { "type": "string" },
         "egressPolicy": { "type": "string" },
-        "egressAllow": { "type": "string" }
+        "egressAllow": { "type": "string" },
+        "resonateUrl": { "type": "string" },
+        "duckleUrl": { "type": "string" }
       }
     },
     "oidc": {
@@ -40,6 +42,7 @@
         "issuer": { "type": "string" },
         "clientId": { "type": "string" },
         "only": { "type": "boolean" },
+        "autoProvision": { "type": "boolean" },
         "buttonLabel": { "type": "string", "maxLength": 64 },
         "scopes": { "type": "string" },
         "groupsClaim": { "type": "string", "maxLength": 64 }

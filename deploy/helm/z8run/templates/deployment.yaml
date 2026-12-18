@@ -95,8 +95,16 @@ spec:
             - name: Z8_EGRESS_POLICY
               value: {{ . | quote }}
             {{- end }}
-            {{- with .Values.config.egressAllow }}
+            {{- with include "z8run.egressAllow" . }}
             - name: Z8_EGRESS_ALLOW
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with include "z8run.resonateUrl" . }}
+            - name: Z8_RESONATE_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.duckleUrl }}
+            - name: Z8_DUCKLE_URL
               value: {{ . | quote }}
             {{- end }}
             - name: Z8_SCRIPTS_ENABLED
@@ -116,6 +124,8 @@ spec:
               value: {{ .Values.oidc.clientId | quote }}
             - name: Z8_OIDC_REDIRECT_URI
               value: {{ printf "%s/auth/oidc/callback" (trimSuffix "/" .Values.config.publicBaseUrl) | quote }}
+            - name: Z8_OIDC_AUTO_PROVISION
+              value: {{ .Values.oidc.autoProvision | quote }}
             {{- if .Values.oidc.only }}
             - name: Z8_OIDC_ONLY
               value: "true"
