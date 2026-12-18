@@ -2157,7 +2157,9 @@ function SmartConfigField({
         <option value="none">None</option>
         <option value="bearer">Bearer Token</option>
         <option value="basic">Basic Auth</option>
-        <option value="hmac">HMAC Signature</option>
+        <option value="hmac">
+          HMAC-SHA256 (body only, no replay protection)
+        </option>
         <option value="hmac-sha256-replay">
           HMAC-SHA256 with replay protection
         </option>
@@ -2176,7 +2178,7 @@ function SmartConfigField({
     const placeholders: Record<string, string> = {
       bearer: "Bearer token (e.g. sk-abc123...)",
       basic: "username:password",
-      hmac: "HMAC secret key",
+      hmac: "HMAC-SHA256 secret key",
       "hmac-sha256-replay": "HMAC-SHA256 secret key",
     };
     return (
