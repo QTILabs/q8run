@@ -7,3 +7,8 @@ Keep current, source-backed behavior here; do not put proposals or wire contract
 - a clear separation between verified current behavior and any proposed future behavior.
 
 Recheck source anchors when behavior changes. Record proposals in `docs/decisions/` or `docs/integration/` instead.
+
+## Pages
+
+- [Plugin runtime](PLUGIN_RUNTIME.md)
+- [Shared PostgreSQL with CloudNativePG](SHARED_POSTGRES.md)
