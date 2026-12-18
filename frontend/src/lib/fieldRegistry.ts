@@ -759,7 +759,11 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
       { value: "none", label: "None" },
       { value: "bearer", label: "Bearer Token" },
       { value: "basic", label: "Basic Auth" },
-      { value: "hmac", label: "HMAC Signature" },
+      { value: "hmac", label: "HMAC-SHA256 (body only, no replay protection)" },
+      {
+        value: "hmac-sha256-replay",
+        label: "HMAC-SHA256 with replay protection",
+      },
     ],
   },
   "webhook-trigger:responseMode": {
@@ -849,6 +853,56 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     unit: "ms",
   },
   "mcp:timeoutMs": {
+    type: "number-unit",
+    defaultValue: 30_000,
+    min: 1,
+    max: 300_000,
+    step: 1_000,
+    unit: "ms",
+  },
+  // ─── Resonate ───────────────────────────────────────────────────
+  "resonate:action": {
+    type: "select",
+    defaultValue: "invoke",
+    options: [
+      { value: "invoke", label: "Invoke" },
+      { value: "resolve", label: "Resolve" },
+    ],
+  },
+  "resonate:serverUrl": {
+    type: "text",
+    placeholder: "http://resonate:8001",
+    mono: true,
+  },
+  "resonate:bearerToken": {
+    type: "vault",
+    vaultOnly: true,
+    placeholder: "Select a workspace credential",
+    suggestedKeyName: "resonate-bearer-token",
+  },
+  "resonate:function": {
+    type: "text",
+    placeholder: "function-name",
+    mono: true,
+  },
+  "resonate:group": {
+    type: "text",
+    placeholder: "default",
+  },
+  "resonate:promiseId": {
+    type: "text",
+    placeholder: "z8/<workspace>/<flow>/<trace>/<node>",
+    mono: true,
+  },
+  "resonate:resolution": {
+    type: "select",
+    defaultValue: "resolved",
+    options: [
+      { value: "resolved", label: "Resolved" },
+      { value: "rejected", label: "Rejected" },
+    ],
+  },
+  "resonate:timeoutMs": {
     type: "number-unit",
     defaultValue: 30_000,
     min: 1,
