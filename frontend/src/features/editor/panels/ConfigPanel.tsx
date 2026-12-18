@@ -148,6 +148,34 @@ function renderRegistryField(
         </div>
       );
 
+    case "code-editor": {
+      const language: CodeLanguage = desc.language === "json" ? "json" : "text";
+      const editor = (
+        <CodeEditor
+          code={
+            typeof value === "string"
+              ? value
+              : JSON.stringify(value ?? {}, null, 2)
+          }
+          language={language}
+          onCodeChange={onChange}
+          onLanguageChange={() => {}}
+          placeholder={desc.placeholder}
+          minHeight={desc.rows ? `${desc.rows * 18}px` : "120px"}
+          maxHeight={desc.rows ? `${desc.rows * 32}px` : "300px"}
+          availableLanguages={[language]}
+          ariaLabel={ariaLabel}
+        />
+      );
+      return desc.hint ? (
+        <div className="space-y-1">
+          {editor}
+          <div className="text-[9px] text-slate-500">{desc.hint}</div>
+        </div>
+      ) : (
+        editor
+      );
+    }
     case "textarea": {
       const inner = (
         <textarea
@@ -279,9 +307,11 @@ function SmartConfigField({
             : "MCP timeout in milliseconds"
         : nodeType === "resonate"
           ? `Resonate ${humanizeKey(fieldKey).toLowerCase()}`
-          : nodeType === "webhook-trigger"
-            ? `Webhook ${humanizeKey(fieldKey).toLowerCase()}`
-            : undefined;
+          : nodeType === "zen_decision"
+            ? `ZEN decision ${humanizeKey(fieldKey).toLowerCase()}`
+            : nodeType === "webhook-trigger"
+              ? `Webhook ${humanizeKey(fieldKey).toLowerCase()}`
+              : undefined;
 
   if (
     !COMPLEX_FIELDS.has(fieldKey) &&

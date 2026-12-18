@@ -911,6 +911,20 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     unit: "ms",
   },
 
+  // ─── ZEN Decision ────────────────────────────────────────────────
+  "zen_decision:decision": {
+    type: "code-editor",
+    language: "json",
+    rows: 12,
+    placeholder: "GoRules JDM decision JSON",
+    hint: "Validated with ZEN on save and execution. Maximum size: 256 KiB.",
+  },
+  "zen_decision:context": {
+    type: "code-editor",
+    language: "json",
+    rows: 6,
+    placeholder: "Optional JSON template; blank uses the incoming payload",
+  },
   // ─── Isolated Script ─────────────────────────────────────────────
   "script:timeoutMs": {
     type: "number-unit",
