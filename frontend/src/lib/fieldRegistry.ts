@@ -759,7 +759,7 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
       { value: "none", label: "None" },
       { value: "bearer", label: "Bearer Token" },
       { value: "basic", label: "Basic Auth" },
-      { value: "hmac", label: "HMAC Signature" },
+      { value: "hmac", label: "HMAC-SHA256 (body only, no replay protection)" },
       {
         value: "hmac-sha256-replay",
         label: "HMAC-SHA256 with replay protection",
