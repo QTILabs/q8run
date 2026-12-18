@@ -95,4 +95,13 @@ describe("replay-protected webhook auth form", () => {
     expect(markup).toContain("HMAC-SHA256 secret key");
     expect(markup).toContain('aria-label="Webhook auth token"');
   });
+
+  it("labels the legacy HMAC mode as body-only so it is not mistaken for replay protection", () => {
+    const markup = renderConfigPanel("webhook-trigger", { authType: "hmac" });
+
+    expect(markup).toContain("HMAC-SHA256 (body only, no replay protection)");
+    expect(markup).toContain("HMAC-SHA256 with replay protection");
+    expect(markup).toContain("HMAC-SHA256 secret key");
+    expect(markup).not.toContain("X-Z8-Nonce");
+  });
 });
