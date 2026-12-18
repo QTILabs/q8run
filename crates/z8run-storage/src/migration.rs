@@ -2226,6 +2226,32 @@ async fn apply_sqlite_v17(pool: &sqlx::SqlitePool) -> Result<(), StorageError> {
     outcome
 }
 
+/// PostgreSQL V19: approved WASM plugin store for cluster mode.
+pub const PG_MIGRATION_V19: &str = r#"
+CREATE TABLE plugins (
+    name TEXT PRIMARY KEY,
+    manifest_toml TEXT NOT NULL,
+    wasm_file TEXT NOT NULL,
+    wasm BYTEA NOT NULL,
+    manifest_sha256 TEXT NOT NULL,
+    wasm_sha256 TEXT NOT NULL,
+    installed_at TIMESTAMPTZ NOT NULL
+);
+"#;
+
+/// SQLite V19: schema parity only; cluster mode requires PostgreSQL.
+pub const SQLITE_MIGRATION_V19: &str = r#"
+CREATE TABLE plugins (
+    name TEXT PRIMARY KEY,
+    manifest_toml TEXT NOT NULL,
+    wasm_file TEXT NOT NULL,
+    wasm BLOB NOT NULL,
+    manifest_sha256 TEXT NOT NULL,
+    wasm_sha256 TEXT NOT NULL,
+    installed_at TEXT NOT NULL
+);
+"#;
+
 const PG_V18_LOCK: i64 = 0x7a38_7275_6e12;
 
 async fn apply_pg_v18(pool: &sqlx::PgPool) -> Result<(), StorageError> {
@@ -2282,6 +2308,75 @@ async fn apply_sqlite_v18(pool: &sqlx::SqlitePool) -> Result<(), StorageError> {
         }
         let now = chrono::Utc::now().to_rfc3339();
         sqlx::query("INSERT INTO schema_migrations (version, applied_at) VALUES (18, ?1)")
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("COMMIT").execute(&mut *conn).await?;
+        Ok(())
+    }
+    .await;
+    if outcome.is_err() && sqlx::query("ROLLBACK").execute(&mut *conn).await.is_err() {
+        conn.close_on_drop();
+    }
+    outcome
+}
+
+const PG_V19_LOCK: i64 = 0x7a38_7275_6e13;
+
+async fn apply_pg_v19(pool: &sqlx::PgPool) -> Result<(), StorageError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(PG_V19_LOCK)
+        .execute(&mut *tx)
+        .await?;
+    let applied: Option<(i32,)> =
+        sqlx::query_as("SELECT version FROM schema_migrations WHERE version = 19")
+            .fetch_optional(&mut *tx)
+            .await?;
+    if applied.is_some() {
+        tx.rollback().await?;
+        return Ok(());
+    }
+    for stmt in &split_statements(PG_MIGRATION_V19) {
+        sqlx::query(migration_statement(stmt))
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| StorageError::Migration(format!("V19 failed: {error}")))?;
+    }
+    sqlx::query("INSERT INTO schema_migrations (version, applied_at) VALUES (19, NOW())")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn apply_sqlite_v19(pool: &sqlx::SqlitePool) -> Result<(), StorageError> {
+    let mut conn = pool.acquire().await?;
+    let applied: Option<(i64,)> =
+        sqlx::query_as("SELECT version FROM schema_migrations WHERE version = 19")
+            .fetch_optional(&mut *conn)
+            .await?;
+    if applied.is_some() {
+        return Ok(());
+    }
+    sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+    let outcome: Result<(), StorageError> = async {
+        let applied: Option<(i64,)> =
+            sqlx::query_as("SELECT version FROM schema_migrations WHERE version = 19")
+                .fetch_optional(&mut *conn)
+                .await?;
+        if applied.is_some() {
+            sqlx::query("ROLLBACK").execute(&mut *conn).await?;
+            return Ok(());
+        }
+        for stmt in &split_statements(SQLITE_MIGRATION_V19) {
+            sqlx::query(migration_statement(stmt))
+                .execute(&mut *conn)
+                .await
+                .map_err(|error| StorageError::Migration(format!("V19 failed: {error}")))?;
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        sqlx::query("INSERT INTO schema_migrations (version, applied_at) VALUES (19, ?1)")
             .bind(now)
             .execute(&mut *conn)
             .await?;
@@ -2624,6 +2719,7 @@ pub async fn run_pg_migrations(pool: &sqlx::PgPool) -> Result<(), StorageError> 
     apply_pg_v16(pool).await?;
     apply_pg_v17(pool).await?;
     apply_pg_v18(pool).await?;
+    apply_pg_v19(pool).await?;
 
     Ok(())
 }
@@ -2788,6 +2884,7 @@ pub async fn run_sqlite_migrations(pool: &sqlx::SqlitePool) -> Result<(), Storag
     apply_sqlite_v16(pool).await?;
     apply_sqlite_v17(pool).await?;
     apply_sqlite_v18(pool).await?;
+    apply_sqlite_v19(pool).await?;
 
     Ok(())
 }
@@ -2809,7 +2906,7 @@ mod integration_schema_tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(version, 18);
+        assert_eq!(version, 19);
 
         for table in [
             "integration_accounts",
