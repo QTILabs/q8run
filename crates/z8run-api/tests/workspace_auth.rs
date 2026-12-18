@@ -66,6 +66,8 @@ async fn test_app() -> (Router, Arc<AppState>, sqlx::SqlitePool) {
         0,
     ));
     z8run_core::nodes::register_builtin_nodes(&state.engine).await;
+    // Manual starts enqueue flow jobs; production runs these workers from the CLI.
+    let _ = z8run_api::flow_jobs::spawn_workers(Arc::clone(&state));
     (build_router(Arc::clone(&state)), state, pool)
 }
 
