@@ -4,6 +4,7 @@ use crate::configure_fields;
 use crate::egress::{EgressClient, EgressError};
 use crate::engine::NodeExecutor;
 use crate::error::{Z8Error, Z8Result};
+use crate::mcp::{McpError, McpTarget};
 use crate::message::FlowMessage;
 use crate::node_factory;
 use crate::utils::node_helpers::{
@@ -54,6 +55,23 @@ pub fn validate_duckle_config(config: &Value) -> Result<(), String> {
     {
         return Err("Duckle params must be a JSON object".into());
     }
+    match config
+        .get("transport")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+    {
+        "" | "http" => {}
+        "mcp" => {
+            if config
+                .get("params")
+                .and_then(Value::as_object)
+                .is_some_and(|params| !params.is_empty())
+            {
+                return Err("Duckle params are not supported by the MCP run_pipeline tool".into());
+            }
+        }
+        _ => return Err("Duckle transport must be http or mcp".into()),
+    }
     if let Some(timeout_ms) = config.get("timeoutMs") {
         validate_timeout(
             timeout_ms
@@ -71,6 +89,26 @@ pub struct DuckleNode {
     file: String,
     params: Value,
     timeout_ms: u64,
+    /// `http` (`POST /api/run`) or `mcp` (`run_pipeline` on `/api/mcp`).
+    transport: String,
+}
+
+fn indeterminate_output(msg: &FlowMessage) -> Vec<FlowMessage> {
+    error_output_with_context(
+        msg,
+        "Duckle request timed out; the remote run may still be active",
+        json!({ "state": "indeterminate" }),
+    )
+}
+
+/// True when a `vault:` reference survived resolution, i.e. the workspace has no such key.
+fn has_unresolved_vault_ref(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.starts_with("vault:"),
+        Value::Array(items) => items.iter().any(has_unresolved_vault_ref),
+        Value::Object(map) => map.values().any(has_unresolved_vault_ref),
+        _ => false,
+    }
 }
 
 #[derive(Debug)]
@@ -81,6 +119,9 @@ enum DuckleCallError {
 
 impl DuckleNode {
     async fn run(&self, client: &EgressClient, msg: FlowMessage) -> Vec<FlowMessage> {
+        if self.transport == "mcp" {
+            return self.run_mcp(client, msg).await;
+        }
         let params = match resolve_template_value(&self.params, &msg.payload) {
             Value::Object(params) => Value::Object(params),
             _ => {
@@ -91,13 +132,16 @@ impl DuckleNode {
                 );
             }
         };
+        if has_unresolved_vault_ref(&params) {
+            return error_output_with_context(
+                &msg,
+                "Duckle params reference a missing workspace vault credential",
+                json!({}),
+            );
+        }
         let timeout = Duration::from_millis(self.timeout_ms);
         match tokio::time::timeout(timeout, self.call(client, params, timeout)).await {
-            Err(_) | Ok(Err(DuckleCallError::Timeout)) => error_output_with_context(
-                &msg,
-                "Duckle request timed out; the remote run may still be active",
-                json!({ "state": "indeterminate" }),
-            ),
+            Err(_) | Ok(Err(DuckleCallError::Timeout)) => indeterminate_output(&msg),
             Ok(Err(DuckleCallError::Failure(error))) => {
                 error_output_with_context(&msg, &error, json!({}))
             }
@@ -116,6 +160,29 @@ impl DuckleNode {
                     });
                 error_output_with_context(&msg, &error, response)
             }
+        }
+    }
+
+    async fn run_mcp(&self, client: &EgressClient, msg: FlowMessage) -> Vec<FlowMessage> {
+        let timeout = Duration::from_millis(self.timeout_ms);
+        let target = McpTarget {
+            url: format!("{}/api/mcp", self.server_url.trim_end_matches('/')),
+            bearer_token: Some(self.bearer_token.clone()),
+            timeout,
+        };
+        let call = crate::mcp::call_tool(
+            client,
+            &target,
+            "run_pipeline",
+            json!({ "path": self.file }),
+        );
+        match tokio::time::timeout(timeout, call).await {
+            Err(_) | Ok(Err(McpError::Timeout)) => indeterminate_output(&msg),
+            Ok(Err(error)) => error_output_with_context(&msg, &error.to_string(), json!({})),
+            Ok(Ok(result)) if result["isError"] == true => {
+                error_output_with_context(&msg, "Duckle MCP run_pipeline reported an error", result)
+            }
+            Ok(Ok(result)) => vec![msg.derive(msg.source_node, "output", result)],
         }
     }
 
@@ -181,7 +248,11 @@ impl NodeExecutor for DuckleNode {
             "file" => file: str,
             "params" => params: value,
             "timeoutMs" => timeout_ms: u64,
+            "transport" => transport: str,
         );
+        if self.transport.is_empty() {
+            self.transport = "http".into();
+        }
         self.server_url = server_url_or_env(&self.server_url, DUCKLE_URL_ENV);
         self.file = self.file.trim().to_string();
         if config
@@ -306,7 +377,8 @@ node_factory!(DuckleNodeFactory, DuckleNode, "duckle", {
     bearer_token: String::new(),
     file: String::new(),
     params: json!({}),
-    timeout_ms: DEFAULT_TIMEOUT_MS
+    timeout_ms: DEFAULT_TIMEOUT_MS,
+    transport: "http".to_string()
 });
 
 #[cfg(test)]
@@ -324,6 +396,7 @@ mod tests {
             file: "pipelines/orders_etl.json".into(),
             params: json!({ "month": "{payload.month}", "limit": "{payload.limit}" }),
             timeout_ms,
+            transport: "http".into(),
         }
     }
 
@@ -517,6 +590,101 @@ mod tests {
         config = valid.clone();
         config["timeoutMs"] = json!(MAX_TIMEOUT_MS + 1);
         assert!(validate_duckle_config(&config).is_err());
+    }
+
+    fn mcp_node(port: u16, timeout_ms: u64) -> DuckleNode {
+        let mut duckle = node(port, timeout_ms);
+        duckle.transport = "mcp".into();
+        duckle.params = json!({});
+        duckle
+    }
+
+    fn mcp_server(result: Value) -> impl Fn(&crate::mcp::tests::Req) -> Option<String> {
+        use crate::mcp::tests::{accepted, init_ok, json_ok};
+        move |req| match req.rpc_method() {
+            "initialize" => Some(init_ok(req, "2025-06-18", "s")),
+            "notifications/initialized" => Some(accepted()),
+            "tools/call" => Some(json_ok(req.id(), result.clone(), "")),
+            _ => Some(http("200 OK", "text/plain", "", "")),
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_transport_calls_run_pipeline_with_bearer_and_routes_result() {
+        let result = json!({ "content": [{ "type": "text", "text": "done" }] });
+        let (port, log) = mock(mcp_server(result.clone())).await;
+        let mut duckle = mcp_node(port, 5000);
+        duckle.file = "pipelines/x.json".into();
+        let output = duckle.run(&client(4096), msg()).await;
+
+        assert_eq!(output[0].source_port, "output");
+        assert_eq!(output[0].payload, result);
+        let log = log.lock().unwrap();
+        let call = log.iter().find(|r| r.rpc_method() == "tools/call").unwrap();
+        assert_eq!(call.target, "/api/mcp");
+        assert_eq!(
+            call.body["params"],
+            json!({ "name": "run_pipeline", "arguments": { "path": "pipelines/x.json" } })
+        );
+        assert_eq!(
+            call.headers.get("authorization").map(String::as_str),
+            Some("Bearer duckle-test-token")
+        );
+    }
+
+    #[tokio::test]
+    async fn mcp_tool_error_goes_to_error_port() {
+        let result = json!({ "content": [{ "type": "text", "text": "boom" }], "isError": true });
+        let (port, _) = mock(mcp_server(result)).await;
+        let output = mcp_node(port, 5000).run(&client(4096), msg()).await;
+
+        assert_eq!(output[0].source_port, "error");
+        assert_eq!(
+            output[0].payload["error"],
+            "Duckle MCP run_pipeline reported an error"
+        );
+    }
+
+    #[tokio::test]
+    async fn mcp_timeout_is_marked_indeterminate() {
+        let (port, _) = mock(|_| None).await;
+        let output = mcp_node(port, 25).run(&client(4096), msg()).await;
+
+        assert_eq!(output[0].source_port, "error");
+        assert_eq!(output[0].payload["state"], "indeterminate");
+    }
+
+    #[test]
+    fn transport_is_validated_and_mcp_rejects_params() {
+        let valid = json!({
+            "serverUrl": "https://duckle.internal",
+            "bearerToken": "vault:duckle-operator",
+            "file": "pipelines/orders_etl.json",
+            "params": {},
+            "transport": "mcp"
+        });
+        assert!(validate_duckle_config(&valid).is_ok());
+        let mut config = valid.clone();
+        config["params"] = json!({ "month": "x" });
+        assert!(validate_duckle_config(&config).is_err());
+        config = valid.clone();
+        config["transport"] = json!("grpc");
+        assert!(validate_duckle_config(&config).is_err());
+    }
+
+    #[tokio::test]
+    async fn unresolved_vault_param_fails_closed_without_a_request() {
+        let (port, log) = mock(|_| Some(http("200 OK", "application/json", "", "{}"))).await;
+        let mut duckle = node(port, 5000);
+        duckle.params = json!({ "nested": { "secret": "vault:missing" } });
+        let output = duckle.run(&client(1024), msg()).await;
+
+        assert_eq!(output[0].source_port, "error");
+        assert_eq!(
+            output[0].payload["error"],
+            "Duckle params reference a missing workspace vault credential"
+        );
+        assert!(log.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

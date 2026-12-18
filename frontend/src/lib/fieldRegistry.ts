@@ -884,7 +884,15 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     language: "json",
     rows: 8,
     placeholder: "{}",
-    hint: "Values support {payload.path} templates.",
+    hint: "Values support {payload.path} templates. Use vault:<key> values to pass workspace secrets.",
+  },
+  "duckle:transport": {
+    type: "select",
+    defaultValue: "http",
+    options: [
+      { value: "http", label: "REST POST /api/run" },
+      { value: "mcp", label: "MCP run_pipeline (/api/mcp)" },
+    ],
   },
   "duckle:timeoutMs": {
     type: "number-unit",

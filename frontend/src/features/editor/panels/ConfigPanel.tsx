@@ -2912,6 +2912,13 @@ export function ConfigPanel() {
                   if (hiddenFields.includes(key)) return null;
                 }
 
+                if (
+                  nodeType === "duckle" &&
+                  config.transport === "mcp" &&
+                  key === "params"
+                ) {
+                  return null;
+                }
                 if (nodeType === "mcp" && key === "arguments") return null;
                 if (
                   nodeType === "openapi" &&
