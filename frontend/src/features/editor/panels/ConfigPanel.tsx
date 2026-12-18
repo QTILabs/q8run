@@ -2158,7 +2158,9 @@ function SmartConfigField({
         <option value="bearer">Bearer Token</option>
         <option value="basic">Basic Auth</option>
         <option value="hmac">HMAC Signature</option>
-        <option value="hmac-sha256-replay">HMAC-SHA256 with replay protection</option>
+        <option value="hmac-sha256-replay">
+          HMAC-SHA256 with replay protection
+        </option>
       </select>
     );
   }
@@ -2915,11 +2917,24 @@ export function ConfigPanel() {
                       key === "authType" &&
                       value === "hmac-sha256-replay" && (
                         <div className="mt-1.5 text-[9px] leading-relaxed text-slate-500">
-                          Send <span className="font-mono text-slate-400">X-Z8-Timestamp</span>,{" "}
-                          <span className="font-mono text-slate-400">X-Z8-Nonce</span>, and{" "}
-                          <span className="font-mono text-slate-400">X-Z8-Signature</span>. Sign{" "}
-                          <span className="font-mono text-slate-400">timestamp + newline + nonce + newline + raw body</span>{" "}
-                          with HMAC-SHA256. Timestamps are valid within ±5 minutes.
+                          Send{" "}
+                          <span className="font-mono text-slate-400">
+                            X-Z8-Timestamp
+                          </span>
+                          ,{" "}
+                          <span className="font-mono text-slate-400">
+                            X-Z8-Nonce
+                          </span>
+                          , and{" "}
+                          <span className="font-mono text-slate-400">
+                            X-Z8-Signature
+                          </span>
+                          . Sign{" "}
+                          <span className="font-mono text-slate-400">
+                            timestamp + newline + nonce + newline + raw body
+                          </span>{" "}
+                          with HMAC-SHA256. Timestamps are valid within ±5
+                          minutes.
                         </div>
                       )}
                   </div>

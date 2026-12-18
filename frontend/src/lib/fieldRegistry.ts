@@ -760,7 +760,10 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
       { value: "bearer", label: "Bearer Token" },
       { value: "basic", label: "Basic Auth" },
       { value: "hmac", label: "HMAC Signature" },
-      { value: "hmac-sha256-replay", label: "HMAC-SHA256 with replay protection" },
+      {
+        value: "hmac-sha256-replay",
+        label: "HMAC-SHA256 with replay protection",
+      },
     ],
   },
   "webhook-trigger:responseMode": {
