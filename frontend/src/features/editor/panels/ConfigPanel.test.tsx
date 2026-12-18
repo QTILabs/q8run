@@ -1,22 +1,23 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
 import { ConfigPanel } from "@/features/editor/panels/ConfigPanel";
-import {
-  NODE_DEFINITIONS,
-  createNodeData,
-} from "@/lib/nodeDefinitions";
+import { NODE_DEFINITIONS, createNodeData } from "@/lib/nodeDefinitions";
 import { useFlowStore } from "@/stores/flowStore";
 import { useUIStore } from "@/stores/uiStore";
 import type { Z8NodeData } from "@/types/flow";
 import type { Node } from "@xyflow/react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it } from "vitest";
 
 const initialFlowState = useFlowStore.getState();
 const initialUIState = useUIStore.getState();
+const flowInitialSnapshot = { ...useFlowStore.getInitialState() };
+const uiInitialSnapshot = { ...useUIStore.getInitialState() };
 
 afterEach(() => {
   useFlowStore.setState(initialFlowState, true);
   useUIStore.setState(initialUIState, true);
+  Object.assign(useFlowStore.getInitialState(), flowInitialSnapshot);
+  Object.assign(useUIStore.getInitialState(), uiInitialSnapshot);
 });
 
 function renderConfigPanel(
@@ -40,6 +41,9 @@ function renderConfigPanel(
   useFlowStore.setState({ nodes: [node] });
   useUIStore.setState({ configPanelOpen: true, selectedNodeId: id });
 
+  // Zustand's server snapshot reads the initial state object, so seed it too.
+  Object.assign(useFlowStore.getInitialState(), useFlowStore.getState());
+  Object.assign(useUIStore.getInitialState(), useUIStore.getState());
   return renderToStaticMarkup(createElement(ConfigPanel));
 }
 
@@ -52,7 +56,9 @@ describe("Resonate config form", () => {
     expect(markup).toContain("Function");
     expect(markup).toContain("Group");
     expect(markup).toContain("Args");
-    expect(markup).toContain('aria-label="Resonate bearer token"');
+    expect(markup).toContain(
+      'aria-label="Resonate bearer token: select from vault"',
+    );
     expect(markup).toContain("Select credential...");
     expect(markup).not.toContain("Manual");
     expect(markup).not.toContain("Promise Id");
@@ -87,6 +93,6 @@ describe("replay-protected webhook auth form", () => {
       "timestamp + newline + nonce + newline + raw body",
     );
     expect(markup).toContain("HMAC-SHA256 secret key");
-    expect(markup).toContain('aria-label="Webhook authentication token"');
+    expect(markup).toContain('aria-label="Webhook auth token"');
   });
 });
