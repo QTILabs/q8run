@@ -330,6 +330,7 @@ async fn process_waiting_external_job(state: Arc<AppState>, worker_id: &str, job
     let call = checkpoint.suspended[index].clone();
     let now = Utc::now();
     let result = if wait.max_wait_at <= now {
+        abort_timed_out_run(&state, job.workspace_id, wait).await;
         Some(max_wait_result(wait))
     } else if wait.next_poll_at > now {
         None
@@ -340,7 +341,10 @@ async fn process_waiting_external_job(state: Arc<AppState>, worker_id: &str, job
             .await
         {
             Ok(result) if result.outcome != FlyteRunOutcome::Pending => Some(result),
-            Ok(_) | Err(_) if Utc::now() >= wait.max_wait_at => Some(max_wait_result(wait)),
+            Ok(_) | Err(_) if Utc::now() >= wait.max_wait_at => {
+                abort_timed_out_run(&state, job.workspace_id, wait).await;
+                Some(max_wait_result(wait))
+            }
             Ok(_) | Err(_) => {
                 update_next_poll(&mut checkpoint, index, wait, Utc::now());
                 defer_checkpoint(&state, worker_id, &job, &checkpoint).await;
@@ -402,6 +406,17 @@ async fn process_waiting_external_job(state: Arc<AppState>, worker_id: &str, job
         queue_resume(&state, worker_id, &job, &checkpoint).await;
     } else {
         defer_checkpoint(&state, worker_id, &job, &checkpoint).await;
+    }
+}
+
+/// Best-effort remote abort once max wait is exceeded; the local timeout result is unchanged.
+async fn abort_timed_out_run(state: &AppState, workspace_id: Uuid, wait: &FlyteWaitToken) {
+    if let Err(error) = state
+        .flyte2_gateway
+        .abort_run(workspace_id, &wait.run_id, "z8run max wait exceeded")
+        .await
+    {
+        tracing::warn!(%error, run_id = %wait.run_id, "Could not abort timed-out Flyte run");
     }
 }
 

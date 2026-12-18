@@ -1800,6 +1800,23 @@ impl FlowRepository for SqliteStorage {
         }
     }
 
+    async fn active_flyte_runs_in_flow(
+        &self,
+        workspace_id: Uuid,
+        flow_id: Uuid,
+    ) -> Result<Vec<FlyteRunRecord>, StorageError> {
+        let rows: Vec<SqliteFlyteRunRow> = sqlx::query_as(
+            "SELECT workspace_id, flow_id, trace_id, node_id, run_id, server_url, vault_key, org, project, domain, task_name, task_version, input_hash, status, phase, output_uri, poll_seconds, max_wait_at, created_at FROM flyte_runs WHERE workspace_id = ?1 AND flow_id = ?2 AND status IN ('creating', 'running')",
+        )
+        .bind(workspace_id.to_string())
+        .bind(flow_id.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(SqliteFlyteRunRow::into_record)
+            .collect()
+    }
+
     async fn flyte_run_in_workspace(
         &self,
         workspace_id: Uuid,

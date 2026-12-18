@@ -355,6 +355,57 @@ impl Flyte2Gateway for ApiFlyte2Gateway {
             .ok_or_else(|| "Flyte run not found in this workspace".to_string())?;
         self.get_details(workspace_id, &record).await
     }
+
+    async fn abort_run(
+        &self,
+        workspace_id: Uuid,
+        run_id: &str,
+        reason: &str,
+    ) -> Result<(), String> {
+        let record = self
+            .storage
+            .flyte_run_in_workspace(workspace_id, run_id)
+            .await
+            .map_err(|_| "Could not load Flyte run".to_string())?
+            .ok_or_else(|| "Flyte run not found in this workspace".to_string())?;
+        let token = self
+            .vault
+            .retrieve_in_workspace(workspace_id, &record.vault_key)
+            .await
+            .map_err(|_| "Flyte credential is unavailable in this workspace".to_string())?;
+        let url = rpc_url(&record.server_url, "AbortRun")?;
+        let body = json!({
+            "runId": {
+                "org": record.org,
+                "project": record.project,
+                "domain": record.domain,
+                "name": record.run_id,
+            },
+            "reason": reason,
+        });
+        let response = self
+            .client
+            .post(url.as_str())
+            .map_err(|error| error.to_string())?
+            .bearer_auth(token)
+            .timeout(RPC_TIMEOUT)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|error| {
+                format!(
+                    "Flyte AbortRun request failed: {}",
+                    egress::describe(&error)
+                )
+            })?;
+        if !response.status().is_success() {
+            return Err(format!(
+                "Flyte AbortRun returned HTTP {}",
+                response.status().as_u16()
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl ApiFlyte2Gateway {

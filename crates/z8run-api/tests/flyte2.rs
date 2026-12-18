@@ -13,13 +13,15 @@ use z8run_core::flow::Flow;
 use z8run_core::flyte2::{Flyte2CreateRequest, Flyte2Gateway, FlyteRunOutcome};
 use z8run_storage::credential_vault::{CredentialVault, SqliteCredentialVault};
 use z8run_storage::repository::{
-    personal_workspace_id, FlowRepository, UserRecord, UserRepository,
+    personal_workspace_id, FlowRepository, FlyteRunState, FlyteRunUpdate, NewFlyteRun, UserRecord,
+    UserRepository,
 };
 use z8run_storage::sqlite::SqliteStorage;
 
 #[derive(Clone)]
 struct FakeFlyte {
     create_status: StatusCode,
+    abort_status: StatusCode,
     create_calls: Arc<AtomicUsize>,
     detail_calls: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<(String, Value, String)>>>,
@@ -29,6 +31,7 @@ impl FakeFlyte {
     fn new(create_status: StatusCode) -> Self {
         Self {
             create_status,
+            abort_status: StatusCode::OK,
             create_calls: Arc::new(AtomicUsize::new(0)),
             detail_calls: Arc::new(AtomicUsize::new(0)),
             requests: Arc::new(Mutex::new(Vec::new())),
@@ -78,6 +81,15 @@ async fn get_run_details(
             }
         }
     }))
+}
+
+async fn abort_run(
+    State(fake): State<FakeFlyte>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    fake.record("AbortRun", &headers, body);
+    (fake.abort_status, Json(json!({})))
 }
 
 async fn setup() -> (
@@ -141,6 +153,7 @@ async fn start_fake_flyte(fake: FakeFlyte) -> (String, tokio::task::JoinHandle<(
             "/flyteidl2.workflow.RunService/GetRunDetails",
             post(get_run_details),
         )
+        .route("/flyteidl2.workflow.RunService/AbortRun", post(abort_run))
         .with_state(fake);
     let server = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
@@ -271,4 +284,207 @@ async fn ambiguous_create_run_is_reconciled_without_resubmission() {
     assert_eq!(fake.create_calls.load(Ordering::Relaxed), 1);
     assert_eq!(fake.detail_calls.load(Ordering::Relaxed), 1);
     server.abort();
+}
+
+fn new_run(workspace_id: Uuid, flow_id: Uuid, run_id: &str, server_url: &str) -> NewFlyteRun {
+    NewFlyteRun {
+        workspace_id,
+        flow_id,
+        trace_id: Uuid::now_v7(),
+        node_id: Uuid::now_v7(),
+        run_id: run_id.into(),
+        server_url: server_url.into(),
+        vault_key: "flyte-token".into(),
+        org: "acme".into(),
+        project: "analytics".into(),
+        domain: "development".into(),
+        task_name: "summarize".into(),
+        task_version: "v3".into(),
+        input_hash: "hash".into(),
+        poll_seconds: 5,
+        max_wait_at: chrono::Utc::now() + chrono::Duration::hours(1),
+        created_at: chrono::Utc::now(),
+    }
+}
+
+#[tokio::test]
+async fn abort_run_posts_the_run_identity_and_stays_workspace_scoped() {
+    let (storage, vault, workspace_id, flow, other_workspace_id) = setup().await;
+    let fake = FakeFlyte::new(StatusCode::OK);
+    let (server_url, server) = start_fake_flyte(fake.clone()).await;
+    let gateway = ApiFlyte2Gateway::with_client(
+        storage.clone(),
+        vault,
+        Arc::new(EgressClient::new_no_redirects(EgressPolicy::permissive())),
+    );
+    storage
+        .begin_flyte_run(new_run(workspace_id, flow.id, "z8-abort", &server_url))
+        .await
+        .unwrap();
+
+    gateway
+        .abort_run(workspace_id, "z8-abort", "because")
+        .await
+        .unwrap();
+    let requests = fake.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].0, "AbortRun");
+    assert_eq!(requests[0].2, "Bearer test-flyte-token");
+    assert_eq!(
+        requests[0].1,
+        json!({"runId":{"org":"acme","project":"analytics","domain":"development","name":"z8-abort"},"reason":"because"})
+    );
+
+    assert!(gateway
+        .abort_run(other_workspace_id, "z8-abort", "because")
+        .await
+        .is_err());
+    assert_eq!(
+        fake.requests.lock().unwrap().len(),
+        1,
+        "no request for another workspace"
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn stopping_a_flow_aborts_its_active_flyte_runs_best_effort() {
+    for (name, value) in [
+        ("Z8_EGRESS_ALLOW", "127.0.0.1"),
+        ("Z8_RATE_LIMIT_API", "0"),
+        ("Z8_RATE_LIMIT_AUTH", "0"),
+        ("Z8_RATE_LIMIT_HOOK", "0"),
+    ] {
+        std::env::set_var(name, value);
+    }
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let storage = Arc::new(SqliteStorage::from_pool(pool.clone()));
+    storage.migrate().await.unwrap();
+    let vault = Arc::new(SqliteCredentialVault::new(pool, "test-vault-secret"));
+    let state = Arc::new(z8run_api::state::AppState::new(
+        storage.clone(),
+        storage.clone(),
+        storage.clone(),
+        storage.clone(),
+        vault.clone(),
+        z8run_api::state::AppStateConfig {
+            jwt_secret: "flyte-stop-test-jwt-secret".into(),
+            port: 0,
+            cluster: None,
+        },
+    ));
+    let app = z8run_api::build_router(state);
+
+    let register = tower::ServiceExt::oneshot(
+        app.clone(),
+        axum::http::Request::builder()
+            .method("POST")
+            .uri("/auth/register")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(
+                json!({"email":"stop@example.com","username":"stopper","password":"password123"})
+                    .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(register.status(), StatusCode::OK);
+    let token = register
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|c| c.split(';').next())
+        .and_then(|kv| kv.strip_prefix("z8_session="))
+        .unwrap()
+        .to_string();
+    let body: Value = serde_json::from_slice(
+        &axum::body::to_bytes(register.into_body(), 1 << 20)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let user_id: Uuid = body["user"]["id"].as_str().unwrap().parse().unwrap();
+    let workspace_id = personal_workspace_id(user_id);
+    vault
+        .store_in_workspace(
+            workspace_id,
+            "flyte-token",
+            "test-flyte-token",
+            Some(user_id),
+        )
+        .await
+        .unwrap();
+
+    for (abort_status, expected) in [
+        (StatusCode::OK, FlyteRunState::Aborted),
+        (StatusCode::INTERNAL_SERVER_ERROR, FlyteRunState::Running),
+    ] {
+        let mut fake = FakeFlyte::new(StatusCode::OK);
+        fake.abort_status = abort_status;
+        let (server_url, server) = start_fake_flyte(fake.clone()).await;
+        let flow = Flow::new("stop aborts flyte");
+        storage
+            .save_flow_in_workspace(workspace_id, &flow, Some(user_id))
+            .await
+            .unwrap();
+        let run_id = format!("z8-stop-{}", abort_status.as_u16());
+        let run = new_run(workspace_id, flow.id, &run_id, &server_url);
+        let (trace_id, node_id) = (run.trace_id, run.node_id);
+        storage.begin_flyte_run(run).await.unwrap();
+        storage
+            .update_flyte_run(FlyteRunUpdate {
+                workspace_id,
+                flow_id: flow.id,
+                trace_id,
+                node_id,
+                status: FlyteRunState::Running,
+                phase: "ACTION_PHASE_RUNNING",
+                output_uri: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            storage
+                .active_flyte_runs_in_flow(workspace_id, flow.id)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let stop = tower::ServiceExt::oneshot(
+            app.clone(),
+            axum::http::Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/flows/{}/stop", flow.id))
+                .header("authorization", format!("Bearer {token}"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(stop.status(), StatusCode::OK);
+        let aborts: Vec<_> = fake
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request.0 == "AbortRun")
+            .cloned()
+            .collect();
+        assert_eq!(aborts.len(), 1);
+        assert_eq!(aborts[0].1["runId"]["name"], run_id.as_str());
+        let record = storage
+            .flyte_run_in_workspace(workspace_id, &run_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.status, expected);
+        server.abort();
+    }
 }

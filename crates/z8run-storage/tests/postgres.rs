@@ -2110,3 +2110,64 @@ async fn plugin_store_upserts_lists_and_deletes() {
     assert!(pg.delete_plugin(&name).await.unwrap());
     assert!(!pg.delete_plugin(&name).await.unwrap());
 }
+
+#[tokio::test]
+async fn active_flyte_runs_in_flow_lists_only_unfinished_runs_of_that_flow() {
+    let pg = pg_or_skip!();
+    let user_id = owner(&pg).await;
+    let workspace_id = personal_workspace_id(user_id);
+    let flow = Flow::new("flyte active");
+    pg.save_flow_in_workspace(workspace_id, &flow, Some(user_id))
+        .await
+        .unwrap();
+    let now = chrono::Utc::now();
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let (trace_id, node_id) = (Uuid::now_v7(), Uuid::now_v7());
+        let run_id = format!("flyte-{}", Uuid::now_v7());
+        pg.begin_flyte_run(NewFlyteRun {
+            workspace_id,
+            flow_id: flow.id,
+            trace_id,
+            node_id,
+            run_id: run_id.clone(),
+            server_url: "https://flyte.example.test".into(),
+            vault_key: "flyte-token".into(),
+            org: "acme".into(),
+            project: "analytics".into(),
+            domain: "development".into(),
+            task_name: "summarize".into(),
+            task_version: "v3".into(),
+            input_hash: "input-hash".into(),
+            poll_seconds: 5,
+            max_wait_at: now + chrono::Duration::hours(24),
+            created_at: now,
+        })
+        .await
+        .unwrap();
+        ids.push((trace_id, node_id, run_id));
+    }
+    let (trace_id, node_id, _) = &ids[1];
+    pg.update_flyte_run(FlyteRunUpdate {
+        workspace_id,
+        flow_id: flow.id,
+        trace_id: *trace_id,
+        node_id: *node_id,
+        status: FlyteRunState::Succeeded,
+        phase: "ACTION_PHASE_SUCCEEDED",
+        output_uri: None,
+    })
+    .await
+    .unwrap();
+    let active = pg
+        .active_flyte_runs_in_flow(workspace_id, flow.id)
+        .await
+        .unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].run_id, ids[0].2);
+    assert!(pg
+        .active_flyte_runs_in_flow(personal_workspace_id(owner(&pg).await), flow.id)
+        .await
+        .unwrap()
+        .is_empty());
+}
