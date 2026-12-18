@@ -105,6 +105,7 @@ async fn run() -> Result<(), RunnerError> {
         command.as_std_mut().process_group(0);
     }
 
+    command.kill_on_drop(true);
     let mut child = command
         .spawn()
         .map_err(|_| RunnerError("script runtime could not start"))?;
@@ -280,6 +281,7 @@ impl ProcessGroup {
     fn terminate(&mut self) {
         if self.pgid > 0 {
             // SAFETY: a negative pid targets only the process group created for this child.
+            #[cfg(unix)]
             unsafe {
                 libc::kill(-self.pgid, libc::SIGKILL);
             }
