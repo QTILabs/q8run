@@ -817,7 +817,7 @@ async fn integration_binding_api() {
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(again.as_deref(), Some("no-store"));
 
-    // Owner-only: an editor member gets 403 on every provisioning route.
+    // Owner-only: a developer member gets 403 on every provisioning route.
     let (_, _, alice_session, _) = send_full(&app, "GET", "/auth/me", &alice, None).await;
     let alice_ws = alice_session["active_workspace_id"].as_str().unwrap();
     let (status, _) = c
@@ -825,7 +825,7 @@ async fn integration_binding_api() {
             "POST",
             &format!("/api/v1/workspaces/{alice_ws}/members"),
             &alice,
-            Some(json!({"email": "bob@example.com", "role": "editor"})),
+            Some(json!({"email": "bob@example.com", "role": "developer"})),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -837,7 +837,7 @@ async fn integration_binding_api() {
         .body(Body::from(json!({"workspace_id": alice_ws}).to_string()))
         .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
-    let bob_editor = res
+    let bob_developer = res
         .headers()
         .get("set-cookie")
         .unwrap()
@@ -849,7 +849,7 @@ async fn integration_binding_api() {
         .strip_prefix("z8_session=")
         .unwrap()
         .to_string();
-    let (status, body) = c.send("GET", &run_status_path, &bob_editor, None).await;
+    let (status, body) = c.send("GET", &run_status_path, &bob_developer, None).await;
     assert_eq!(status, StatusCode::OK, "workspace member status: {body}");
     assert_eq!(body["status"], "completed");
     let (status, _) = c
@@ -895,12 +895,12 @@ async fn integration_binding_api() {
         ("DELETE", format!("{BINDINGS}/{binding}/keys/{key1}"), None),
         ("DELETE", format!("{BINDINGS}/{binding}"), None),
     ] {
-        let (status, _) = c.send(method, &uri, &bob_editor, body).await;
+        let (status, _) = c.send(method, &uri, &bob_developer, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}");
     }
 
     // Host-only secrets: hidden from listing, 404 on read/write/delete for
-    // owner and editor, and a canvas `vault:` reference fails generic 400.
+    // owner and developer, and a canvas `vault:` reference fails generic 400.
     let (status, ordinary) = c
         .send(
             "POST",
@@ -910,7 +910,7 @@ async fn integration_binding_api() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{ordinary}");
-    for token in [&alice, &bob_editor] {
+    for token in [&alice, &bob_developer] {
         let (status, list) = c.send("GET", "/api/v1/vault", token, None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(list["keys"], json!(["ordinary"]));

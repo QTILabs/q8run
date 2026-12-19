@@ -2738,6 +2738,158 @@ async fn apply_pg_v20(pool: &sqlx::PgPool) -> Result<(), StorageError> {
     Ok(())
 }
 
+/// PostgreSQL V21: workspace roles `owner|admin|developer|viewer` (ADR 0020).
+/// The RLS bypass is set by `apply_pg_v21`, so the UPDATEs see every row.
+pub const PG_MIGRATION_V21: &str = r#"
+ALTER TABLE workspace_members DROP CONSTRAINT IF EXISTS workspace_members_role_check;
+UPDATE workspace_members SET role = 'developer' WHERE role = 'editor';
+ALTER TABLE workspace_members ADD CONSTRAINT workspace_members_role_check
+    CHECK (role IN ('owner', 'admin', 'developer', 'viewer'));
+
+ALTER TABLE workspace_group_mappings DROP CONSTRAINT IF EXISTS workspace_group_mappings_role_check;
+UPDATE workspace_group_mappings SET role = 'developer' WHERE role = 'editor';
+ALTER TABLE workspace_group_mappings ADD CONSTRAINT workspace_group_mappings_role_check
+    CHECK (role IN ('admin', 'developer', 'viewer'));
+
+ALTER TABLE workspace_invites DROP CONSTRAINT IF EXISTS workspace_invites_role_check;
+UPDATE workspace_invites SET role = 'developer' WHERE role = 'editor';
+ALTER TABLE workspace_invites ADD CONSTRAINT workspace_invites_role_check
+    CHECK (role IN ('admin', 'developer', 'viewer'));
+"#;
+
+/// SQLite V20: workspace roles `owner|admin|developer|viewer` (ADR 0020).
+/// SQLite cannot alter a CHECK, so the three tables are rebuilt.
+pub const SQLITE_MIGRATION_V20: &str = r#"
+CREATE TABLE workspace_members_v20 (
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'developer', 'viewer')),
+    created_at TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'oidc_group')),
+    PRIMARY KEY (workspace_id, user_id)
+);
+INSERT INTO workspace_members_v20 (workspace_id, user_id, role, created_at, source)
+SELECT workspace_id, user_id, CASE role WHEN 'editor' THEN 'developer' ELSE role END, created_at, source
+FROM workspace_members;
+DROP TABLE workspace_members;
+ALTER TABLE workspace_members_v20 RENAME TO workspace_members;
+CREATE INDEX idx_workspace_members_user ON workspace_members(user_id);
+
+CREATE TABLE workspace_group_mappings_v20 (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    oidc_group TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('admin', 'developer', 'viewer')),
+    created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (workspace_id, oidc_group)
+);
+INSERT INTO workspace_group_mappings_v20 (id, workspace_id, oidc_group, role, created_by, created_at)
+SELECT id, workspace_id, oidc_group, CASE role WHEN 'editor' THEN 'developer' ELSE role END, created_by, created_at
+FROM workspace_group_mappings;
+DROP TABLE workspace_group_mappings;
+ALTER TABLE workspace_group_mappings_v20 RENAME TO workspace_group_mappings;
+CREATE INDEX idx_workspace_group_mappings_group ON workspace_group_mappings(oidc_group);
+
+CREATE TABLE workspace_invites_v20 (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    invited_email TEXT,
+    role TEXT NOT NULL CHECK (role IN ('admin', 'developer', 'viewer')),
+    created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    max_uses INTEGER,
+    uses_count INTEGER NOT NULL DEFAULT 0,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT,
+    created_at TEXT NOT NULL
+);
+INSERT INTO workspace_invites_v20 (
+    id, workspace_id, token_hash, invited_email, role, created_by,
+    max_uses, uses_count, expires_at, revoked_at, created_at
+)
+SELECT id, workspace_id, token_hash, invited_email,
+       CASE role WHEN 'editor' THEN 'developer' ELSE role END, created_by,
+       max_uses, uses_count, expires_at, revoked_at, created_at
+FROM workspace_invites;
+DROP TABLE workspace_invites;
+ALTER TABLE workspace_invites_v20 RENAME TO workspace_invites;
+CREATE INDEX idx_workspace_invites_workspace ON workspace_invites(workspace_id);
+"#;
+
+const PG_V21_LOCK: i64 = 0x7a38_7275_6e15;
+
+async fn apply_pg_v21(pool: &sqlx::PgPool) -> Result<(), StorageError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(PG_V21_LOCK)
+        .execute(&mut *tx)
+        .await?;
+    let applied: Option<(i32,)> =
+        sqlx::query_as("SELECT version FROM schema_migrations WHERE version = 21")
+            .fetch_optional(&mut *tx)
+            .await?;
+    if applied.is_some() {
+        tx.rollback().await?;
+        return Ok(());
+    }
+    // Row-level security is forced since V20; without the bypass the UPDATEs see no rows.
+    sqlx::query("SELECT set_config('z8run.rls_bypass', 'on', true)")
+        .execute(&mut *tx)
+        .await?;
+    for stmt in &split_statements(PG_MIGRATION_V21) {
+        sqlx::query(migration_statement(stmt))
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| StorageError::Migration(format!("V21 failed: {error}")))?;
+    }
+    sqlx::query("INSERT INTO schema_migrations (version, applied_at) VALUES (21, NOW())")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn apply_sqlite_v20(pool: &sqlx::SqlitePool) -> Result<(), StorageError> {
+    let mut conn = pool.acquire().await?;
+    let applied: Option<(i64,)> =
+        sqlx::query_as("SELECT version FROM schema_migrations WHERE version = 20")
+            .fetch_optional(&mut *conn)
+            .await?;
+    if applied.is_some() {
+        return Ok(());
+    }
+    sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+    let outcome: Result<(), StorageError> = async {
+        let applied: Option<(i64,)> =
+            sqlx::query_as("SELECT version FROM schema_migrations WHERE version = 20")
+                .fetch_optional(&mut *conn)
+                .await?;
+        if applied.is_some() {
+            sqlx::query("ROLLBACK").execute(&mut *conn).await?;
+            return Ok(());
+        }
+        for stmt in &split_statements(SQLITE_MIGRATION_V20) {
+            sqlx::query(migration_statement(stmt))
+                .execute(&mut *conn)
+                .await
+                .map_err(|error| StorageError::Migration(format!("V20 failed: {error}")))?;
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        sqlx::query("INSERT INTO schema_migrations (version, applied_at) VALUES (20, ?1)")
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("COMMIT").execute(&mut *conn).await?;
+        Ok(())
+    }
+    .await;
+    if outcome.is_err() && sqlx::query("ROLLBACK").execute(&mut *conn).await.is_err() {
+        conn.close_on_drop();
+    }
+    outcome
+}
+
 /// Each statement is split from a compile-time migration constant, not user input.
 fn migration_statement(statement: &str) -> sqlx::AssertSqlSafe<&str> {
     sqlx::AssertSqlSafe(statement)
@@ -2906,6 +3058,7 @@ pub async fn run_pg_migrations(pool: &sqlx::PgPool) -> Result<(), StorageError> 
     apply_pg_v18(pool).await?;
     apply_pg_v19(pool).await?;
     apply_pg_v20(pool).await?;
+    apply_pg_v21(pool).await?;
 
     Ok(())
 }
@@ -3071,6 +3224,7 @@ pub async fn run_sqlite_migrations(pool: &sqlx::SqlitePool) -> Result<(), Storag
     apply_sqlite_v17(pool).await?;
     apply_sqlite_v18(pool).await?;
     apply_sqlite_v19(pool).await?;
+    apply_sqlite_v20(pool).await?;
 
     Ok(())
 }
@@ -3092,7 +3246,7 @@ mod integration_schema_tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(version, 19);
+        assert_eq!(version, 20);
 
         for table in [
             "integration_accounts",

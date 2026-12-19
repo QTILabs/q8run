@@ -1,6 +1,7 @@
 import { api, setActiveWorkspaceHeader } from "@/api/client";
 import {
   canEdit,
+  canManage,
   loginUrl,
   safeReturnTo,
   ssoErrorMessage,
@@ -103,7 +104,7 @@ describe("workspace contract", () => {
         active_workspace_id: undefined,
       }),
     ).toThrow();
-    expect(() => UserInfoSchema.parse(user(WS_A, "admin"))).toThrow();
+    expect(() => UserInfoSchema.parse(user(WS_A, "editor"))).toThrow();
     expect(
       WorkspaceListResponseSchema.parse({
         workspaces: [{ id: WS_A, name: "Mine", role: "owner" }],
@@ -111,11 +112,17 @@ describe("workspace contract", () => {
     ).toBe("owner");
   });
 
-  it("allows mutation only for owner/editor", () => {
+  it("allows mutation for owner/admin/developer and management for owner/admin", () => {
     expect(canEdit("owner")).toBe(true);
-    expect(canEdit("editor")).toBe(true);
+    expect(canEdit("admin")).toBe(true);
+    expect(canEdit("developer")).toBe(true);
+    expect(canEdit("editor")).toBe(false);
     expect(canEdit("viewer")).toBe(false);
     expect(canEdit(null)).toBe(false);
+    expect(canManage("owner")).toBe(true);
+    expect(canManage("admin")).toBe(true);
+    expect(canManage("developer")).toBe(false);
+    expect(canManage("viewer")).toBe(false);
   });
 });
 
@@ -166,7 +173,7 @@ describe("workspace switching", () => {
     expect(await useAuthStore.getState().switchForFlow(FLOW)).toBe(false);
     expect(reconnect).not.toHaveBeenCalled();
 
-    svc.switchForFlow.mockResolvedValueOnce({ user: user(WS_B, "editor") });
+    svc.switchForFlow.mockResolvedValueOnce({ user: user(WS_B, "developer") });
     expect(await useAuthStore.getState().switchForFlow(FLOW)).toBe(true);
     expect(svc.session).not.toHaveBeenCalled();
     expect(useAuthStore.getState().user?.active_workspace_id).toBe(WS_B);

@@ -1,5 +1,6 @@
 import {
   type CreatedInvite,
+  type GrantableRole,
   type Invite,
   workspacesApi,
 } from "@/api/workspaces";
@@ -13,7 +14,7 @@ export function InvitesSection({ workspaceId }: { workspaceId: string }) {
   const [invites, setInvites] = useState<Invite[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [role, setRole] = useState<"editor" | "viewer">("viewer");
+  const [role, setRole] = useState<GrantableRole>("viewer");
   const [email, setEmail] = useState("");
   const [hours, setHours] = useState(168);
   const [maxUses, setMaxUses] = useState(1);
@@ -116,11 +117,12 @@ export function InvitesSection({ workspaceId }: { workspaceId: string }) {
           <select
             id="inv-role"
             value={role}
-            onChange={(e) => setRole(e.target.value as "editor" | "viewer")}
+            onChange={(e) => setRole(e.target.value as GrantableRole)}
             className={inputClass}
           >
             <option value="viewer">viewer</option>
-            <option value="editor">editor</option>
+            <option value="admin">admin</option>
+            <option value="developer">developer</option>
           </select>
         </div>
         <div className="flex flex-col gap-1">

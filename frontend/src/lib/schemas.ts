@@ -10,7 +10,12 @@ import { z } from "zod";
 
 // ── Auth ─────────────────────────────────────────────────
 
-export const WorkspaceRoleSchema = z.enum(["owner", "editor", "viewer"]);
+export const WorkspaceRoleSchema = z.enum([
+  "owner",
+  "admin",
+  "developer",
+  "viewer",
+]);
 export type WorkspaceRole = z.infer<typeof WorkspaceRoleSchema>;
 
 export const UserInfoSchema = z.looseObject({
@@ -56,13 +61,13 @@ export const WorkspaceListResponseSchema = z.looseObject({
 });
 export type WorkspaceListResponse = z.infer<typeof WorkspaceListResponseSchema>;
 
-export const GroupMappingRoleSchema = z.enum(["editor", "viewer"]);
-export type GroupMappingRole = z.infer<typeof GroupMappingRoleSchema>;
+export const GrantableRoleSchema = z.enum(["admin", "developer", "viewer"]);
+export type GrantableRole = z.infer<typeof GrantableRoleSchema>;
 
 export const GroupMappingSchema = z.looseObject({
   id: z.string(),
   oidc_group: z.string(),
-  role: GroupMappingRoleSchema,
+  role: GrantableRoleSchema,
   created_at: z.string(),
 });
 export type GroupMapping = z.infer<typeof GroupMappingSchema>;
@@ -86,7 +91,7 @@ export const WorkspaceMemberListSchema = z.looseObject({
 
 export const InviteSchema = z.looseObject({
   id: z.string(),
-  role: GroupMappingRoleSchema,
+  role: GrantableRoleSchema,
   invited_email: z.string().nullable(),
   max_uses: z.number().nullable(),
   uses_count: z.number(),
@@ -110,7 +115,7 @@ export type CreatedInvite = z.infer<typeof CreatedInviteSchema>;
 export const InvitePreviewSchema = z.looseObject({
   workspace_id: z.string(),
   workspace_name: z.string(),
-  role: GroupMappingRoleSchema,
+  role: GrantableRoleSchema,
   expires_at: z.string(),
   invited_email: z.string().nullable(),
 });
@@ -118,7 +123,7 @@ export type InvitePreview = z.infer<typeof InvitePreviewSchema>;
 
 export const InviteAcceptSchema = z.looseObject({
   workspace_id: z.string(),
-  role: GroupMappingRoleSchema,
+  role: GrantableRoleSchema,
 });
 
 // ── Flows ────────────────────────────────────────────────

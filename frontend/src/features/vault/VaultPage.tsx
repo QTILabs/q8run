@@ -24,7 +24,7 @@ export function VaultPage() {
   const { logout, user } = useAuthStore();
 
   const workspaceId = user?.active_workspace_id;
-  // Vault access is editor/owner only (enforced by the backend).
+  // Vault access is developer, admin or owner only (enforced by the backend).
   const editable = canEdit(user?.workspace_role);
 
   const [keys, setKeys] = useState<string[]>([]);

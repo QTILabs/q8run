@@ -213,12 +213,12 @@ async fn replica_safety_shares_events_presence_and_remote_stop() {
     }
 
     let owner = user("owner");
-    let editor = user("editor");
+    let editor = user("developer");
     storage_a.create_user(&owner).await.unwrap();
     storage_a.create_user(&editor).await.unwrap();
     let workspace_id = personal_workspace_id(owner.id);
     storage_a
-        .add_workspace_member(workspace_id, editor.id, WorkspaceRole::Editor)
+        .add_workspace_member(workspace_id, editor.id, WorkspaceRole::Developer)
         .await
         .unwrap();
 

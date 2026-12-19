@@ -17,7 +17,12 @@ export function loginUrl(path: string, base = "/login"): string {
 
 /** Whether the role may mutate flows/vault (backend remains authoritative). */
 export function canEdit(role: string | null | undefined): boolean {
-  return role === "owner" || role === "editor";
+  return role === "owner" || role === "admin" || role === "developer";
+}
+
+/** Whether the role may manage members, invites and group mappings. */
+export function canManage(role: string | null | undefined): boolean {
+  return role === "owner" || role === "admin";
 }
 
 /** User-facing messages for OIDC callback redirect codes. */
