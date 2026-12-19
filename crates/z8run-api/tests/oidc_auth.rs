@@ -238,7 +238,7 @@ async fn start(
         .find(|l| l.starts_with(&state_cookie_name(&state)))
         .unwrap_or_else(|| panic!("no state cookie in {:?}", r.set_cookie_lines()));
     assert!(
-        line.contains("HttpOnly") && line.contains("SameSite=Lax"),
+        line.contains("HttpOnly") && line.contains("SameSite=Lax") && line.contains("Max-Age=600"),
         "{line}"
     );
     Started {
