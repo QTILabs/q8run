@@ -1,111 +1,130 @@
-import { authService } from "@/api/auth";
-import { AuthFormLayout } from "@/components/ui/AuthFormLayout";
-import { loginUrl, safeReturnTo, ssoErrorMessage } from "@/lib/returnTo";
-import { formInputClass, formLabelClass } from "@/lib/styles";
-import { useAuthStore } from "@/stores/authStore";
-import { LogIn } from "lucide-react";
-import { useEffect, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Field, Form, createForm } from "@formisch/solid/v2";
+import { LogIn } from "@lucide/solid";
+import { useNavigate, useSearchParams } from "@solidjs/router";
+import { Show, createEffect } from "solid-js";
+import { FormField } from "~/components/common/FormField";
+import { Spinner } from "~/components/common/Spinner";
+import { Button, buttonVariants } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import { LoginFormSchema } from "~/lib/formSchemas";
+import { loginUrl, safeReturnTo, ssoErrorMessage } from "~/lib/returnTo";
+import { cn } from "~/lib/utils";
+import { useAuthConfig } from "~/queries/hooks";
+import { useAuth } from "~/state/auth";
+import { AuthFormLayout } from "./AuthFormLayout";
+
+const first = (value: string | string[] | undefined) =>
+  Array.isArray(value) ? value[0] : value;
 
 export function LoginPage() {
-  const { login, loading, error, user, clearError } = useAuthStore();
+  const auth = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const returnTo = safeReturnTo(searchParams.get("return_to")) ?? "/";
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [oidcEnabled, setOidcEnabled] = useState(false);
-  const [localEnabled, setLocalEnabled] = useState(true);
-  const [oidcLabel, setOidcLabel] = useState("Continue with single sign-on");
+  const config = useAuthConfig();
+  const returnTo = () => safeReturnTo(first(searchParams.return_to)) ?? "/";
+  const form = createForm({ schema: LoginFormSchema });
 
-  useEffect(() => {
-    void authService
-      .config()
-      .then(({ oidcEnabled, localEnabled, oidcButtonLabel }) => {
-        setOidcEnabled(oidcEnabled);
-        setLocalEnabled(localEnabled);
-        if (oidcButtonLabel) setOidcLabel(oidcButtonLabel);
-      })
-      .catch(() => setOidcEnabled(false));
-  }, []);
+  const oidcEnabled = () =>
+    config.status === "success" && config.data.oidcEnabled;
+  // Password sign-in stays available until the server says it is disabled.
+  const localEnabled = () =>
+    config.status !== "success" || config.data.localEnabled;
+  const oidcLabel = () =>
+    (config.status === "success" ? config.data.oidcButtonLabel : null) ??
+    "Continue with single sign-on";
 
-  useEffect(() => {
-    if (user) navigate(returnTo, { replace: true });
-  }, [user, navigate, returnTo]);
-
-  useEffect(() => {
-    clearError();
-  }, [clearError]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await login(email, password);
-  };
+  createEffect(
+    () => auth.user(),
+    (user) => {
+      if (user) navigate(returnTo(), { replace: true });
+    },
+  );
 
   return (
     <AuthFormLayout
       title="Sign in"
-      error={error ?? ssoErrorMessage(searchParams.get("sso_error"))}
-      submitLabel="Sign in"
-      submitLoadingLabel="Signing in..."
-      submitIcon={LogIn}
-      loading={loading}
-      onSubmit={handleSubmit}
-      footerText="Don't have an account?"
-      footerLinkText="Create one"
-      footerLinkTo={loginUrl(returnTo, "/register")}
-      showSubmit={localEnabled}
-      showFooter={localEnabled}
-    >
-      {oidcEnabled && (
-        <>
+      error={
+        auth.login.error?.message ??
+        ssoErrorMessage(first(searchParams.sso_error) ?? null)
+      }
+      footer={
+        <Show when={localEnabled()}>
+          Don't have an account?{" "}
           <a
-            href={`/api/v1/auth/oidc/login?return_to=${encodeURIComponent(returnTo)}`}
-            className="flex min-h-11 w-full items-center justify-center rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-q8-500"
+            href={loginUrl(returnTo(), "/register")}
+            class="text-primary underline-offset-4 hover:underline"
           >
-            {oidcLabel}
+            Create one
           </a>
-          {localEnabled && (
-            <div className="flex items-center gap-3 text-xs text-slate-500">
-              <span aria-hidden="true" className="h-px flex-1 bg-slate-800" />
-              <span>or with email</span>
-              <span aria-hidden="true" className="h-px flex-1 bg-slate-800" />
-            </div>
+        </Show>
+      }
+    >
+      <Show when={oidcEnabled()}>
+        <a
+          href={`/api/v1/auth/oidc/login?return_to=${encodeURIComponent(returnTo())}`}
+          class={cn(
+            buttonVariants({ variant: "outline", size: "lg" }),
+            "w-full",
           )}
-        </>
-      )}
-      {localEnabled && (
-        <>
-          <div>
-            <label htmlFor="login-email" className={formLabelClass}>
-              Email
-            </label>
-            <input
-              id="login-email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className={formInputClass}
-              placeholder="you@example.com"
-              required
-            />
+        >
+          {oidcLabel()}
+        </a>
+        <Show when={localEnabled()}>
+          <div class="flex items-center gap-3 text-xs text-muted-foreground">
+            <span aria-hidden="true" class="h-px flex-1 bg-border" />
+            <span>or with email</span>
+            <span aria-hidden="true" class="h-px flex-1 bg-border" />
           </div>
-          <div>
-            <label htmlFor="login-password" className={formLabelClass}>
-              Password
-            </label>
-            <input
-              id="login-password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className={formInputClass}
-              placeholder="••••••••"
-              required
-            />
-          </div>
-        </>
-      )}
+        </Show>
+      </Show>
+      <Show when={localEnabled()}>
+        <Form
+          of={form}
+          class="flex flex-col gap-4"
+          onSubmit={(output) => auth.login.mutate(output)}
+        >
+          <Field of={form} path={["email"]}>
+            {(field) => (
+              <FormField
+                label="Email"
+                htmlFor="login-email"
+                error={field.errors?.[0]}
+              >
+                <Input
+                  {...field.props}
+                  id="login-email"
+                  type="email"
+                  autocomplete="username"
+                  placeholder="you@example.com"
+                  value={field.input ?? ""}
+                />
+              </FormField>
+            )}
+          </Field>
+          <Field of={form} path={["password"]}>
+            {(field) => (
+              <FormField
+                label="Password"
+                htmlFor="login-password"
+                error={field.errors?.[0]}
+              >
+                <Input
+                  {...field.props}
+                  id="login-password"
+                  type="password"
+                  autocomplete="current-password"
+                  placeholder="••••••••"
+                  value={field.input ?? ""}
+                />
+              </FormField>
+            )}
+          </Field>
+          <Button type="submit" size="lg" disabled={auth.login.isPending}>
+            {auth.login.isPending ? <Spinner /> : <LogIn />}
+            {auth.login.isPending ? "Signing in…" : "Sign in"}
+          </Button>
+        </Form>
+      </Show>
     </AuthFormLayout>
   );
 }

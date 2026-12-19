@@ -1,58 +1,101 @@
-/* Fonts: Inter / JetBrains Mono when installed locally, else the system
-   stack (tailwind.config.ts). No remote font CSS: the CSP only allows
-   same-origin styles, and the standalone binary must work offline. */
+@layer ui-sdk, xyflow;
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+@import "./solid-ui.css";
+
+/* Theme: the `dark` class on <html> is toggled from module code
+   (state/theme.ts); the CSP forbids inline scripts. */
+:root {
+  color-scheme: light;
+  --cm-keyword: #7c3aed;
+  --cm-string: #047857;
+  --cm-number: #b45309;
+  --cm-comment: #6b7280;
+  --cm-function: #1d4ed8;
+  --cm-type: #0e7490;
+  --cm-property: #be185d;
+  --cm-punctuation: #6b7280;
+}
+
+.dark {
+  color-scheme: dark;
+  --cm-keyword: #c4b5fd;
+  --cm-string: #6ee7b7;
+  --cm-number: #fcd34d;
+  --cm-comment: #94a3b8;
+  --cm-function: #93c5fd;
+  --cm-type: #67e8f9;
+  --cm-property: #f9a8d4;
+  --cm-punctuation: #94a3b8;
+}
 
 @layer base {
-  * {
-    @apply border-slate-700;
+  html,
+  body,
+  #root {
+    height: 100%;
   }
-
   body {
-    @apply bg-slate-950 text-slate-50;
+    @apply bg-background text-foreground;
   }
 }
 
-/* React Flow overrides - OUTSIDE @layer so they beat xyflow's styles */
-.react-flow__background {
-  background-color: #0b1120 !important;
+/* Canvas: map the flow library's theme variables onto the app palette.
+   Unlayered rules win over the library's `xyflow` layer. */
+.solid-flow {
+  --xy-background-color: var(--background);
+  --xy-edge-stroke: var(--muted-foreground);
+  --xy-edge-stroke-selected: var(--primary);
+  --xy-connectionline-stroke: var(--primary);
+  --xy-handle-background-color: var(--muted-foreground);
+  --xy-handle-border-color: var(--background);
+  --xy-selection-background-color: color-mix(
+    in oklab,
+    var(--primary) 8%,
+    transparent
+  );
+  --xy-selection-border: 1px dotted var(--primary);
+  --xy-background-pattern-color: var(--border);
+  --xy-minimap-background-color: var(--card);
+  --xy-minimap-mask-background-color: color-mix(
+    in oklab,
+    var(--background) 70%,
+    transparent
+  );
+  --xy-minimap-node-background-color: var(--muted);
+  --xy-controls-button-background-color: var(--card);
+  --xy-controls-button-background-color-hover: var(--accent);
+  --xy-controls-button-color: var(--foreground);
+  --xy-controls-button-color-hover: var(--foreground);
+  --xy-controls-button-border-color: var(--border);
+  --xy-controls-box-shadow: 0 0 0 1px var(--border);
 }
 
-.react-flow__minimap {
-  background-color: #1e293b !important;
-  border-radius: 8px;
-  border: 1px solid #334155;
+.solid-flow__node {
+  /* Node bodies are drawn by Q8Node; remove the default chrome. */
+  border: 0;
+  background: transparent;
+  padding: 0;
 }
 
-.react-flow__controls {
-  background: #1e293b !important;
-  border-radius: 8px;
-  border: 1px solid #334155 !important;
-  overflow: hidden;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+@keyframes q8-pulse-ring {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0
+      color-mix(in oklab, var(--q8-ring, #3b82f6) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px
+      color-mix(in oklab, var(--q8-ring, #3b82f6) 0%, transparent);
+  }
 }
 
-.react-flow__controls-button {
-  background-color: #1e293b !important;
-  border-color: #334155 !important;
-  border-bottom: 1px solid #334155 !important;
-  color: #94a3b8 !important;
-  fill: #94a3b8 !important;
-  width: 28px !important;
-  height: 28px !important;
+.q8-node-running {
+  animation: q8-pulse-ring 1.4s ease-in-out infinite;
 }
 
-.react-flow__controls-button:hover {
-  background-color: #334155 !important;
-  color: #f8fafc !important;
-  fill: #f8fafc !important;
-}
-
-.react-flow__controls-button svg {
-  fill: inherit !important;
-  max-width: 14px;
-  max-height: 14px;
+@media (prefers-reduced-motion: reduce) {
+  .q8-node-running {
+    animation: none;
+  }
 }

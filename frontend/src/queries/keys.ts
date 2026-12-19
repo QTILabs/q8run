@@ -1,0 +1,20 @@
+/** Query keys for every server read. Mutations invalidate these. */
+export const qk = {
+  workspaces: () => ["workspaces"] as const,
+  flows: (slug: string) => ["flows", slug] as const,
+  flow: (slug: string, id: string) => ["flow", slug, id] as const,
+  flowExists: (slug: string, id: string) => ["flow-exists", slug, id] as const,
+  vault: (slug: string) => ["vault", slug] as const,
+  members: (slug: string) => ["members", slug] as const,
+  invites: (slug: string) => ["invites", slug] as const,
+  groupMappings: (slug: string) => ["group-mappings", slug] as const,
+  plugins: (slug: string) => ["plugins", slug] as const,
+  openApiSpecs: (slug: string) => ["openapi-specs", slug] as const,
+  openApiOperations: (slug: string, specId: string) =>
+    ["openapi-operations", slug, specId] as const,
+  executions: (slug: string, flowId: string) =>
+    ["executions", slug, flowId] as const,
+  me: () => ["auth", "me"] as const,
+  authConfig: () => ["auth", "config"] as const,
+  invitePreview: (token: string) => ["invite-preview", token] as const,
+};

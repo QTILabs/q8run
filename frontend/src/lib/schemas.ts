@@ -1,261 +1,313 @@
 /**
  * Schemas for the data the app receives from the server (R-09).
  *
- * Each response type is derived from its schema (`z.infer`), so the checks
- * and the types can't drift apart. Objects are "loose": fields the server
- * adds later pass through untouched instead of being stripped.
+ * Each response type is derived from its schema (`v.InferOutput`), so the
+ * checks and the types can't drift apart. Objects are "loose": fields the
+ * server adds later pass through untouched instead of being stripped.
  */
 
-import { z } from "zod";
+import * as v from "valibot";
+
+/** A string-keyed object. Valibot's `record` also accepts arrays; the API never means that. */
+function plainRecord<const T extends v.GenericSchema>(value: T) {
+  return v.pipe(
+    v.unknown(),
+    v.check((input) => !Array.isArray(input), "Expected an object"),
+    v.record(v.string(), value),
+  );
+}
+
+const nonEmpty = v.pipe(v.string(), v.minLength(1));
+const uuid = v.pipe(v.string(), v.uuid());
+const revision = v.pipe(v.number(), v.integer(), v.minValue(1));
 
 // ── Auth ─────────────────────────────────────────────────
 
-export const WorkspaceRoleSchema = z.enum([
+export const WorkspaceRoleSchema = v.picklist([
   "owner",
   "admin",
   "developer",
   "viewer",
 ]);
-export type WorkspaceRole = z.infer<typeof WorkspaceRoleSchema>;
+export type WorkspaceRole = v.InferOutput<typeof WorkspaceRoleSchema>;
 
-export const WorkspaceSchema = z.looseObject({
-  id: z.string(),
-  name: z.string(),
+export const WorkspaceSchema = v.looseObject({
+  id: v.string(),
+  name: v.string(),
   /** URL label: `/api/v1/w/{slug}/...`. */
-  slug: z.string(),
+  slug: v.string(),
   role: WorkspaceRoleSchema,
 });
-export type Workspace = z.infer<typeof WorkspaceSchema>;
+export type Workspace = v.InferOutput<typeof WorkspaceSchema>;
 
-export const UserInfoSchema = z.looseObject({
-  id: z.string(),
-  email: z.string(),
-  username: z.string(),
-  roles: z.array(z.string()),
+export const UserInfoSchema = v.looseObject({
+  id: v.string(),
+  email: v.string(),
+  username: v.string(),
+  roles: v.array(v.string()),
   /** Workspaces the user belongs to. The session selects none of them. */
-  workspaces: z.array(WorkspaceSchema),
+  workspaces: v.array(WorkspaceSchema),
   /** Slug the UI opens first (the personal workspace); null with no membership. */
-  default_workspace_slug: z.string().nullable(),
+  default_workspace_slug: v.nullable(v.string()),
 });
-export type UserInfo = z.infer<typeof UserInfoSchema>;
+export type UserInfo = v.InferOutput<typeof UserInfoSchema>;
 
 /** Login/register body. The session token is NOT here: it lives only in
  *  the HttpOnly cookie (A-09). */
-export const AuthResponseSchema = z.looseObject({ user: UserInfoSchema });
-export type AuthResponse = z.infer<typeof AuthResponseSchema>;
+export const AuthResponseSchema = v.looseObject({ user: UserInfoSchema });
+export type AuthResponse = v.InferOutput<typeof AuthResponseSchema>;
 
-export const AuthConfigSchema = z.looseObject({
-  oidcEnabled: z.boolean(),
-  localEnabled: z.boolean(),
-  oidcOnly: z.boolean(),
-  oidcButtonLabel: z.string().nullable(),
+export const AuthConfigSchema = v.looseObject({
+  oidcEnabled: v.boolean(),
+  localEnabled: v.boolean(),
+  oidcOnly: v.boolean(),
+  oidcButtonLabel: v.nullable(v.string()),
 });
-export type AuthConfig = z.infer<typeof AuthConfigSchema>;
+export type AuthConfig = v.InferOutput<typeof AuthConfigSchema>;
 
 /** Session probe: always 200, `user` is null when signed out. */
-export const SessionResponseSchema = z.looseObject({
-  user: UserInfoSchema.nullable(),
+export const SessionResponseSchema = v.looseObject({
+  user: v.nullable(UserInfoSchema),
 });
-export type SessionResponse = z.infer<typeof SessionResponseSchema>;
+export type SessionResponse = v.InferOutput<typeof SessionResponseSchema>;
 
-export const WorkspaceListResponseSchema = z.looseObject({
-  workspaces: z.array(WorkspaceSchema),
+export const WorkspaceListResponseSchema = v.looseObject({
+  workspaces: v.array(WorkspaceSchema),
 });
-export type WorkspaceListResponse = z.infer<typeof WorkspaceListResponseSchema>;
+export type WorkspaceListResponse = v.InferOutput<
+  typeof WorkspaceListResponseSchema
+>;
 
-export const GrantableRoleSchema = z.enum(["admin", "developer", "viewer"]);
-export type GrantableRole = z.infer<typeof GrantableRoleSchema>;
+export const GrantableRoleSchema = v.picklist(["admin", "developer", "viewer"]);
+export type GrantableRole = v.InferOutput<typeof GrantableRoleSchema>;
 
-export const GroupMappingSchema = z.looseObject({
-  id: z.string(),
-  oidc_group: z.string(),
+export const GroupMappingSchema = v.looseObject({
+  id: v.string(),
+  oidc_group: v.string(),
   role: GrantableRoleSchema,
-  created_at: z.string(),
+  created_at: v.string(),
 });
-export type GroupMapping = z.infer<typeof GroupMappingSchema>;
+export type GroupMapping = v.InferOutput<typeof GroupMappingSchema>;
 
-export const GroupMappingListSchema = z.looseObject({
-  mappings: z.array(GroupMappingSchema),
+export const GroupMappingListSchema = v.looseObject({
+  mappings: v.array(GroupMappingSchema),
 });
 
-export const WorkspaceMemberSchema = z.looseObject({
-  user_id: z.string(),
-  email: z.string(),
-  username: z.string(),
+export const WorkspaceMemberSchema = v.looseObject({
+  user_id: v.string(),
+  email: v.string(),
+  username: v.string(),
   role: WorkspaceRoleSchema,
-  source: z.enum(["manual", "oidc_group"]),
+  source: v.picklist(["manual", "oidc_group"]),
 });
-export type WorkspaceMember = z.infer<typeof WorkspaceMemberSchema>;
+export type WorkspaceMember = v.InferOutput<typeof WorkspaceMemberSchema>;
 
-export const WorkspaceMemberListSchema = z.looseObject({
-  members: z.array(WorkspaceMemberSchema),
+export const WorkspaceMemberListSchema = v.looseObject({
+  members: v.array(WorkspaceMemberSchema),
 });
 
-export const InviteSchema = z.looseObject({
-  id: z.string(),
+const inviteEntries = {
+  id: v.string(),
   role: GrantableRoleSchema,
-  invited_email: z.string().nullable(),
-  max_uses: z.number().nullable(),
-  uses_count: z.number(),
-  expires_at: z.string(),
-  created_at: z.string(),
-  status: z.enum(["active", "expired", "revoked", "exhausted"]),
-});
-export type Invite = z.infer<typeof InviteSchema>;
+  invited_email: v.nullable(v.string()),
+  max_uses: v.nullable(v.number()),
+  uses_count: v.number(),
+  expires_at: v.string(),
+  created_at: v.string(),
+  status: v.picklist(["active", "expired", "revoked", "exhausted"]),
+};
 
-export const InviteListSchema = z.looseObject({
-  invites: z.array(InviteSchema),
+export const InviteSchema = v.looseObject(inviteEntries);
+export type Invite = v.InferOutput<typeof InviteSchema>;
+
+export const InviteListSchema = v.looseObject({
+  invites: v.array(InviteSchema),
 });
 
 /** Creation response: the only time the token and URL are available. */
-export const CreatedInviteSchema = InviteSchema.extend({
-  token: z.string(),
-  url: z.string(),
+export const CreatedInviteSchema = v.looseObject({
+  ...inviteEntries,
+  token: v.string(),
+  url: v.string(),
 });
-export type CreatedInvite = z.infer<typeof CreatedInviteSchema>;
+export type CreatedInvite = v.InferOutput<typeof CreatedInviteSchema>;
 
-export const InvitePreviewSchema = z.looseObject({
-  workspace_id: z.string(),
-  workspace_name: z.string(),
+export const InvitePreviewSchema = v.looseObject({
+  workspace_id: v.string(),
+  workspace_name: v.string(),
   role: GrantableRoleSchema,
-  expires_at: z.string(),
-  invited_email: z.string().nullable(),
+  expires_at: v.string(),
+  invited_email: v.nullable(v.string()),
 });
-export type InvitePreview = z.infer<typeof InvitePreviewSchema>;
+export type InvitePreview = v.InferOutput<typeof InvitePreviewSchema>;
 
-export const InviteAcceptSchema = z.looseObject({
-  workspace_id: z.string(),
-  workspace_slug: z.string(),
+export const InviteAcceptSchema = v.looseObject({
+  workspace_id: v.string(),
+  workspace_slug: v.string(),
   role: GrantableRoleSchema,
 });
 
 // ── Flows ────────────────────────────────────────────────
 
-export const FlowSummarySchema = z.looseObject({
-  id: z.string().min(1),
-  name: z.string(),
-  description: z.string(),
+export const FlowSummarySchema = v.looseObject({
+  id: nonEmpty,
+  name: v.string(),
+  description: v.string(),
   /** Derived from the last execution when the flow has run, else the stored status. */
-  status: z.string(),
+  status: v.string(),
   /** ISO timestamp of the last execution, or null if it has never run. */
-  last_run_at: z.string().nullable(),
-  nodes: z.number(),
-  edges: z.number(),
-  created_at: z.string(),
-  updated_at: z.string(),
-  revision: z.number().int().min(1),
-  updated_by: z.uuid().nullable(),
+  last_run_at: v.nullable(v.string()),
+  nodes: v.number(),
+  edges: v.number(),
+  created_at: v.string(),
+  updated_at: v.string(),
+  revision,
+  updated_by: v.nullable(uuid),
 });
-export type FlowSummary = z.infer<typeof FlowSummarySchema>;
+export type FlowSummary = v.InferOutput<typeof FlowSummarySchema>;
 
-export const FlowListResponseSchema = z.looseObject({
-  flows: z.array(FlowSummarySchema),
-  total: z.number(),
+export const FlowListResponseSchema = v.looseObject({
+  flows: v.array(FlowSummarySchema),
+  total: v.number(),
 });
-export type FlowListResponse = z.infer<typeof FlowListResponseSchema>;
+export type FlowListResponse = v.InferOutput<typeof FlowListResponseSchema>;
 
 /** The flow the editor loads. The canvas maps over `canvas_nodes` and
  *  `canvas_edges`, so they must be arrays when present. */
-export const FlowDetailSchema = z.looseObject({
-  id: z.string().min(1),
-  name: z.string(),
-  description: z.string(),
-  version: z.string(),
-  status: z.string(),
+export const FlowDetailSchema = v.looseObject({
+  id: nonEmpty,
+  name: v.string(),
+  description: v.string(),
+  version: v.string(),
+  status: v.string(),
   /** True while the flow's public hooks are live (deployed snapshot exists). */
-  deployed: z.boolean().optional(),
-  nodes: z.array(z.unknown()),
-  edges: z.array(z.unknown()),
-  canvas_nodes: z.array(z.unknown()).nullish(),
-  canvas_edges: z.array(z.unknown()).nullish(),
-  viewport: z.object({ x: z.number(), y: z.number(), zoom: z.number() }),
-  config: z.unknown(),
-  created_at: z.string(),
-  updated_at: z.string(),
-  revision: z.number().int().min(1),
-  updated_by: z.uuid().nullable(),
+  deployed: v.optional(v.boolean()),
+  nodes: v.array(v.unknown()),
+  edges: v.array(v.unknown()),
+  canvas_nodes: v.nullish(v.array(v.unknown())),
+  canvas_edges: v.nullish(v.array(v.unknown())),
+  viewport: v.object({ x: v.number(), y: v.number(), zoom: v.number() }),
+  config: v.unknown(),
+  created_at: v.string(),
+  updated_at: v.string(),
+  revision,
+  updated_by: v.nullable(uuid),
 });
-export type FlowDetail = z.infer<typeof FlowDetailSchema>;
+export type FlowDetail = v.InferOutput<typeof FlowDetailSchema>;
 
-export const FlowConflictSchema = z.looseObject({
-  error: z.string(),
-  current_revision: z.number().int().min(1),
-  updated_by: z.uuid().nullable(),
+/** One persisted run of a flow (`GET /flows/{id}/executions`). */
+export const ExecutionRecordSchema = v.looseObject({
+  id: v.string(),
+  flow_id: v.string(),
+  trace_id: v.string(),
+  status: v.string(),
+  started_at: v.string(),
+  completed_at: v.nullish(v.string()),
+  duration_ms: v.nullish(v.number()),
+  error: v.nullish(v.string()),
+  node_logs: v.optional(v.unknown()),
 });
-export type FlowConflict = z.infer<typeof FlowConflictSchema>;
+export type ExecutionRecord = v.InferOutput<typeof ExecutionRecordSchema>;
+
+export const ExecutionListResponseSchema = v.looseObject({
+  flow_id: v.string(),
+  executions: v.array(ExecutionRecordSchema),
+});
+export type ExecutionListResponse = v.InferOutput<
+  typeof ExecutionListResponseSchema
+>;
+
+export const FlowConflictSchema = v.looseObject({
+  error: v.string(),
+  current_revision: revision,
+  updated_by: v.nullable(uuid),
+});
+export type FlowConflict = v.InferOutput<typeof FlowConflictSchema>;
 
 /** Create/import response: the app navigates to its id. */
-export const CreateFlowResponseSchema = z.looseObject({
-  id: z.string().min(1),
-  name: z.string(),
-  description: z.string().optional(),
-  status: z.string().optional(),
-  created_at: z.string().optional(),
+export const CreateFlowResponseSchema = v.looseObject({
+  id: nonEmpty,
+  name: v.string(),
+  description: v.optional(v.string()),
+  status: v.optional(v.string()),
+  created_at: v.optional(v.string()),
 });
-export type CreateFlowResponse = z.infer<typeof CreateFlowResponseSchema>;
+export type CreateFlowResponse = v.InferOutput<typeof CreateFlowResponseSchema>;
 
 /** Start/deploy response. `node_map` links engine events (by core node id)
  *  to canvas nodes. */
-export const StartFlowResponseSchema = z
-  .looseObject({
-    flow_id: z.string(),
-    trace_id: z.string().optional(),
-    status: z.enum(["deployed", "scheduled", "queued"]),
-    node_map: z.record(z.string(), z.string()),
-    routes: z
-      .array(z.object({ method: z.string(), path: z.string() }))
-      .optional(),
-    deployment_revision_id: z.uuid().optional(),
-  })
-  .superRefine((response, context) => {
-    if (response.status === "queued" && !response.trace_id) {
-      context.addIssue({
-        code: "custom",
-        path: ["trace_id"],
+export const StartFlowResponseSchema = v.pipe(
+  v.looseObject({
+    flow_id: v.string(),
+    trace_id: v.optional(v.string()),
+    status: v.picklist(["deployed", "scheduled", "queued"]),
+    node_map: plainRecord(v.string()),
+    routes: v.optional(
+      v.array(v.object({ method: v.string(), path: v.string() })),
+    ),
+    deployment_revision_id: v.optional(uuid),
+  }),
+  v.rawCheck(({ dataset, addIssue }) => {
+    if (
+      dataset.typed &&
+      dataset.value.status === "queued" &&
+      !dataset.value.trace_id
+    ) {
+      addIssue({
         message: "Queued flow starts require a trace ID",
+        path: [
+          {
+            type: "object",
+            origin: "value",
+            input: dataset.value,
+            key: "trace_id",
+            value: undefined,
+          },
+        ],
       });
     }
-  });
-export type StartFlowResponse = z.infer<typeof StartFlowResponseSchema>;
+  }),
+);
+export type StartFlowResponse = v.InferOutput<typeof StartFlowResponseSchema>;
 
 // ── Engine events (WebSocket) ────────────────────────────
 
 /** An engine event. Unknown event types are kept (the log shows them
  *  generically); known fields must have the right type. */
-export const EngineEventSchema = z.looseObject({
-  type: z.string().min(1),
-  flow_id: z.string().optional(),
-  trace_id: z.string().optional(),
-  node_id: z.string().optional(),
-  from_node: z.string().optional(),
-  to_node: z.string().optional(),
-  message_id: z.string().optional(),
-  duration_us: z.number().optional(),
-  duration_ms: z.number().optional(),
-  error: z.string().optional(),
+export const EngineEventSchema = v.looseObject({
+  type: nonEmpty,
+  flow_id: v.optional(v.string()),
+  trace_id: v.optional(v.string()),
+  node_id: v.optional(v.string()),
+  from_node: v.optional(v.string()),
+  to_node: v.optional(v.string()),
+  message_id: v.optional(v.string()),
+  duration_us: v.optional(v.number()),
+  duration_ms: v.optional(v.number()),
+  error: v.optional(v.string()),
   /** Payload preview for message_sent events */
-  payload: z.unknown().optional(),
+  payload: v.optional(v.unknown()),
   /** Output preview for node_completed events */
-  output: z.unknown().optional(),
+  output: v.optional(v.unknown()),
   /** Streaming chunk for stream_chunk events */
-  chunk: z.string().optional(),
+  chunk: v.optional(v.string()),
   /** Whether streaming is complete for stream_chunk events */
-  done: z.boolean().optional(),
+  done: v.optional(v.boolean()),
 });
-export type EngineEvent = z.infer<typeof EngineEventSchema>;
+export type EngineEvent = v.InferOutput<typeof EngineEventSchema>;
 
-export const FlowPresenceUserSchema = z.looseObject({
-  user_id: z.uuid(),
-  username: z.string(),
+export const FlowPresenceUserSchema = v.looseObject({
+  user_id: uuid,
+  username: v.string(),
 });
-export type FlowPresenceUser = z.infer<typeof FlowPresenceUserSchema>;
+export type FlowPresenceUser = v.InferOutput<typeof FlowPresenceUserSchema>;
 
-export const FlowPresenceEventSchema = z.looseObject({
-  type: z.literal("flow_presence"),
-  flow_id: z.uuid(),
-  users: z.array(FlowPresenceUserSchema),
+export const FlowPresenceEventSchema = v.looseObject({
+  type: v.literal("flow_presence"),
+  flow_id: uuid,
+  users: v.array(FlowPresenceUserSchema),
 });
-export type FlowPresenceEvent = z.infer<typeof FlowPresenceEventSchema>;
+export type FlowPresenceEvent = v.InferOutput<typeof FlowPresenceEventSchema>;
 
 // ── Plugins ──────────────────────────────────────────────
 
@@ -269,79 +321,80 @@ const PORT_TYPES = [
   "binary",
 ] as const;
 
-export const PluginPortSchema = z.looseObject({
-  id: z.string(),
-  name: z.string(),
+export const PluginPortSchema = v.looseObject({
+  id: v.string(),
+  name: v.string(),
   // Types the editor doesn't know are shown as `any`.
-  type: z.enum(PORT_TYPES).catch("any"),
-  required: z.boolean().default(false),
+  type: v.fallback(v.picklist(PORT_TYPES), "any"),
+  required: v.optional(v.boolean(), false),
 });
 
 /** One entry of GET /plugins, shaped like an editor node definition. */
-export const PluginEntrySchema = z.looseObject({
-  type: z.string().min(1),
-  label: z.string().optional(),
-  description: z.string().optional(),
-  icon: z.string().optional(),
-  inputs: z.array(PluginPortSchema).default([]),
-  outputs: z.array(PluginPortSchema).default([]),
-  defaultConfig: z.record(z.string(), z.unknown()).default({}),
+export const PluginEntrySchema = v.looseObject({
+  type: nonEmpty,
+  label: v.optional(v.string()),
+  description: v.optional(v.string()),
+  icon: v.optional(v.string()),
+  inputs: v.optional(v.array(PluginPortSchema), []),
+  outputs: v.optional(v.array(PluginPortSchema), []),
+  defaultConfig: v.optional(plainRecord(v.unknown()), {}),
 });
-export type PluginEntry = z.infer<typeof PluginEntrySchema>;
+export type PluginEntry = v.InferOutput<typeof PluginEntrySchema>;
 
-export const PluginListSchema = z.looseObject({
-  plugins: z.array(z.unknown()),
-});
-
-export const McpToolSchema = z.looseObject({
-  name: z.string().min(1),
-  description: z.string().optional(),
-  inputSchema: z.record(z.string(), z.unknown()),
-});
-export type McpTool = z.infer<typeof McpToolSchema>;
-
-export const McpToolsResponseSchema = z.looseObject({
-  tools: z.array(McpToolSchema),
+export const PluginListSchema = v.looseObject({
+  plugins: v.array(v.unknown()),
 });
 
-export const OpenApiSpecSummarySchema = z.looseObject({
-  id: z.string().min(1),
-  name: z.string(),
-  title: z.string().optional(),
-  specVersion: z.string().optional(),
-  createdAt: z.string().optional(),
-  operationCount: z.number().optional(),
+export const McpToolSchema = v.looseObject({
+  name: nonEmpty,
+  description: v.optional(v.string()),
+  inputSchema: plainRecord(v.unknown()),
 });
-export type OpenApiSpecSummary = z.infer<typeof OpenApiSpecSummarySchema>;
+export type McpTool = v.InferOutput<typeof McpToolSchema>;
 
-export const OpenApiSpecListSchema = z.looseObject({
-  specs: z.array(OpenApiSpecSummarySchema),
+export const McpToolsResponseSchema = v.looseObject({
+  tools: v.array(McpToolSchema),
 });
 
-export const OpenApiOperationSchema = z.looseObject({
-  operationId: z.string().min(1),
-  method: z.string().min(1),
-  path: z.string().min(1),
-  summary: z.string().nullish(),
-  parameters: z
-    .array(
-      z.looseObject({
-        name: z.string(),
-        location: z.string(),
-        required: z.boolean().default(false),
-        schema: z.unknown().optional(),
+export const OpenApiSpecSummarySchema = v.looseObject({
+  id: nonEmpty,
+  name: v.string(),
+  title: v.optional(v.string()),
+  specVersion: v.optional(v.string()),
+  createdAt: v.optional(v.string()),
+  operationCount: v.optional(v.number()),
+});
+export type OpenApiSpecSummary = v.InferOutput<typeof OpenApiSpecSummarySchema>;
+
+export const OpenApiSpecListSchema = v.looseObject({
+  specs: v.array(OpenApiSpecSummarySchema),
+});
+
+export const OpenApiOperationSchema = v.looseObject({
+  operationId: nonEmpty,
+  method: nonEmpty,
+  path: nonEmpty,
+  summary: v.nullish(v.string()),
+  parameters: v.optional(
+    v.array(
+      v.looseObject({
+        name: v.string(),
+        location: v.string(),
+        required: v.optional(v.boolean(), false),
+        schema: v.optional(v.unknown()),
       }),
-    )
-    .default([]),
-  requestBody: z.unknown().nullish(),
-  securitySchemes: z.array(z.string()).default([]),
+    ),
+    [],
+  ),
+  requestBody: v.nullish(v.unknown()),
+  securitySchemes: v.optional(v.array(v.string()), []),
 });
-export type OpenApiOperation = z.infer<typeof OpenApiOperationSchema>;
+export type OpenApiOperation = v.InferOutput<typeof OpenApiOperationSchema>;
 
-export const OpenApiOperationsResponseSchema = z.looseObject({
-  servers: z.array(z.string()).default([]),
-  operations: z.array(OpenApiOperationSchema),
+export const OpenApiOperationsResponseSchema = v.looseObject({
+  servers: v.optional(v.array(v.string()), []),
+  operations: v.array(OpenApiOperationSchema),
 });
-export type OpenApiOperationsResponse = z.infer<
+export type OpenApiOperationsResponse = v.InferOutput<
   typeof OpenApiOperationsResponseSchema
 >;

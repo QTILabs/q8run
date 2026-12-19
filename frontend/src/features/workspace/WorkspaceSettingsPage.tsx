@@ -1,230 +1,212 @@
-import {
-  type GrantableRole,
-  type GroupMapping,
-  workspacesApi,
-} from "@/api/workspaces";
-import { WorkspaceSelector } from "@/components/layout/WorkspaceSelector";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { canManage } from "@/lib/returnTo";
-import { selectActiveRole, useAuthStore } from "@/stores/authStore";
+import { Field, Form, createForm, reset } from "@formisch/solid/v2";
+import { Plus, Trash2 } from "@lucide/solid";
+import { useMutation, useQueryClient } from "@tanstack/solid-query";
 import { HTTPError } from "ky";
-import { Loader2, Plus, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Errored, For, Loading, Show, createSignal } from "solid-js";
+import { workspacesApi } from "~/api/workspaces";
+import { ConfirmDialog } from "~/components/common/ConfirmDialog";
+import { FormField } from "~/components/common/FormField";
+import { OptionSelect } from "~/components/common/OptionSelect";
+import { PageLoading } from "~/components/common/Spinner";
+import { notifyError, notifySuccess } from "~/components/common/notify";
+import { PageShell } from "~/components/layout/AppHeader";
+import { Alert, AlertDescription } from "~/components/ui/alert";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "~/components/ui/table";
+import { GroupMappingFormSchema } from "~/lib/formSchemas";
+import { canManage } from "~/lib/returnTo";
+import type { GrantableRole, GroupMapping } from "~/lib/schemas";
+import { useGroupMappings } from "~/queries/hooks";
+import { qk } from "~/queries/keys";
+import { useAuth } from "~/state/auth";
 import { InvitesSection } from "./InvitesSection";
-import { MembersSection } from "./MembersSection";
+import { GRANTABLE_ROLES, MembersSection } from "./MembersSection";
 
 export function WorkspaceSettingsPage() {
-  const workspaceSlug = useAuthStore((s) => s.activeWorkspaceSlug);
-  const isManager = canManage(useAuthStore(selectActiveRole));
+  const auth = useAuth();
+  const queryClient = useQueryClient();
+  const isManager = () => canManage(auth.activeRole());
+  const slug = () => auth.activeSlug() ?? "";
+  const mappings = useGroupMappings(isManager);
+  const [deleteTarget, setDeleteTarget] = createSignal<GroupMapping | null>(
+    null,
+  );
+  const form = createForm({
+    schema: GroupMappingFormSchema,
+    initialInput: { group: "", role: "viewer" },
+  });
 
-  const [mappings, setMappings] = useState<GroupMapping[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [group, setGroup] = useState("");
-  const [role, setRole] = useState<GrantableRole>("viewer");
-  const [saving, setSaving] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<GroupMapping | null>(null);
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: qk.groupMappings(slug()) });
 
-  const load = useCallback(async (id: string, isCancelled: () => boolean) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const list = await workspacesApi.listGroupMappings(id);
-      if (!isCancelled()) setMappings(list);
-    } catch {
-      if (!isCancelled()) setError("Failed to load group mappings");
-    } finally {
-      if (!isCancelled()) setLoading(false);
-    }
-  }, []);
+  const add = useMutation(() => ({
+    mutationFn: (input: { group: string; role: GrantableRole }) =>
+      workspacesApi.createGroupMapping(slug(), input.group.trim(), input.role),
+    onSuccess: () => {
+      reset(form);
+      return refresh();
+    },
+    onError: (err) =>
+      err instanceof HTTPError && err.response.status === 409
+        ? notifyError(err, "That group is already mapped in this workspace")
+        : notifyError(err, "Failed to add mapping"),
+  }));
 
-  useEffect(() => {
-    let cancelled = false;
-    setMappings([]);
-    if (workspaceSlug && isManager) load(workspaceSlug, () => cancelled);
-    return () => {
-      cancelled = true;
-    };
-  }, [load, workspaceSlug, isManager]);
-
-  const add = async () => {
-    if (!workspaceSlug || !group.trim()) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const m = await workspacesApi.createGroupMapping(
-        workspaceSlug,
-        group.trim(),
-        role,
-      );
-      setMappings((prev) => [...prev, m]);
-      setGroup("");
-    } catch (e) {
-      setError(
-        e instanceof HTTPError && e.response.status === 409
-          ? "That group is already mapped in this workspace"
-          : "Failed to add mapping",
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const remove = async () => {
-    if (!workspaceSlug || !deleteTarget) return;
-    setSaving(true);
-    try {
-      await workspacesApi.deleteGroupMapping(workspaceSlug, deleteTarget.id);
-      setMappings((prev) => prev.filter((m) => m.id !== deleteTarget.id));
-      setDeleteTarget(null);
-    } catch {
-      setError("Failed to delete mapping");
-      setDeleteTarget(null);
-    } finally {
-      setSaving(false);
-    }
-  };
+  const remove = useMutation(() => ({
+    mutationFn: (id: string) => workspacesApi.deleteGroupMapping(slug(), id),
+    onSuccess: () => {
+      notifySuccess("Mapping removed");
+      return refresh();
+    },
+    onError: (err) => notifyError(err, "Failed to delete mapping"),
+  }));
 
   return (
-    <div className="min-h-screen bg-slate-950">
-      <div className="border-b border-slate-800">
-        <div className="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between">
-          <h1 className="text-lg font-semibold text-slate-100">
-            Workspace settings
-          </h1>
-          <div className="flex items-center gap-3">
-            <WorkspaceSelector />
-            <Link
-              to="/"
-              className="px-3 py-2 text-slate-300 hover:bg-slate-800 text-sm rounded-lg border border-slate-700"
-            >
-              Back
-            </Link>
-          </div>
-        </div>
-      </div>
-
-      <div className="max-w-5xl mx-auto px-6 py-8">
-        {workspaceSlug && (
-          <MembersSection slug={workspaceSlug} canManage={isManager} />
-        )}
-        {workspaceSlug && isManager && <InvitesSection slug={workspaceSlug} />}
-        <h2 className="text-base font-medium text-slate-100">
-          SSO group mappings
-        </h2>
-        <p className="text-sm text-slate-500 mt-1 mb-4">
-          Members of an identity-provider group receive the mapped role. Owners
-          are always added manually. Changes apply at the member's next sign-in
-          and when a mapping changes.
-        </p>
-
-        {!isManager ? (
-          <p className="text-sm text-slate-400">
-            Only workspace owners and admins can manage group mappings.
-          </p>
-        ) : (
+    <PageShell>
+      <h1 class="mb-6 text-lg font-semibold">Workspace settings</h1>
+      <Show
+        when={auth.activeSlug()}
+        fallback={
+          <Alert>
+            <AlertDescription>
+              You do not belong to a workspace yet. Ask an owner for an invite
+              link.
+            </AlertDescription>
+          </Alert>
+        }
+      >
+        {(activeSlug) => (
           <>
-            {error && (
-              <p role="alert" className="text-sm text-red-400 mb-3">
-                {error}
-              </p>
-            )}
-            <form
-              className="flex items-end gap-3 mb-6"
-              onSubmit={(e) => {
-                e.preventDefault();
-                add();
-              }}
-            >
-              <div className="flex flex-col gap-1">
-                <label htmlFor="gm-group" className="text-xs text-slate-500">
-                  OIDC group
-                </label>
-                <input
-                  id="gm-group"
-                  value={group}
-                  maxLength={256}
-                  onChange={(e) => setGroup(e.target.value)}
-                  className="bg-slate-800 border border-slate-700 rounded-md px-3 py-2 text-sm text-slate-200"
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <label htmlFor="gm-role" className="text-xs text-slate-500">
-                  Role
-                </label>
-                <select
-                  id="gm-role"
-                  value={role}
-                  onChange={(e) => setRole(e.target.value as GrantableRole)}
-                  className="bg-slate-800 border border-slate-700 rounded-md px-3 py-2 text-sm text-slate-200"
+            <MembersSection slug={activeSlug()} canManage={isManager()} />
+            <Show when={isManager()}>
+              <InvitesSection slug={activeSlug()} />
+              <section>
+                <h2 class="text-base font-medium">SSO group mappings</h2>
+                <p class="mb-4 mt-1 text-sm text-muted-foreground">
+                  Members of an identity-provider group receive the mapped role.
+                  Owners are always added manually. Changes apply at the
+                  member's next sign-in and when a mapping changes.
+                </p>
+                <Form
+                  of={form}
+                  class="mb-6 flex flex-wrap items-start gap-3"
+                  onSubmit={(output) => add.mutate(output)}
                 >
-                  <option value="viewer">viewer</option>
-                  <option value="admin">admin</option>
-                  <option value="developer">developer</option>
-                </select>
-              </div>
-              <button
-                type="submit"
-                disabled={saving || !group.trim()}
-                className="flex items-center gap-2 px-3 py-2 bg-q8-600 hover:bg-q8-500 disabled:opacity-50 text-white text-sm rounded-lg"
-              >
-                <Plus size={14} aria-hidden="true" /> Add
-              </button>
-            </form>
-
-            {loading ? (
-              <Loader2 className="animate-spin text-slate-500" size={20} />
-            ) : mappings.length === 0 ? (
-              <p className="text-sm text-slate-500">No group mappings yet.</p>
-            ) : (
-              <table className="w-full text-sm text-left">
-                <thead className="text-xs text-slate-500">
-                  <tr>
-                    <th className="py-2">Group</th>
-                    <th className="py-2">Role</th>
-                    <th className="py-2">
-                      <span className="sr-only">Actions</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="text-slate-200">
-                  {mappings.map((m) => (
-                    <tr key={m.id} className="border-t border-slate-800">
-                      <td className="py-2 break-all">{m.oidc_group}</td>
-                      <td className="py-2">{m.role}</td>
-                      <td className="py-2 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(m)}
-                          aria-label={`Delete mapping for ${m.oidc_group}`}
-                          className="p-2 text-slate-400 hover:text-red-400"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
+                  <Field of={form} path={["group"]}>
+                    {(field) => (
+                      <FormField
+                        label="Identity provider group"
+                        htmlFor="group-name"
+                        class="w-64"
+                        error={field.errors?.[0]}
+                      >
+                        <Input
+                          {...field.props}
+                          id="group-name"
+                          value={field.input ?? ""}
+                        />
+                      </FormField>
+                    )}
+                  </Field>
+                  <Field of={form} path={["role"]}>
+                    {(field) => (
+                      <FormField label="Role" htmlFor="group-role" class="w-64">
+                        <OptionSelect
+                          id="group-role"
+                          value={field.input ?? "viewer"}
+                          options={GRANTABLE_ROLES}
+                          onChange={(next) =>
+                            field.onInput(next as GrantableRole)
+                          }
+                        />
+                      </FormField>
+                    )}
+                  </Field>
+                  <Button type="submit" class="mt-5" disabled={add.isPending}>
+                    <Plus /> Add mapping
+                  </Button>
+                </Form>
+                <Errored
+                  fallback={
+                    <p role="alert" class="text-sm text-destructive">
+                      Failed to load group mappings.
+                    </p>
+                  }
+                >
+                  <Loading fallback={<PageLoading label="Loading mappings…" />}>
+                    <Show
+                      when={mappings.data.length > 0}
+                      fallback={
+                        <p class="text-sm text-muted-foreground">
+                          No group mappings yet.
+                        </p>
+                      }
+                    >
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Group</TableHead>
+                            <TableHead>Role</TableHead>
+                            <TableHead>
+                              <span class="sr-only">Actions</span>
+                            </TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          <For each={mappings.data}>
+                            {(m) => (
+                              <TableRow>
+                                <TableCell class="break-all">
+                                  {m.oidc_group}
+                                </TableCell>
+                                <TableCell>{m.role}</TableCell>
+                                <TableCell class="text-right">
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    class="text-destructive"
+                                    aria-label={`Delete mapping ${m.oidc_group}`}
+                                    onClick={() => setDeleteTarget(m)}
+                                  >
+                                    <Trash2 />
+                                  </Button>
+                                </TableCell>
+                              </TableRow>
+                            )}
+                          </For>
+                        </TableBody>
+                      </Table>
+                    </Show>
+                  </Loading>
+                </Errored>
+              </section>
+            </Show>
           </>
         )}
-      </div>
-
+      </Show>
       <ConfirmDialog
-        open={deleteTarget !== null}
-        title="Delete group mapping"
+        open={deleteTarget() !== null}
+        title="Delete mapping"
         confirmLabel="Delete"
-        variant="danger"
-        loading={saving}
-        onConfirm={remove}
+        onConfirm={() => {
+          const target = deleteTarget();
+          setDeleteTarget(null);
+          if (target) remove.mutate(target.id);
+        }}
         onCancel={() => setDeleteTarget(null)}
       >
-        Members who only have access through{" "}
-        <strong>{deleteTarget?.oidc_group}</strong> lose access to this
-        workspace immediately.
+        Members that only have access through{" "}
+        <strong>{deleteTarget()?.oidc_group}</strong> lose it at their next
+        sign-in.
       </ConfirmDialog>
-    </div>
+    </PageShell>
   );
 }

@@ -1,0 +1,685 @@
+import {
+  type EdgeConnection,
+  type Node,
+  type NodeProps,
+  type SolidFlowEdge,
+  type XYPosition,
+  createEdgeStore,
+  createNodeStore,
+} from "@dschz/solid-flow";
+import type { JSX } from "@solidjs/web";
+import { useMutation, useQueryClient } from "@tanstack/solid-query";
+import { HTTPError } from "ky";
+import {
+  type ParentProps,
+  createContext,
+  createMemo,
+  createStore,
+  flush,
+  snapshot,
+  useContext,
+} from "solid-js";
+import * as v from "valibot";
+import { getActiveWorkspaceSlug } from "~/api/client";
+import { type SaveFlowRequest, flowsApi } from "~/api/flows";
+import { type NodeDefinition, createNodeData } from "~/lib/nodeDefinitions";
+import {
+  type FlowConflict,
+  FlowConflictSchema,
+  type FlowDetail,
+} from "~/lib/schemas";
+import { qk } from "~/queries/keys";
+import type { NodeStatus, Q8NodeData } from "~/types/flow";
+
+/** The one custom node type the canvas renders. */
+export type Q8NodeTypes = {
+  q8node: (props: NodeProps<Q8NodeData, "q8node">) => JSX.Element;
+};
+export type Q8Node = Node<Q8NodeData, "q8node">;
+
+export interface Viewport {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export interface SaveResponse {
+  revision: number;
+}
+
+export interface EditorDeps {
+  /** Sends one save to the server (optimistic revision). */
+  persist: (flowId: string, request: SaveFlowRequest) => Promise<SaveResponse>;
+  /** Fetches the server's current revision for the overwrite path. */
+  fetchRevision: (flowId: string) => Promise<number>;
+  /** Looks up a built-in or plugin node definition by type. */
+  findDefinition: (type: string) => NodeDefinition | undefined;
+}
+
+type Q8Edge = SolidFlowEdge;
+
+interface Snapshot {
+  nodes: Q8Node[];
+  edges: Q8Edge[];
+  flowName: string;
+}
+
+const HISTORY_LIMIT = 100;
+/** Edits to the same key within this window share one undo step. */
+const COALESCE_MS = 800;
+/** Horizontal gap between a node and the one added after it. */
+const NEXT_NODE_DX = 280;
+const NEXT_NODE_DY = 110;
+
+let idCounter = 0;
+function newNodeId(): string {
+  idCounter++;
+  return `node_${Date.now()}_${idCounter}`;
+}
+
+/** Fills a saved node's ports/category/icon from its definition when absent. */
+function enrichNode(
+  raw: Q8Node,
+  findDefinition: EditorDeps["findDefinition"],
+): Q8Node {
+  const data = raw.data;
+  const nodeType =
+    data.type ?? ((data as Record<string, unknown>).nodeType as string);
+  if (nodeType && (!data.inputs?.length || !data.outputs?.length)) {
+    const def = findDefinition(nodeType);
+    if (def) {
+      return {
+        ...raw,
+        data: {
+          ...data,
+          inputs: data.inputs?.length ? data.inputs : def.inputs,
+          outputs: data.outputs?.length ? data.outputs : def.outputs,
+          category: data.category ?? def.category,
+          icon: data.icon ?? def.icon,
+        },
+      };
+    }
+  }
+  return raw;
+}
+
+/**
+ * The working copy of one flow: graph, selection, unsaved-change tracking,
+ * undo/redo and optimistic-revision saves. Server I/O is injected, so the
+ * revision/conflict rules can be exercised without a network.
+ */
+export function createEditorState(deps: EditorDeps) {
+  const [nodes, setNodes] = createNodeStore<Q8NodeTypes>([]);
+  const [edges, setEdges] = createEdgeStore([]);
+  const [meta, setMeta] = createStore({
+    flowId: null as string | null,
+    flowName: "Untitled Flow",
+    revision: null as number | null,
+    saving: false,
+    dirty: false,
+    saveError: null as string | null,
+    saveConflict: null as FlowConflict | null,
+    loadError: null as string | null,
+    /** True while the flow's public hooks are live on the server. */
+    deployed: false,
+    selectedNodeId: null as string | null,
+    configOpen: false,
+    /** Output handle whose "+" asked for a next node (opens the picker). */
+    addAfter: null as { nodeId: string; handle: string } | null,
+    /** Run status per canvas node; engine events write here. */
+    nodeStatus: {} as Record<string, NodeStatus>,
+    canUndo: false,
+    canRedo: false,
+  });
+
+  /** Bumped on every edit, so a save can tell whether newer edits exist. */
+  let version = 0;
+  let past: Snapshot[] = [];
+  let future: Snapshot[] = [];
+  let lastPush = { key: "", at: 0 };
+
+  const syncHistoryFlags = () =>
+    setMeta((m) => {
+      m.canUndo = past.length > 0;
+      m.canRedo = future.length > 0;
+    });
+
+  const takeSnapshot = (): Snapshot => ({
+    nodes: snapshot(nodes) as Q8Node[],
+    edges: snapshot(edges) as Q8Edge[],
+    flowName: meta.flowName,
+  });
+
+  /** Records the state before an edit. Same-key edits in quick succession
+   *  (typing in one field) collapse into one step. */
+  const pushHistory = (key = "") => {
+    const now = Date.now();
+    if (key && lastPush.key === key && now - lastPush.at < COALESCE_MS) {
+      lastPush.at = now;
+      return;
+    }
+    lastPush = { key, at: now };
+    flush();
+    past.push(takeSnapshot());
+    if (past.length > HISTORY_LIMIT) past.shift();
+    future = [];
+    syncHistoryFlags();
+  };
+
+  const markDirty = () => {
+    version++;
+    setMeta((m) => {
+      m.dirty = true;
+    });
+  };
+
+  const restore = (snap: Snapshot) => {
+    setNodes(() => structuredClone(snap.nodes));
+    setEdges(() => structuredClone(snap.edges));
+    setMeta((m) => {
+      m.flowName = snap.flowName;
+      if (
+        m.selectedNodeId &&
+        !snap.nodes.some((n) => n.id === m.selectedNodeId)
+      ) {
+        m.selectedNodeId = null;
+        m.configOpen = false;
+      }
+    });
+    markDirty();
+  };
+
+  const undo = () => {
+    const previous = past.pop();
+    if (!previous) return;
+    flush();
+    future.push(takeSnapshot());
+    lastPush = { key: "", at: 0 };
+    restore(previous);
+    syncHistoryFlags();
+  };
+
+  const redo = () => {
+    const next = future.pop();
+    if (!next) return;
+    flush();
+    past.push(takeSnapshot());
+    lastPush = { key: "", at: 0 };
+    restore(next);
+    syncHistoryFlags();
+  };
+
+  // ── Loading ────────────────────────────────────────────
+
+  const loadFlow = (flow: FlowDetail) => {
+    const raw = (flow.canvas_nodes ?? []) as Q8Node[];
+    const loadedNodes = raw.map((n) => enrichNode(n, deps.findDefinition));
+    const loadedEdges = (flow.canvas_edges ?? []) as Q8Edge[];
+    setNodes(() => loadedNodes);
+    setEdges(() => loadedEdges);
+    past = [];
+    future = [];
+    lastPush = { key: "", at: 0 };
+    setMeta((m) => {
+      m.flowId = flow.id;
+      m.flowName = flow.name;
+      m.revision = flow.revision;
+      m.dirty = false;
+      m.saving = false;
+      m.saveError = null;
+      m.saveConflict = null;
+      m.loadError = null;
+      m.deployed = flow.deployed === true;
+      m.selectedNodeId = null;
+      m.configOpen = false;
+      m.addAfter = null;
+      m.nodeStatus = {};
+      m.canUndo = false;
+      m.canRedo = false;
+    });
+  };
+
+  const clear = () => {
+    setNodes(() => []);
+    setEdges(() => []);
+    past = [];
+    future = [];
+    version++;
+    setMeta((m) => {
+      m.flowId = null;
+      m.flowName = "Untitled Flow";
+      m.revision = null;
+      m.dirty = false;
+      m.saving = false;
+      m.deployed = false;
+      m.saveError = null;
+      m.saveConflict = null;
+      m.loadError = null;
+      m.selectedNodeId = null;
+      m.configOpen = false;
+      m.nodeStatus = {};
+      m.canUndo = false;
+      m.canRedo = false;
+    });
+  };
+
+  // ── Graph edits ────────────────────────────────────────
+
+  const addNode = (def: NodeDefinition, position: XYPosition): string => {
+    pushHistory();
+    const id = newNodeId();
+    const node: Q8Node = {
+      id,
+      type: "q8node",
+      position,
+      data: createNodeData(def),
+    };
+    setNodes((draft) => {
+      draft.push(node);
+    });
+    markDirty();
+    return id;
+  };
+
+  const connect = (
+    connection: Omit<EdgeConnection, "id"> & { id?: string },
+  ) => {
+    flush();
+    const { source, target } = connection;
+    if (!source || !target || source === target) return;
+    const duplicate = edges.some(
+      (e) =>
+        e.source === source &&
+        e.target === target &&
+        (e.sourceHandle ?? null) === (connection.sourceHandle ?? null) &&
+        (e.targetHandle ?? null) === (connection.targetHandle ?? null),
+    );
+    if (duplicate) return;
+    pushHistory();
+    const handle = connection.sourceHandle ?? "out";
+    const edge: Q8Edge = {
+      id: `e_${source}_${handle}_${target}_${connection.targetHandle ?? "in"}`,
+      source,
+      target,
+      sourceHandle: connection.sourceHandle ?? undefined,
+      targetHandle: connection.targetHandle ?? undefined,
+      animated: true,
+    };
+    setEdges((draft) => {
+      draft.push(edge);
+    });
+    markDirty();
+  };
+
+  /** Adds `def` to the right of `sourceId` and wires `sourceHandle` into its
+   *  first input — the "+" on an output handle. */
+  const addNodeAfter = (
+    sourceId: string,
+    sourceHandle: string | null,
+    def: NodeDefinition,
+  ): string | null => {
+    flush();
+    const source = nodes.find((n) => n.id === sourceId);
+    if (!source) return null;
+    const siblings = edges.filter(
+      (e) => e.source === sourceId && (e.sourceHandle ?? null) === sourceHandle,
+    ).length;
+    const position = {
+      x: source.position.x + NEXT_NODE_DX,
+      y: source.position.y + siblings * NEXT_NODE_DY,
+    };
+    const id = addNode(def, position);
+    const target = def.inputs[0];
+    connect({
+      source: sourceId,
+      sourceHandle,
+      target: id,
+      targetHandle: target?.id ?? null,
+    });
+    setMeta((m) => {
+      m.selectedNodeId = id;
+      m.addAfter = null;
+    });
+    return id;
+  };
+
+  const requestAddAfter = (nodeId: string, handle: string) =>
+    setMeta((m) => {
+      m.addAfter = { nodeId, handle };
+    });
+
+  const cancelAddAfter = () =>
+    setMeta((m) => {
+      m.addAfter = null;
+    });
+
+  const removeNodes = (ids: string[]) => {
+    flush();
+    if (ids.length === 0) return;
+    pushHistory();
+    const gone = new Set(ids);
+    setNodes((draft) => draft.filter((n) => !gone.has(n.id)));
+    setEdges((draft) =>
+      draft.filter((e) => !gone.has(e.source) && !gone.has(e.target)),
+    );
+    setMeta((m) => {
+      if (m.selectedNodeId && gone.has(m.selectedNodeId)) {
+        m.selectedNodeId = null;
+        m.configOpen = false;
+      }
+    });
+    markDirty();
+  };
+
+  const removeEdges = (ids: string[]) => {
+    if (ids.length === 0) return;
+    pushHistory();
+    const gone = new Set(ids);
+    setEdges((draft) => draft.filter((e) => !gone.has(e.id)));
+    markDirty();
+  };
+
+  /** Deletes the current canvas selection (nodes and edges). */
+  const removeSelected = () => {
+    flush();
+    const nodeIds = nodes.filter((n) => n.selected).map((n) => n.id);
+    const edgeIds = edges.filter((e) => e.selected).map((e) => e.id);
+    if (nodeIds.length === 0 && edgeIds.length === 0) return;
+    pushHistory();
+    const goneNodes = new Set(nodeIds);
+    const goneEdges = new Set(edgeIds);
+    setNodes((draft) => draft.filter((n) => !goneNodes.has(n.id)));
+    setEdges((draft) =>
+      draft.filter(
+        (e) =>
+          !goneEdges.has(e.id) &&
+          !goneNodes.has(e.source) &&
+          !goneNodes.has(e.target),
+      ),
+    );
+    setMeta((m) => {
+      if (m.selectedNodeId && goneNodes.has(m.selectedNodeId)) {
+        m.selectedNodeId = null;
+        m.configOpen = false;
+      }
+    });
+    markDirty();
+  };
+
+  const updateNodeData = (id: string, data: Partial<Q8NodeData>) => {
+    pushHistory(`data:${id}`);
+    setNodes((draft) => {
+      const node = draft.find((n) => n.id === id);
+      if (node) Object.assign(node.data, data);
+    });
+    markDirty();
+  };
+
+  const setFlowName = (name: string) => {
+    pushHistory("name");
+    setMeta((m) => {
+      m.flowName = name;
+    });
+    markDirty();
+  };
+
+  /** Called when a node drag begins/ends: positions are the flow's own
+   *  writes, so history and the dirty flag are taken here. */
+  const beginMove = () => pushHistory("move");
+  const endMove = () => markDirty();
+
+  // ── Selection & run status ─────────────────────────────
+
+  const selectNode = (id: string | null) => {
+    setMeta((m) => {
+      m.selectedNodeId = id;
+      if (!id) m.configOpen = false;
+    });
+    // Keep the canvas highlight in step when selection comes from the page.
+    if (nodes.some((n) => (n.id === id) !== Boolean(n.selected))) {
+      setNodes((draft) => {
+        for (const n of draft) n.selected = n.id === id;
+      });
+    }
+  };
+
+  const openConfig = (id: string) =>
+    setMeta((m) => {
+      m.selectedNodeId = id;
+      m.configOpen = true;
+    });
+
+  const closeConfig = () =>
+    setMeta((m) => {
+      m.configOpen = false;
+    });
+
+  const setNodeStatus = (id: string, status: NodeStatus) =>
+    setMeta((m) => {
+      m.nodeStatus[id] = status;
+    });
+
+  const resetAllNodeStatus = () =>
+    setMeta((m) => {
+      m.nodeStatus = {};
+    });
+
+  const describeNodes = () =>
+    nodes.map((n) => ({
+      id: n.id,
+      label: String(n.data.label ?? "Node"),
+      type: String(
+        (n.data as Record<string, unknown>).type ??
+          (n.data as Record<string, unknown>).nodeType ??
+          "unknown",
+      ),
+    }));
+
+  const selectedNode = createMemo(
+    () => nodes.find((n) => n.id === meta.selectedNodeId) as Q8Node | undefined,
+  );
+
+  const setLoadError = (message: string | null) =>
+    setMeta((m) => {
+      m.loadError = message;
+    });
+  const setDeployed = (deployed: boolean) =>
+    setMeta((m) => {
+      m.deployed = deployed;
+    });
+  const setSaveError = (message: string | null) =>
+    setMeta((m) => {
+      m.saveError = message;
+    });
+  const setSaveConflict = (conflict: FlowConflict | null) =>
+    setMeta((m) => {
+      m.saveConflict = conflict;
+    });
+  const setRevision = (revision: number) =>
+    setMeta((m) => {
+      m.revision = revision;
+    });
+
+  // ── Saving ─────────────────────────────────────────────
+
+  /** Saves the canvas against the loaded revision. A stale revision leaves the
+   *  edits dirty and exposes the server's conflict instead of overwriting. */
+  const save = async (viewport: Viewport) => {
+    flush();
+    const flowId = meta.flowId;
+    const revision = meta.revision;
+    if (!flowId || revision === null || meta.saving || meta.saveConflict)
+      return;
+
+    const started = version;
+    const request: SaveFlowRequest = {
+      expected_version: revision,
+      name: meta.flowName,
+      canvas_nodes: snapshot(nodes) as unknown[],
+      canvas_edges: snapshot(edges) as unknown[],
+      viewport,
+    };
+    setMeta((m) => {
+      m.saving = true;
+      m.saveError = null;
+    });
+    try {
+      const response = await deps.persist(flowId, request);
+      flush();
+      if (meta.flowId !== flowId) return;
+      setMeta((m) => {
+        m.revision = response.revision;
+        m.dirty = version !== started ? m.dirty : false;
+        m.saveError = null;
+        m.saveConflict = null;
+      });
+    } catch (err) {
+      flush();
+      if (meta.flowId !== flowId) return;
+      if (err instanceof HTTPError && err.response.status === 409) {
+        let body: unknown = null;
+        try {
+          body = await err.response.json();
+        } catch {
+          body = null;
+        }
+        const conflict = v.safeParse(FlowConflictSchema, body);
+        if (conflict.success) {
+          setMeta((m) => {
+            m.dirty = true;
+            m.saveError = null;
+            m.saveConflict = conflict.output;
+          });
+          return;
+        }
+      }
+      console.error("Save failed:", err);
+      const message =
+        err instanceof Error ? err.message : "Failed to save flow";
+      setMeta((m) => {
+        m.dirty = true;
+        m.saveError = message;
+      });
+    } finally {
+      flush();
+      if (meta.flowId === flowId) {
+        setMeta((m) => {
+          m.saving = false;
+        });
+      }
+    }
+  };
+
+  /** Resolves a conflict in favor of this canvas: adopt the server's current
+   *  revision, then save again. */
+  const overwrite = async (viewport: Viewport) => {
+    flush();
+    const flowId = meta.flowId;
+    if (!flowId) return;
+    try {
+      const latest = await deps.fetchRevision(flowId);
+      flush();
+      if (meta.flowId !== flowId) return;
+      setMeta((m) => {
+        m.revision = latest;
+        m.saveConflict = null;
+        m.saveError = null;
+      });
+      await save(viewport);
+    } catch (err) {
+      flush();
+      if (meta.flowId === flowId) {
+        setSaveError(
+          err instanceof Error
+            ? err.message
+            : "Failed to refresh flow revision",
+        );
+      }
+    }
+  };
+
+  /** Keeps the edits but dismisses the dialog; saving stays blocked until the
+   *  user reloads or overwrites. */
+  const dismissConflict = () => {
+    setSaveConflict(null);
+    setSaveError("Your changes remain unsaved until you reload or overwrite.");
+  };
+
+  return {
+    nodes,
+    edges,
+    setNodes,
+    setEdges,
+    meta,
+    selectedNode,
+    loadFlow,
+    clear,
+    addNode,
+    addNodeAfter,
+    requestAddAfter,
+    cancelAddAfter,
+    connect,
+    removeNodes,
+    removeEdges,
+    removeSelected,
+    updateNodeData,
+    setFlowName,
+    beginMove,
+    endMove,
+    undo,
+    redo,
+    selectNode,
+    openConfig,
+    closeConfig,
+    setNodeStatus,
+    resetAllNodeStatus,
+    describeNodes,
+    setLoadError,
+    setDeployed,
+    setSaveError,
+    setSaveConflict,
+    setRevision,
+    save,
+    overwrite,
+    dismissConflict,
+  };
+}
+
+export type EditorState = ReturnType<typeof createEditorState>;
+
+const EditorContext = createContext<EditorState>();
+
+export function EditorProvider(
+  props: ParentProps<{
+    findDefinition: EditorDeps["findDefinition"];
+  }>,
+) {
+  const queryClient = useQueryClient();
+  const saveMutation = useMutation(() => ({
+    mutationFn: (input: { id: string; request: SaveFlowRequest }) =>
+      flowsApi.update(input.id, input.request),
+    // The flow list shows names and node counts.
+    onSuccess: () => {
+      const slug = getActiveWorkspaceSlug();
+      if (slug)
+        void queryClient.invalidateQueries({ queryKey: qk.flows(slug) });
+    },
+  }));
+  const state = createEditorState({
+    persist: (id, request) => saveMutation.mutate({ id, request }),
+    fetchRevision: async (id) =>
+      (
+        await queryClient.fetchQuery({
+          queryKey: qk.flow(getActiveWorkspaceSlug() ?? "", id),
+          queryFn: () => flowsApi.get(id),
+          staleTime: 0,
+        })
+      ).revision,
+    findDefinition: (type) => props.findDefinition(type),
+  });
+  return <EditorContext value={state}>{props.children}</EditorContext>;
+}
+
+export function useEditor(): EditorState {
+  return useContext(EditorContext);
+}

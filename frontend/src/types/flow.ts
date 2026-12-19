@@ -60,7 +60,7 @@ export type {
   FlowDetail,
   FlowListResponse,
   FlowSummary,
-} from "@/lib/schemas";
+} from "~/lib/schemas";
 
 export interface CreateFlowRequest {
   name: string;

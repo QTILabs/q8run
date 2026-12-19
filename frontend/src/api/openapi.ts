@@ -1,30 +1,31 @@
-import { api, inWorkspace } from "@/api/client";
+import { parse } from "valibot";
+import { api, inWorkspace } from "~/api/client";
 import {
   type OpenApiOperationsResponse,
   OpenApiOperationsResponseSchema,
   OpenApiSpecListSchema,
   type OpenApiSpecSummary,
   OpenApiSpecSummarySchema,
-} from "@/lib/schemas";
+} from "~/lib/schemas";
 
 export type {
   OpenApiOperation,
   OpenApiOperationsResponse,
   OpenApiSpecSummary,
-} from "@/lib/schemas";
+} from "~/lib/schemas";
 
 export const openApiApi = {
   list: (): Promise<OpenApiSpecSummary[]> =>
     api
       .get(inWorkspace("openapi-specs"))
       .json<unknown>()
-      .then((r) => OpenApiSpecListSchema.parse(r).specs),
+      .then((r) => parse(OpenApiSpecListSchema, r).specs),
 
   operations: (id: string): Promise<OpenApiOperationsResponse> =>
     api
       .get(inWorkspace(`openapi-specs/${encodeURIComponent(id)}/operations`))
       .json<unknown>()
-      .then((r) => OpenApiOperationsResponseSchema.parse(r)),
+      .then((r) => parse(OpenApiOperationsResponseSchema, r)),
 
   create: (
     name: string,
@@ -33,7 +34,7 @@ export const openApiApi = {
     api
       .post(inWorkspace("openapi-specs"), { json: { name, spec }, retry: 0 })
       .json<unknown>()
-      .then((r) => OpenApiSpecSummarySchema.parse(r)),
+      .then((r) => parse(OpenApiSpecSummarySchema, r)),
 
   remove: (id: string): Promise<void> =>
     api

@@ -1,4 +1,5 @@
-import { api, workspacePath } from "@/api/client";
+import { parse } from "valibot";
+import { api, workspacePath } from "~/api/client";
 import {
   type CreatedInvite,
   CreatedInviteSchema,
@@ -13,7 +14,7 @@ import {
   InvitePreviewSchema,
   type WorkspaceMember,
   WorkspaceMemberListSchema,
-} from "@/lib/schemas";
+} from "~/lib/schemas";
 
 export type {
   CreatedInvite,
@@ -22,7 +23,7 @@ export type {
   Invite,
   InvitePreview,
   WorkspaceMember,
-} from "@/lib/schemas";
+} from "~/lib/schemas";
 
 export interface CreateInviteInput {
   role: GrantableRole;
@@ -37,7 +38,7 @@ export const workspacesApi = {
     api
       .get(workspacePath(slug, "group-mappings"))
       .json<unknown>()
-      .then((v) => GroupMappingListSchema.parse(v).mappings),
+      .then((v) => parse(GroupMappingListSchema, v).mappings),
 
   createGroupMapping: (
     slug: string,
@@ -49,7 +50,7 @@ export const workspacesApi = {
         json: { oidc_group: oidcGroup, role },
       })
       .json<unknown>()
-      .then((v) => GroupMappingSchema.parse(v)),
+      .then((v) => parse(GroupMappingSchema, v)),
 
   deleteGroupMapping: (slug: string, mappingId: string) =>
     api
@@ -60,7 +61,7 @@ export const workspacesApi = {
     api
       .get(workspacePath(slug, "members"))
       .json<unknown>()
-      .then((v) => WorkspaceMemberListSchema.parse(v).members),
+      .then((v) => parse(WorkspaceMemberListSchema, v).members),
 
   addMember: (slug: string, email: string, role: GrantableRole) =>
     api
@@ -74,7 +75,7 @@ export const workspacesApi = {
     api
       .get(workspacePath(slug, "invites"))
       .json<unknown>()
-      .then((v) => InviteListSchema.parse(v).invites),
+      .then((v) => parse(InviteListSchema, v).invites),
 
   createInvite: (
     slug: string,
@@ -83,7 +84,7 @@ export const workspacesApi = {
     api
       .post(workspacePath(slug, "invites"), { json: input })
       .json<unknown>()
-      .then((v) => CreatedInviteSchema.parse(v)),
+      .then((v) => parse(CreatedInviteSchema, v)),
 
   revokeInvite: (slug: string, inviteId: string) =>
     api.delete(workspacePath(slug, `invites/${inviteId}`)).json<unknown>(),
@@ -92,11 +93,11 @@ export const workspacesApi = {
     api
       .get(`invites/${encodeURIComponent(token)}`)
       .json<unknown>()
-      .then((v) => InvitePreviewSchema.parse(v)),
+      .then((v) => parse(InvitePreviewSchema, v)),
 
   acceptInvite: (token: string) =>
     api
       .post(`invites/${encodeURIComponent(token)}/accept`)
       .json<unknown>()
-      .then((v) => InviteAcceptSchema.parse(v)),
+      .then((v) => parse(InviteAcceptSchema, v)),
 };

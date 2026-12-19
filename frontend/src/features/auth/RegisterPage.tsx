@@ -1,107 +1,127 @@
-import { authService } from "@/api/auth";
-import { AuthFormLayout } from "@/components/ui/AuthFormLayout";
-import { loginUrl, safeReturnTo } from "@/lib/returnTo";
-import { formInputClass, formLabelClass } from "@/lib/styles";
-import { useAuthStore } from "@/stores/authStore";
-import { UserPlus } from "lucide-react";
-import { useEffect, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Field, Form, createForm } from "@formisch/solid/v2";
+import { UserPlus } from "@lucide/solid";
+import { useNavigate, useSearchParams } from "@solidjs/router";
+import { Show, createEffect } from "solid-js";
+import { FormField } from "~/components/common/FormField";
+import { Spinner } from "~/components/common/Spinner";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import { RegisterFormSchema } from "~/lib/formSchemas";
+import { loginUrl, safeReturnTo } from "~/lib/returnTo";
+import { useAuthConfig } from "~/queries/hooks";
+import { useAuth } from "~/state/auth";
+import { AuthFormLayout } from "./AuthFormLayout";
+
+const first = (value: string | string[] | undefined) =>
+  Array.isArray(value) ? value[0] : value;
 
 export function RegisterPage() {
-  const { register, loading, error, user, clearError } = useAuthStore();
+  const auth = useAuth();
   const navigate = useNavigate();
-  const returnTo = safeReturnTo(useSearchParams()[0].get("return_to")) ?? "/";
-  const [email, setEmail] = useState("");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [localEnabled, setLocalEnabled] = useState(true);
+  const [searchParams] = useSearchParams();
+  const config = useAuthConfig();
+  const returnTo = () => safeReturnTo(first(searchParams.return_to)) ?? "/";
+  const form = createForm({ schema: RegisterFormSchema });
+  const localEnabled = () =>
+    config.status !== "success" || config.data.localEnabled;
 
-  useEffect(() => {
-    void authService
-      .config()
-      .then(({ localEnabled }) => setLocalEnabled(localEnabled))
-      .catch(() => setLocalEnabled(true));
-  }, []);
-
-  useEffect(() => {
-    if (user) navigate(returnTo, { replace: true });
-  }, [user, navigate, returnTo]);
-
-  useEffect(() => {
-    clearError();
-  }, [clearError]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await register(email, username, password);
-  };
+  createEffect(
+    () => auth.user(),
+    (user) => {
+      if (user) navigate(returnTo(), { replace: true });
+    },
+  );
 
   return (
     <AuthFormLayout
       title="Create account"
-      error={error}
-      submitLabel="Create account"
-      submitLoadingLabel="Creating account..."
-      submitIcon={UserPlus}
-      loading={loading}
-      onSubmit={handleSubmit}
-      footerText="Already have an account?"
-      footerLinkText="Sign in"
-      footerLinkTo={loginUrl(returnTo, "/login")}
-      showSubmit={localEnabled}
-    >
-      {!localEnabled && (
-        <p className="text-sm text-slate-300">
-          Account registration is disabled. Use single sign-on from the sign-in
-          page.
-        </p>
-      )}
-      {localEnabled && (
+      error={auth.register.error?.message}
+      footer={
         <>
-          <div>
-            <label htmlFor="register-email" className={formLabelClass}>
-              Email
-            </label>
-            <input
-              id="register-email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className={formInputClass}
-              placeholder="you@example.com"
-              required
-            />
-          </div>
-          <div>
-            <label htmlFor="register-username" className={formLabelClass}>
-              Username
-            </label>
-            <input
-              id="register-username"
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              className={formInputClass}
-              placeholder="username"
-              required
-            />
-          </div>
-          <div>
-            <label htmlFor="register-password" className={formLabelClass}>
-              Password
-            </label>
-            <input
-              id="register-password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className={formInputClass}
-              placeholder="••••••••"
-              required
-            />
-          </div>
+          Already have an account?{" "}
+          <a
+            href={loginUrl(returnTo(), "/login")}
+            class="text-primary underline-offset-4 hover:underline"
+          >
+            Sign in
+          </a>
         </>
-      )}
+      }
+    >
+      <Show
+        when={localEnabled()}
+        fallback={
+          <p class="text-sm text-muted-foreground">
+            Account registration is disabled. Use single sign-on from the
+            sign-in page.
+          </p>
+        }
+      >
+        <Form
+          of={form}
+          class="flex flex-col gap-4"
+          onSubmit={(output) => auth.register.mutate(output)}
+        >
+          <Field of={form} path={["email"]}>
+            {(field) => (
+              <FormField
+                label="Email"
+                htmlFor="register-email"
+                error={field.errors?.[0]}
+              >
+                <Input
+                  {...field.props}
+                  id="register-email"
+                  type="email"
+                  autocomplete="email"
+                  placeholder="you@example.com"
+                  value={field.input ?? ""}
+                />
+              </FormField>
+            )}
+          </Field>
+          <Field of={form} path={["username"]}>
+            {(field) => (
+              <FormField
+                label="Username"
+                htmlFor="register-username"
+                error={field.errors?.[0]}
+              >
+                <Input
+                  {...field.props}
+                  id="register-username"
+                  type="text"
+                  autocomplete="username"
+                  placeholder="username"
+                  value={field.input ?? ""}
+                />
+              </FormField>
+            )}
+          </Field>
+          <Field of={form} path={["password"]}>
+            {(field) => (
+              <FormField
+                label="Password"
+                htmlFor="register-password"
+                error={field.errors?.[0]}
+              >
+                <Input
+                  {...field.props}
+                  id="register-password"
+                  type="password"
+                  autocomplete="new-password"
+                  placeholder="••••••••"
+                  value={field.input ?? ""}
+                />
+              </FormField>
+            )}
+          </Field>
+          <Button type="submit" size="lg" disabled={auth.register.isPending}>
+            {auth.register.isPending ? <Spinner /> : <UserPlus />}
+            {auth.register.isPending ? "Creating account…" : "Create account"}
+          </Button>
+        </Form>
+      </Show>
     </AuthFormLayout>
   );
 }

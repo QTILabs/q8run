@@ -1,151 +1,108 @@
-import { Q8Node } from "@/features/editor/nodes/Q8Node";
-import { createNodeData } from "@/lib/nodeDefinitions";
-import { canEdit } from "@/lib/returnTo";
-import { selectActiveRole, useAuthStore } from "@/stores/authStore";
-import { useFlowStore } from "@/stores/flowStore";
-import { findNodeDefinition } from "@/stores/pluginStore";
-import { useUIStore } from "@/stores/uiStore";
-import type { Q8NodeData } from "@/types/flow";
 import {
   Background,
-  BackgroundVariant,
   Controls,
-  type Edge,
   MiniMap,
-  type Node,
-  ReactFlow,
-  type ReactFlowInstance,
-} from "@xyflow/react";
-import { useCallback, useMemo, useRef } from "react";
+  SolidFlow,
+  type XYPosition,
+  useSolidFlow,
+} from "@dschz/solid-flow";
+import { onSettled } from "solid-js";
+import { Q8Node } from "~/features/editor/nodes/Q8Node";
+import { canEdit } from "~/lib/returnTo";
+import { useAuth } from "~/state/auth";
+import { type Viewport, useEditor } from "~/state/editor";
+import { theme } from "~/state/theme";
+
+/** What the page needs from the running canvas. */
+export interface CanvasApi {
+  screenToFlowPosition: (point: XYPosition) => XYPosition;
+  getViewport: () => Viewport;
+  fitView: () => void;
+  zoomIn: () => void;
+  zoomOut: () => void;
+}
+
+/** MIME type the palette puts on a dragged node type. */
+export const NODE_DRAG_TYPE = "application/q8run-node";
 
 const nodeTypes = { q8node: Q8Node };
 
-export function FlowCanvas() {
-  const reactFlowRef = useRef<ReactFlowInstance<Node<Q8NodeData>, Edge> | null>(
-    null,
-  );
-
-  const nodes = useFlowStore((s) => s.nodes);
-  const edges = useFlowStore((s) => s.edges);
-  const onNodesChange = useFlowStore((s) => s.onNodesChange);
-  const onEdgesChange = useFlowStore((s) => s.onEdgesChange);
-  const onConnect = useFlowStore((s) => s.onConnect);
-  const addNode = useFlowStore((s) => s.addNode);
-  const editable = canEdit(useAuthStore(selectActiveRole));
-  const openConfigPanel = useUIStore((s) => s.openConfigPanel);
-
-  const onInit = useCallback(
-    (instance: ReactFlowInstance<Node<Q8NodeData>, Edge>) => {
-      reactFlowRef.current = instance;
-    },
-    [],
-  );
-
-  // Handle drop from palette
-  const onDragOver = useCallback(
-    (e: React.DragEvent) => {
-      if (!editable) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "move";
-    },
-    [editable],
-  );
-
-  const onDrop = useCallback(
-    (e: React.DragEvent) => {
-      if (!editable) return;
-      e.preventDefault();
-      const nodeType = e.dataTransfer.getData("application/q8run-node");
-      if (!nodeType || !reactFlowRef.current) return;
-
-      const def = findNodeDefinition(nodeType);
-      if (!def) return;
-
-      const position = reactFlowRef.current.screenToFlowPosition({
-        x: e.clientX,
-        y: e.clientY,
-      });
-
-      addNode(def.type, createNodeData(def), position);
-    },
-    [addNode, editable],
-  );
-
-  // Open config panel on node double-click
-  const onNodeDoubleClick = useCallback(
-    (_: React.MouseEvent, node: { id: string }) => {
-      if (editable) openConfigPanel(node.id);
-    },
-    [editable, openConfigPanel],
-  );
-
-  const defaultEdgeOptions = useMemo(
-    () => ({
-      animated: true,
-      style: { stroke: "#475569", strokeWidth: 2 },
-    }),
-    [],
-  );
-
-  // Style error edges red + dashed, default edges stay normal
-  const styledEdges = useMemo(
-    () =>
-      edges.map((edge) => {
-        if (edge.sourceHandle === "error" || edge.sourceHandle === "reject") {
-          return {
-            ...edge,
-            animated: false,
-            style: {
-              stroke: "#EF4444",
-              strokeWidth: 2,
-              strokeDasharray: "6 3",
-            },
-          };
-        }
-        return edge;
+/** Lives inside <SolidFlow> to reach its commands and publish them upward. */
+function CanvasBridge(props: { onApi: (api: CanvasApi | null) => void }) {
+  const { flow, commands } = useSolidFlow();
+  onSettled(() => {
+    props.onApi({
+      screenToFlowPosition: (point) => commands.screenToFlowPosition(point),
+      getViewport: () => ({
+        x: flow.viewport.x,
+        y: flow.viewport.y,
+        zoom: flow.viewport.zoom,
       }),
-    [edges],
-  );
+      fitView: () => void commands.fitView({ padding: 0.2, maxZoom: 1 }),
+      zoomIn: () => void commands.zoomIn(),
+      zoomOut: () => void commands.zoomOut(),
+    });
+    return () => props.onApi(null);
+  });
+  return null;
+}
+
+/** The node graph. Drop a palette node on it, drag to connect, double-click to configure. */
+export function FlowCanvas(props: {
+  onApi: (api: CanvasApi | null) => void;
+  /** Called with the node type and flow position of a palette drop. */
+  onDropNode: (type: string, screen: XYPosition) => void;
+}) {
+  const auth = useAuth();
+  const editor = useEditor();
+  const editable = () => canEdit(auth.activeRole());
 
   return (
-    <div className="flex-1 h-full">
-      <ReactFlow
-        nodes={nodes}
-        edges={styledEdges}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onConnect={onConnect}
-        nodesDraggable={editable}
-        nodesConnectable={editable}
-        edgesReconnectable={editable}
-        elementsSelectable={editable}
-        onInit={onInit}
-        onDrop={onDrop}
-        onDragOver={onDragOver}
-        onNodeDoubleClick={onNodeDoubleClick}
+    <div
+      class="relative h-full min-w-0 flex-1"
+      onDragOver={(e) => {
+        if (!editable() || !e.dataTransfer?.types.includes(NODE_DRAG_TYPE))
+          return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+      }}
+      onDrop={(e) => {
+        if (!editable()) return;
+        const type = e.dataTransfer?.getData(NODE_DRAG_TYPE);
+        if (!type) return;
+        e.preventDefault();
+        props.onDropNode(type, { x: e.clientX, y: e.clientY });
+      }}
+    >
+      <SolidFlow
+        nodes={editor.nodes}
+        edges={editor.edges}
         nodeTypes={nodeTypes}
-        defaultEdgeOptions={defaultEdgeOptions}
-        fitView={nodes.length === 0}
-        snapToGrid
-        snapGrid={[20, 20]}
+        fitView
+        fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
         minZoom={0.1}
-        deleteKeyCode={editable ? ["Delete", "Backspace"] : null}
-        className="bg-canvas"
+        snapGrid={[20, 20]}
+        forceColorMode={theme()}
+        // Delete/Backspace is handled by the page so undo history stays in one place.
+        deleteKey={null}
+        nodesDraggable={editable()}
+        nodesConnectable={editable()}
+        elementsSelectable={true}
+        defaultEdgeOptions={{ animated: true }}
+        onConnect={(connection) => editor.connect(connection)}
+        onNodeDragStart={() => editor.beginMove()}
+        onNodeDragStop={() => editor.endMove()}
+        onNodeClick={({ node }) => editor.selectNode(node.id)}
+        onNodeDoubleClick={({ node }) => {
+          if (editable()) editor.openConfig(node.id);
+        }}
+        onPaneClick={() => editor.selectNode(null)}
       >
-        <Background
-          variant={BackgroundVariant.Dots}
-          gap={20}
-          size={1}
-          color="#1e293b"
-        />
-        <Controls showInteractive={false} />
-        <MiniMap
-          nodeColor="#3B82F6"
-          maskColor="rgb(15, 23, 42, 0.8)"
-          pannable
-          zoomable
-        />
-      </ReactFlow>
+        <CanvasBridge onApi={props.onApi} />
+        <Background gap={20} size={1} />
+        <Controls showLock={false} />
+        <MiniMap pannable zoomable />
+      </SolidFlow>
     </div>
   );
 }

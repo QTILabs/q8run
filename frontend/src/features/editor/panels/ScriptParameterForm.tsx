@@ -1,26 +1,25 @@
-import { CodeEditor } from "@/components/ui/CodeEditor";
-import { type McpArgumentField, schemaToFields } from "@/lib/mcpSchemaForm";
+import {
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+} from "solid-js";
+import { CodeEditor } from "~/components/common/CodeEditor";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import { type McpArgumentField, schemaToFields } from "~/lib/mcpSchemaForm";
 import {
   MAX_SCRIPT_FIELDS,
   isScriptParameterValueTypeValid,
-} from "@/lib/scriptValidation";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+} from "~/lib/scriptValidation";
 
 const EMPTY_SCHEMA = {
   type: "object",
   properties: {},
   required: [],
   additionalProperties: false,
-};
-const JSON_LANGUAGES = ["json"] as const;
-const inputClass = `w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5
-  text-xs text-slate-200 font-mono focus:outline-none focus:border-q8-500 transition-colors`;
-
-type ScriptParameterFormProps = {
-  schema: unknown;
-  parameters: unknown;
-  onSchemaChange: (schema: Record<string, unknown>) => void;
-  onParametersChange: (parameters: Record<string, unknown>) => void;
 };
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -29,111 +28,124 @@ function asRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
-export function ScriptParameterForm({
-  schema,
-  parameters,
-  onSchemaChange,
-  onParametersChange,
-}: ScriptParameterFormProps) {
-  const id = useId().replaceAll(":", "");
-  const [schemaText, setSchemaText] = useState(() =>
-    JSON.stringify(schema ?? EMPTY_SCHEMA, null, 2),
-  );
-  const [schemaError, setSchemaError] = useState<string | null>(null);
-  const [parameterText, setParameterText] = useState(() =>
-    Object.fromEntries(
-      Object.entries(asRecord(parameters)).map(([name, item]) => [
-        name,
-        typeof item === "string" ? item : String(item),
-      ]),
-    ),
-  );
-  const lastSchemaWrite = useRef<string | null>(null);
-  const lastParametersWrite = useRef<string | null>(null);
-  const values = asRecord(parameters);
-  const schemaRecord = asRecord(schema);
-  const rawProperties = schemaRecord.properties;
-  const properties = asRecord(rawProperties);
-  const fields = useMemo(() => schemaToFields(schema), [schema]);
-  const required = schemaRecord.required;
-  const requiredIsValid =
-    required === undefined ||
-    (Array.isArray(required) &&
-      required.every(
-        (name) => typeof name === "string" && Object.hasOwn(properties, name),
-      ) &&
-      new Set(required).size === required.length);
-  const hasUnsupportedSchema =
-    schemaRecord.type !== "object" ||
-    rawProperties === null ||
-    typeof rawProperties !== "object" ||
-    Array.isArray(rawProperties) ||
-    Object.keys(properties).length > MAX_SCRIPT_FIELDS ||
-    Object.keys(properties).some((name) => name.trim() === "") ||
-    Object.keys(schemaRecord).some(
-      (key) =>
-        ![
-          "type",
-          "properties",
-          "required",
-          "additionalProperties",
-          "description",
-        ].includes(key),
-    ) ||
-    (schemaRecord.additionalProperties !== undefined &&
-      schemaRecord.additionalProperties !== false) ||
-    (schemaRecord.description !== undefined &&
-      typeof schemaRecord.description !== "string") ||
-    !requiredIsValid ||
-    Object.values(properties).some((property) => {
-      const definition = asRecord(property);
-      return (
-        property === null ||
-        typeof property !== "object" ||
-        Array.isArray(property) ||
-        Object.keys(definition).some(
-          (key) => !["type", "description"].includes(key),
-        ) ||
-        (definition.description !== undefined &&
-          typeof definition.description !== "string") ||
-        (definition.type !== "string" &&
-          definition.type !== "number" &&
-          definition.type !== "boolean")
-      );
-    });
-  const missingRequired = fields.filter(
-    (field) => field.required && !Object.hasOwn(values, field.name),
-  );
-  const unknownParameters = Object.keys(values).filter(
-    (name) => !Object.hasOwn(properties, name),
+const toText = (parameters: unknown): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(asRecord(parameters)).map(([name, item]) => [
+      name,
+      typeof item === "string" ? item : String(item),
+    ]),
   );
 
-  useEffect(() => {
-    const nextText = JSON.stringify(schema ?? EMPTY_SCHEMA, null, 2);
-    if (lastSchemaWrite.current === nextText) {
-      lastSchemaWrite.current = null;
-      return;
-    }
-    lastSchemaWrite.current = null;
-    setSchemaText(nextText);
-    setSchemaError(null);
-  }, [schema]);
+/** Schema editor plus a value form for a script node's parameters. */
+export function ScriptParameterForm(props: {
+  schema: unknown;
+  parameters: unknown;
+  onSchemaChange: (schema: Record<string, unknown>) => void;
+  onParametersChange: (parameters: Record<string, unknown>) => void;
+}) {
+  const id = createUniqueId();
+  const [schemaText, setSchemaText] = createSignal(
+    JSON.stringify(props.schema ?? EMPTY_SCHEMA, null, 2),
+  );
+  const [schemaError, setSchemaError] = createSignal<string | null>(null);
+  const [parameterText, setParameterText] = createSignal(
+    toText(props.parameters),
+  );
+  // Our own writes echo back through props; skip re-adopting them.
+  let lastSchemaWrite: string | null = null;
+  let lastParametersWrite: string | null = null;
 
-  useEffect(() => {
-    const nextParameters = Object.fromEntries(
-      Object.entries(asRecord(parameters)).map(([name, item]) => [
-        name,
-        typeof item === "string" ? item : String(item),
-      ]),
+  const values = () => asRecord(props.parameters);
+  const schemaRecord = () => asRecord(props.schema);
+  const properties = () => asRecord(schemaRecord().properties);
+  const fields = createMemo(() => schemaToFields(props.schema));
+
+  const hasUnsupportedSchema = () => {
+    const schema = schemaRecord();
+    const rawProperties = schema.properties;
+    const required = schema.required;
+    const requiredIsValid =
+      required === undefined ||
+      (Array.isArray(required) &&
+        required.every(
+          (name) =>
+            typeof name === "string" && Object.hasOwn(properties(), name),
+        ) &&
+        new Set(required).size === required.length);
+    return (
+      schema.type !== "object" ||
+      rawProperties === null ||
+      typeof rawProperties !== "object" ||
+      Array.isArray(rawProperties) ||
+      Object.keys(properties()).length > MAX_SCRIPT_FIELDS ||
+      Object.keys(properties()).some((name) => name.trim() === "") ||
+      Object.keys(schema).some(
+        (key) =>
+          ![
+            "type",
+            "properties",
+            "required",
+            "additionalProperties",
+            "description",
+          ].includes(key),
+      ) ||
+      (schema.additionalProperties !== undefined &&
+        schema.additionalProperties !== false) ||
+      (schema.description !== undefined &&
+        typeof schema.description !== "string") ||
+      !requiredIsValid ||
+      Object.values(properties()).some((property) => {
+        const definition = asRecord(property);
+        return (
+          property === null ||
+          typeof property !== "object" ||
+          Array.isArray(property) ||
+          Object.keys(definition).some(
+            (key) => !["type", "description"].includes(key),
+          ) ||
+          (definition.description !== undefined &&
+            typeof definition.description !== "string") ||
+          (definition.type !== "string" &&
+            definition.type !== "number" &&
+            definition.type !== "boolean")
+        );
+      })
     );
-    const nextText = JSON.stringify(asRecord(parameters));
-    if (lastParametersWrite.current === nextText) {
-      lastParametersWrite.current = null;
-      return;
-    }
-    lastParametersWrite.current = null;
-    setParameterText(nextParameters);
-  }, [parameters]);
+  };
+
+  const missingRequired = () =>
+    fields().filter(
+      (field) => field.required && !Object.hasOwn(values(), field.name),
+    );
+  const unknownParameters = () =>
+    Object.keys(values()).filter((name) => !Object.hasOwn(properties(), name));
+
+  createEffect(
+    () => props.schema,
+    (schema) => {
+      const nextText = JSON.stringify(schema ?? EMPTY_SCHEMA, null, 2);
+      if (lastSchemaWrite === nextText) {
+        lastSchemaWrite = null;
+        return;
+      }
+      lastSchemaWrite = null;
+      setSchemaText(nextText);
+      setSchemaError(null);
+    },
+  );
+
+  createEffect(
+    () => props.parameters,
+    (parameters) => {
+      const nextText = JSON.stringify(asRecord(parameters));
+      if (lastParametersWrite === nextText) {
+        lastParametersWrite = null;
+        return;
+      }
+      lastParametersWrite = null;
+      setParameterText(toText(parameters));
+    },
+  );
 
   const updateSchema = (text: string) => {
     setSchemaText(text);
@@ -147,10 +159,9 @@ export function ScriptParameterForm({
         setSchemaError("Schema must be a JSON object.");
         return;
       }
-      const nextText = JSON.stringify(parsed, null, 2);
-      lastSchemaWrite.current = nextText;
+      lastSchemaWrite = JSON.stringify(parsed, null, 2);
       setSchemaError(null);
-      onSchemaChange(parsed as Record<string, unknown>);
+      props.onSchemaChange(parsed as Record<string, unknown>);
     } catch {
       setSchemaError("Enter valid JSON to update the schema.");
     }
@@ -158,7 +169,7 @@ export function ScriptParameterForm({
 
   const updateParameter = (field: McpArgumentField, raw: string) => {
     setParameterText((current) => ({ ...current, [field.name]: raw }));
-    const entries = Object.entries(values).filter(
+    const entries = Object.entries(values()).filter(
       ([name]) => name !== field.name,
     );
     if (raw !== "") {
@@ -175,185 +186,209 @@ export function ScriptParameterForm({
       entries.push([field.name, parameterValue]);
     }
     const next = Object.fromEntries(entries);
-    lastParametersWrite.current = JSON.stringify(next);
-    onParametersChange(next);
+    lastParametersWrite = JSON.stringify(next);
+    props.onParametersChange(next);
   };
 
-  const removeUnknownParameter = (name: string) => {
+  const removeUnknown = (name: string) => {
     const next = Object.fromEntries(
-      Object.entries(values).filter(([key]) => key !== name),
+      Object.entries(values()).filter(([key]) => key !== name),
     );
-    lastParametersWrite.current = JSON.stringify(next);
-    onParametersChange(next);
+    lastParametersWrite = JSON.stringify(next);
+    props.onParametersChange(next);
   };
+
+  const scalarFields = () =>
+    fields().filter((f) => f.kind !== "enum" && f.kind !== "json");
 
   return (
-    <div className="space-y-3">
-      <div className="space-y-1">
-        <span className="text-[10px] font-medium text-slate-400 block">
+    <div class="flex flex-col gap-3">
+      <div class="flex flex-col gap-1">
+        <span class="text-[10px] font-medium text-muted-foreground">
           Parameters schema
         </span>
         <CodeEditor
           ariaLabel="Script parameters schema JSON"
-          code={schemaText}
+          code={schemaText()}
           language="json"
-          availableLanguages={JSON_LANGUAGES}
+          availableLanguages={["json"]}
           onCodeChange={updateSchema}
           onLanguageChange={() => {}}
           minHeight="100px"
           maxHeight="220px"
           placeholder={JSON.stringify(EMPTY_SCHEMA, null, 2)}
         />
-        {schemaError ? (
-          <p role="alert" className="text-[10px] text-red-400">
-            {schemaError}
+        <Show
+          when={schemaError()}
+          fallback={
+            <p class="text-[10px] text-muted-foreground">
+              Declare string, number, or boolean fields. Values may use input
+              templates such as{" "}
+              <code class="rounded bg-muted px-1">{"{payload.id}"}</code>.
+            </p>
+          }
+        >
+          <p role="alert" class="text-[10px] text-destructive">
+            {schemaError()}
           </p>
-        ) : (
-          <p className="text-[10px] text-slate-500">
-            Declare string, number, or boolean fields. Values may use input
-            templates such as{" "}
-            <code className="font-mono">{"{payload.id}"}</code>.
-          </p>
-        )}
+        </Show>
       </div>
-
-      <fieldset className="space-y-2 border-t border-slate-700 pt-2">
-        <legend className="text-[10px] font-medium text-slate-400 px-0.5">
+      <fieldset class="flex flex-col gap-2 rounded-md border p-2">
+        <legend class="px-1 text-[10px] font-medium text-muted-foreground">
           Parameters
         </legend>
-        {hasUnsupportedSchema && (
-          <p role="alert" className="text-[10px] text-amber-300">
+        <Show when={hasUnsupportedSchema()}>
+          <p role="alert" class="text-[10px] text-amber-500">
             Use an object schema with at most 32 string, number, or boolean
             fields. Set additionalProperties to false.
           </p>
-        )}
-        {Object.keys(values).length > MAX_SCRIPT_FIELDS && (
-          <p role="alert" className="text-[10px] text-red-400">
+        </Show>
+        <Show when={Object.keys(values()).length > MAX_SCRIPT_FIELDS}>
+          <p role="alert" class="text-[10px] text-amber-500">
             Script parameters may contain at most {MAX_SCRIPT_FIELDS} fields.
           </p>
-        )}
-        {missingRequired.length > 0 && (
-          <p role="alert" className="text-[10px] text-red-400">
+        </Show>
+        <Show when={missingRequired().length > 0}>
+          <p role="alert" class="text-[10px] text-amber-500">
             Required parameters:{" "}
-            {missingRequired.map((field) => field.name).join(", ")}.
+            {missingRequired()
+              .map((f) => f.name)
+              .join(", ")}
+            .
           </p>
-        )}
-        {fields.length === 0 ? (
-          <p className="text-[10px] text-slate-500">
-            Add properties to the schema to configure script parameters.
-          </p>
-        ) : (
-          <div className="space-y-2">
-            {fields
-              .filter((field) => field.kind !== "enum" && field.kind !== "json")
-              .map((field, index) => {
-                const fieldId = `${id}-parameter-${index}`;
-                const current = values[field.name];
-                const value =
-                  parameterText[field.name] ??
-                  (typeof current === "string" ||
-                  typeof current === "number" ||
-                  typeof current === "boolean"
-                    ? String(current)
-                    : "");
-                const templateExpression =
-                  value.startsWith("{") && value.endsWith("}")
-                    ? value.slice(1, -1)
-                    : "";
-                const isTemplate =
-                  templateExpression.trim() !== "" &&
-                  !templateExpression.includes("{") &&
-                  !templateExpression.includes("}");
-                const invalidValue =
-                  (Object.hasOwn(values, field.name) &&
-                    !isScriptParameterValueTypeValid(field.kind, current)) ||
-                  (field.kind === "number" &&
-                    value !== "" &&
-                    (value.trim() === "" ||
-                      (!Number.isFinite(Number(value)) && !isTemplate))) ||
-                  (field.kind === "boolean" &&
-                    value !== "" &&
-                    !["true", "false"].includes(value) &&
-                    !isTemplate);
+        </Show>
+        <Show
+          when={fields().length > 0}
+          fallback={
+            <p class="text-[10px] text-muted-foreground">
+              Add properties to the schema to configure script parameters.
+            </p>
+          }
+        >
+          <div class="flex flex-col gap-2">
+            <For each={scalarFields()} keyed={(f) => f.name}>
+              {(field, index) => {
+                const fieldId = `${id}-parameter-${index()}`;
+                const current = () => values()[field().name];
+                const value = () => {
+                  const c = current();
+                  return (
+                    parameterText()[field().name] ??
+                    (typeof c === "string" ||
+                    typeof c === "number" ||
+                    typeof c === "boolean"
+                      ? String(c)
+                      : "")
+                  );
+                };
+                const isTemplate = () => {
+                  const v = value();
+                  const expr =
+                    v.startsWith("{") && v.endsWith("}") ? v.slice(1, -1) : "";
+                  return (
+                    expr.trim() !== "" &&
+                    !expr.includes("{") &&
+                    !expr.includes("}")
+                  );
+                };
+                const invalid = () => {
+                  const f = field();
+                  const v = value();
+                  return (
+                    (Object.hasOwn(values(), f.name) &&
+                      !isScriptParameterValueTypeValid(f.kind, current())) ||
+                    (f.kind === "number" &&
+                      v !== "" &&
+                      (v.trim() === "" ||
+                        (!Number.isFinite(Number(v)) && !isTemplate()))) ||
+                    (f.kind === "boolean" &&
+                      v !== "" &&
+                      !["true", "false"].includes(v) &&
+                      !isTemplate())
+                  );
+                };
                 return (
-                  <div key={field.name}>
+                  <div>
                     <label
-                      htmlFor={fieldId}
-                      className="text-[10px] text-slate-400 block mb-1"
+                      for={fieldId}
+                      class="mb-1 flex items-center gap-1.5 text-[10px]"
                     >
-                      <span className="font-mono">{field.name}</span>
-                      {field.required && (
-                        <span className="ml-1 text-slate-500">required</span>
-                      )}
+                      <span class="font-mono font-medium">{field().name}</span>
+                      <Show when={field().required}>
+                        <span class="text-amber-500">required</span>
+                      </Show>
                     </label>
-                    <input
+                    <Input
                       id={fieldId}
-                      type="text"
-                      value={value}
-                      aria-required={field.required}
+                      value={value()}
+                      aria-required={field().required ? "true" : "false"}
                       aria-describedby={
-                        invalidValue
+                        invalid()
                           ? `${fieldId}-hint ${fieldId}-error`
                           : `${fieldId}-hint`
                       }
                       aria-invalid={
-                        invalidValue ||
-                        (field.required && !Object.hasOwn(values, field.name))
+                        invalid() ||
+                        (field().required &&
+                          !Object.hasOwn(values(), field().name))
+                          ? "true"
+                          : "false"
                       }
-                      onChange={(event) =>
-                        updateParameter(field, event.target.value)
-                      }
-                      className={inputClass}
+                      class="font-mono"
                       placeholder={
-                        field.kind === "boolean"
+                        field().kind === "boolean"
                           ? "true, false, or {payload.enabled}"
-                          : field.kind === "number"
+                          : field().kind === "number"
                             ? "42 or {payload.count}"
                             : "Value or {payload.name}"
                       }
+                      onValueChange={(v) => updateParameter(field(), v)}
                     />
                     <p
                       id={`${fieldId}-hint`}
-                      className="mt-1 text-[10px] text-slate-500"
+                      class="mt-1 text-[10px] text-muted-foreground"
                     >
-                      {field.description ??
-                        `Expected ${field.kind}; use a template such as {payload.id} for input values.`}
+                      {field().description ??
+                        `Expected ${field().kind}; use a template such as {payload.id} for input values.`}
                     </p>
-                    {invalidValue && (
+                    <Show when={invalid()}>
                       <p
                         id={`${fieldId}-error`}
                         role="alert"
-                        className="mt-1 text-[10px] text-red-400"
+                        class="mt-1 text-[10px] text-destructive"
                       >
-                        {field.kind === "number"
+                        {field().kind === "number"
                           ? "Enter a finite number or an input template."
-                          : field.kind === "boolean"
+                          : field().kind === "boolean"
                             ? "Use true, false, or an input template."
                             : "Enter a string value."}
                       </p>
-                    )}
+                    </Show>
                   </div>
                 );
-              })}
+              }}
+            </For>
           </div>
-        )}
-        {unknownParameters.length > 0 && (
-          <div className="space-y-1">
-            <p className="text-[10px] text-amber-300">
+        </Show>
+        <Show when={unknownParameters().length > 0}>
+          <div class="flex flex-col items-start gap-1 border-t pt-2">
+            <p class="text-[10px] text-muted-foreground">
               Remove values for fields no longer declared in the schema:
             </p>
-            {unknownParameters.map((name) => (
-              <button
-                key={name}
-                type="button"
-                onClick={() => removeUnknownParameter(name)}
-                className="block text-[10px] text-slate-400 underline underline-offset-2 hover:text-slate-200"
-              >
-                Remove <code className="font-mono">{name}</code>
-              </button>
-            ))}
+            <For each={unknownParameters()}>
+              {(name) => (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => removeUnknown(name)}
+                >
+                  Remove <code class="font-mono">{name}</code>
+                </Button>
+              )}
+            </For>
           </div>
-        )}
+        </Show>
       </fieldset>
     </div>
   );

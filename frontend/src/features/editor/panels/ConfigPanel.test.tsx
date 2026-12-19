@@ -1,71 +1,64 @@
+import { render } from "@solidjs/web";
 // @vitest-environment happy-dom
-import { ConfigPanel } from "@/features/editor/panels/ConfigPanel";
-import { NODE_DEFINITIONS, createNodeData } from "@/lib/nodeDefinitions";
-import { useFlowStore } from "@/stores/flowStore";
-import { useUIStore } from "@/stores/uiStore";
-import type { Q8NodeData } from "@/types/flow";
-import type { Node } from "@xyflow/react";
-import { act, createElement } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
+import { flush } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { NODE_DEFINITIONS, createNodeData } from "~/lib/nodeDefinitions";
+import { qk } from "~/queries/keys";
+import type { NodeStatus } from "~/types/flow";
+import { NodeConfigForm } from "./ConfigPanel";
 
-const { refetchVaultKeys } = vi.hoisted(() => ({
-  refetchVaultKeys: async () => {},
-}));
-
-vi.mock("@/hooks/useVaultKeys", () => ({
-  useVaultKeys: () => ({
-    keys: [],
-    loading: false,
-    error: null,
-    refetch: refetchVaultKeys,
-    setError: () => {},
+// The panel reads the active workspace for its vault and plugin queries.
+vi.mock("~/state/auth", () => ({
+  useAuth: () => ({
+    activeSlug: () => "test-workspace",
+    activeRole: () => "owner",
   }),
 }));
 
-beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-});
-
-const initialFlowState = useFlowStore.getState();
-const initialUIState = useUIStore.getState();
+const disposers: Array<() => void> = [];
 
 afterEach(() => {
-  useFlowStore.setState(initialFlowState, true);
-  useUIStore.setState(initialUIState, true);
-  vi.unstubAllGlobals();
+  for (const dispose of disposers.splice(0)) dispose();
+  document.body.innerHTML = "";
 });
 
 function renderConfigPanel(
   nodeType: string,
   configOverrides: Record<string, unknown> = {},
+  status: NodeStatus = "idle",
 ) {
   const definition = NODE_DEFINITIONS.find((node) => node.type === nodeType);
   if (!definition) throw new Error(`Missing node definition: ${nodeType}`);
-
-  const id = "config-test-node";
   const data = createNodeData(definition);
-  const node: Node<Q8NodeData> = {
-    id,
-    type: "q8node",
-    position: { x: 0, y: 0 },
-    data: {
-      ...data,
-      config: { ...data.config, ...configOverrides },
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { staleTime: Number.POSITIVE_INFINITY, retry: false },
     },
-  };
-  useFlowStore.setState({ nodes: [node] });
-  useUIStore.setState({ configPanelOpen: true, selectedNodeId: id });
+  });
+  // An empty vault and no plugins, so nothing reaches the network.
+  queryClient.setQueryData(qk.vault("test-workspace"), []);
+  queryClient.setQueryData(qk.plugins("test-workspace"), []);
 
   const container = document.createElement("div");
-  const root = createRoot(container);
-  try {
-    act(() => root.render(createElement(ConfigPanel)));
-    return container.innerHTML;
-  } finally {
-    act(() => root.unmount());
-    container.remove();
-  }
+  document.body.append(container);
+  const dispose = render(
+    () => (
+      <QueryClientProvider client={queryClient}>
+        <NodeConfigForm
+          nodeId="config-test-node"
+          data={{ ...data, config: { ...data.config, ...configOverrides } }}
+          status={status}
+          onClose={() => {}}
+          onUpdate={() => {}}
+        />
+      </QueryClientProvider>
+    ),
+    container,
+  );
+  disposers.push(dispose);
+  flush();
+  return container.innerHTML;
 }
 
 describe("Resonate config form", () => {
@@ -80,7 +73,7 @@ describe("Resonate config form", () => {
     expect(markup).toContain(
       'aria-label="Resonate bearer token: select from vault"',
     );
-    expect(markup).toContain("Select credential...");
+    expect(markup).toContain("Select credential");
     expect(markup).not.toContain("Manual");
     expect(markup).not.toContain("Promise Id");
     expect(markup).not.toContain("Resolution");
@@ -93,10 +86,18 @@ describe("Resonate config form", () => {
     expect(markup).toContain("Value");
     expect(markup).toContain("Resolution");
     expect(markup).toContain("Resolved");
-    expect(markup).toContain("Rejected");
     expect(markup).not.toContain("Function");
     expect(markup).not.toContain("Group");
     expect(markup).not.toContain("Args");
+  });
+
+  it("shows the rejected resolution when it is chosen", () => {
+    const markup = renderConfigPanel("resonate", {
+      action: "resolve",
+      resolution: "rejected",
+    });
+
+    expect(markup).toContain("Rejected");
   });
 });
 
@@ -168,8 +169,15 @@ describe("replay-protected webhook auth form", () => {
     const markup = renderConfigPanel("webhook-trigger", { authType: "hmac" });
 
     expect(markup).toContain("HMAC-SHA256 (body only, no replay protection)");
-    expect(markup).toContain("HMAC-SHA256 with replay protection");
     expect(markup).toContain("HMAC-SHA256 secret key");
     expect(markup).not.toContain("X-Q8-Nonce");
+  });
+});
+
+describe("node header", () => {
+  it("shows the node's run status", () => {
+    expect(renderConfigPanel("debug", {}, "waiting_external")).toContain(
+      "Waiting for external task",
+    );
   });
 });

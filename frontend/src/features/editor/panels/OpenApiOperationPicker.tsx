@@ -1,7 +1,16 @@
-import { openApiApi } from "@/api/openapi";
-import type { OpenApiOperation, OpenApiSpecSummary } from "@/lib/schemas";
+import { useMutation, useQueryClient } from "@tanstack/solid-query";
 import { HTTPError } from "ky";
-import { useEffect, useState } from "react";
+import { For, Show, createEffect, createSignal } from "solid-js";
+import { openApiApi } from "~/api/openapi";
+import { OptionSelect } from "~/components/common/OptionSelect";
+import { Spinner } from "~/components/common/Spinner";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import type { OpenApiOperation } from "~/lib/schemas";
+import { useOpenApiOperations, useOpenApiSpecs } from "~/queries/hooks";
+import { qk } from "~/queries/keys";
+import { useAuth } from "~/state/auth";
+import { AreaField } from "./fields";
 
 interface OperationSnapshot {
   operationId: string;
@@ -10,27 +19,6 @@ interface OperationSnapshot {
   parameters: { name: string; in: string; required: boolean }[];
   hasBody: boolean;
 }
-
-interface OpenApiOperationPickerProps {
-  baseUrl: string;
-  operation: unknown;
-  params: unknown;
-  onSelect: (change: {
-    operation: OperationSnapshot | "";
-    baseUrl?: string;
-    params: Record<string, string>;
-  }) => void;
-  onBaseUrlChange: (baseUrl: string) => void;
-  onParamsChange: (params: Record<string, string>) => void;
-}
-
-const inputClass = `w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5
-  text-xs text-slate-200 font-mono focus:outline-none focus:border-q8-500 transition-colors`;
-const selectClass = `w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5
-  text-xs text-slate-200 focus:outline-none focus:border-q8-500 transition-colors`;
-const buttonClass = `shrink-0 rounded-md border border-slate-600 px-2 py-1.5 text-xs text-slate-300
-  hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-q8-500
-  disabled:cursor-not-allowed disabled:opacity-50`;
 
 const YAML_RE = /^\s*(openapi|swagger):/;
 
@@ -70,103 +58,116 @@ function snapshot(op: OpenApiOperation): OperationSnapshot {
   };
 }
 
-export function OpenApiOperationPicker({
-  baseUrl,
-  operation,
-  params,
-  onSelect,
-  onBaseUrlChange,
-  onParamsChange,
-}: OpenApiOperationPickerProps) {
-  const [specId, setSpecId] = useState("");
-  const [specs, setSpecs] = useState<OpenApiSpecSummary[]>([]);
-  const [operations, setOperations] = useState<OpenApiOperation[]>([]);
-  const [servers, setServers] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [importName, setImportName] = useState("");
-  const [importText, setImportText] = useState("");
-  const [importError, setImportError] = useState<string | null>(null);
+/** Picks an operation from a stored OpenAPI spec and fills its parameters. */
+export function OpenApiOperationPicker(props: {
+  baseUrl: string;
+  operation: unknown;
+  params: unknown;
+  onSelect: (change: {
+    operation: OperationSnapshot | "";
+    baseUrl?: string;
+    params: Record<string, string>;
+  }) => void;
+  onBaseUrlChange: (baseUrl: string) => void;
+  onParamsChange: (params: Record<string, string>) => void;
+}) {
+  const auth = useAuth();
+  const queryClient = useQueryClient();
+  const [specId, setSpecId] = createSignal("");
+  const [importing, setImporting] = createSignal(false);
+  const [importName, setImportName] = createSignal("");
+  const [importText, setImportText] = createSignal("");
+  const [importError, setImportError] = createSignal<string | null>(null);
 
-  const selected = asRecord(operation);
-  const selectedKey =
-    typeof selected.operationId === "string"
-      ? opKey(selected as { method: string; path: string; operationId: string })
+  const specs = useOpenApiSpecs();
+  const operationsQuery = useOpenApiOperations(specId);
+  const specList = () => (specs.status === "success" ? specs.data : []);
+  const operations = () =>
+    operationsQuery.status === "success" ? operationsQuery.data.operations : [];
+  const servers = () =>
+    operationsQuery.status === "success" ? operationsQuery.data.servers : [];
+  const loading = () => operationsQuery.status === "pending" && specId() !== "";
+
+  // Failure bodies are read asynchronously, so mirror them into a signal.
+  const [loadErrorText, setLoadErrorText] = createSignal<string | null>(null);
+  createEffect(
+    () => [specs.status, operationsQuery.status] as const,
+    () => {
+      if (specs.status === "error") {
+        void readError(specs.error, "Could not load the spec library.").then(
+          setLoadErrorText,
+        );
+      } else if (operationsQuery.status === "error") {
+        void readError(
+          operationsQuery.error,
+          "Could not load operations.",
+        ).then(setLoadErrorText);
+      } else {
+        setLoadErrorText(null);
+      }
+    },
+  );
+
+  const selected = () => asRecord(props.operation);
+  const selectedKey = () => {
+    const s = selected();
+    return typeof s.operationId === "string"
+      ? opKey(s as { method: string; path: string; operationId: string })
       : "";
-  const snapshotParams = Array.isArray(selected.parameters)
-    ? (selected.parameters as { name: string; in: string; required: boolean }[])
-    : [];
-  const paramValues = asRecord(params);
-
-  const loadSpecs = async () => {
-    try {
-      setSpecs(await openApiApi.list());
-    } catch (err) {
-      setError(await readError(err, "Could not load the spec library."));
-    }
   };
+  const snapshotParams = () => {
+    const s = selected();
+    return Array.isArray(s.parameters)
+      ? (s.parameters as { name: string; in: string; required: boolean }[])
+      : [];
+  };
+  const paramValues = () => asRecord(props.params);
+  const savedOpMissing = () =>
+    selectedKey() !== "" &&
+    !operations().some((o) => opKey(o) === selectedKey());
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: load once on mount
-  useEffect(() => {
-    void loadSpecs();
-  }, []);
-
-  useEffect(() => {
-    if (!specId) {
-      setOperations([]);
-      setServers([]);
-      return;
-    }
-    let stale = false;
-    setLoading(true);
-    setError(null);
-    openApiApi
-      .operations(specId)
-      .then((r) => {
-        if (stale) return;
-        setOperations(r.operations);
-        setServers(r.servers);
-      })
-      .catch(async (err) => {
-        if (stale) return;
-        setOperations([]);
-        setError(await readError(err, "Could not load operations."));
-      })
-      .finally(() => {
-        if (!stale) setLoading(false);
+  const create = useMutation(() => ({
+    mutationFn: (input: { name: string; spec: Record<string, unknown> }) =>
+      openApiApi.create(input.name, input.spec),
+    onSuccess: async (created) => {
+      await queryClient.invalidateQueries({
+        queryKey: qk.openApiSpecs(auth.activeSlug() ?? ""),
       });
-    return () => {
-      stale = true;
-    };
-  }, [specId]);
+      setImporting(false);
+      setImportName("");
+      setImportText("");
+      setSpecId(created.id);
+    },
+    onError: async (err) =>
+      setImportError(await readError(err, "Import failed.")),
+  }));
 
   const pickOperation = (key: string) => {
-    const op = operations.find((o) => opKey(o) === key);
+    const op = operations().find((o) => opKey(o) === key);
     if (!op) {
-      onSelect({ operation: "", params: {} });
+      props.onSelect({ operation: "", params: {} });
       return;
     }
-    onSelect({
+    props.onSelect({
       operation: snapshot(op),
-      baseUrl: baseUrl === "" && servers[0] ? servers[0] : undefined,
+      baseUrl: props.baseUrl === "" && servers()[0] ? servers()[0] : undefined,
       params: {},
     });
   };
 
-  const doImport = async () => {
-    const name = importName.trim();
+  const doImport = () => {
+    const name = importName().trim();
     if (!name || name.length > 100) {
       setImportError("Enter a name (1–100 characters).");
       return;
     }
-    if (YAML_RE.test(importText)) {
+    if (YAML_RE.test(importText())) {
       setImportError("Convert YAML to JSON first");
       return;
     }
     let spec: unknown;
     try {
-      spec = JSON.parse(importText);
+      spec = JSON.parse(importText());
     } catch {
       setImportError("The spec is not valid JSON.");
       return;
@@ -176,19 +177,7 @@ export function OpenApiOperationPicker({
       return;
     }
     setImportError(null);
-    try {
-      const created = await openApiApi.create(
-        name,
-        spec as Record<string, unknown>,
-      );
-      await loadSpecs();
-      setImporting(false);
-      setImportName("");
-      setImportText("");
-      setSpecId(created.id);
-    } catch (err) {
-      setImportError(await readError(err, "Import failed."));
-    }
+    create.mutate({ name, spec: spec as Record<string, unknown> });
   };
 
   const onFile = async (file: File | undefined) => {
@@ -199,185 +188,184 @@ export function OpenApiOperationPicker({
     }
     const text = await file.text();
     setImportText(text);
-    if (!importName) setImportName(file.name.replace(/\.json$/i, ""));
+    if (!importName()) setImportName(file.name.replace(/\.json$/i, ""));
     setImportError(YAML_RE.test(text) ? "Convert YAML to JSON first" : null);
   };
 
-  const savedOpMissing =
-    selectedKey !== "" && !operations.some((o) => opKey(o) === selectedKey);
+  const specOptions = () => [
+    { value: "", label: "Select a spec" },
+    ...specList().map((s) => ({
+      value: s.id,
+      label: `${s.name}${s.title && s.title !== s.name ? ` — ${s.title}` : ""}`,
+    })),
+  ];
+  const operationOptions = () => [
+    { value: "", label: "Select an operation" },
+    ...(savedOpMissing()
+      ? [
+          {
+            value: selectedKey(),
+            label: `Saved: ${String(selected().method)} ${String(selected().path)}`,
+          },
+        ]
+      : []),
+    ...operations().map((o) => ({
+      value: opKey(o),
+      label: `${o.method} ${o.path} — ${o.operationId}`,
+    })),
+  ];
 
   return (
-    <div className="space-y-2" aria-busy={loading}>
-      <div className="flex items-center gap-2">
-        <select
-          aria-label="OpenAPI spec"
-          value={specId}
-          onChange={(e) => setSpecId(e.target.value)}
-          className={`${selectClass} min-w-0 flex-1`}
-        >
-          <option value="">Select a spec</option>
-          {specs.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-              {s.title && s.title !== s.name ? ` — ${s.title}` : ""}
-            </option>
-          ))}
-        </select>
-        <button
+    <div class="flex flex-col gap-2" aria-busy={loading() ? "true" : "false"}>
+      <div class="flex items-center gap-2">
+        <div class="min-w-0 flex-1">
+          <OptionSelect
+            aria-label="OpenAPI spec"
+            value={specId()}
+            options={specOptions()}
+            onChange={setSpecId}
+          />
+        </div>
+        <Button
           type="button"
-          className={buttonClass}
+          variant="outline"
+          aria-expanded={importing() ? "true" : "false"}
           onClick={() => setImporting((v) => !v)}
-          aria-expanded={importing}
         >
           Import spec
-        </button>
+        </Button>
       </div>
 
-      {importing && (
-        <fieldset className="space-y-2 border border-slate-700 rounded-md p-2">
-          <legend className="text-[10px] font-medium text-slate-400 px-1">
+      <Show when={importing()}>
+        <fieldset class="flex flex-col gap-2 rounded-md border p-2">
+          <legend class="px-1 text-[10px] font-medium text-muted-foreground">
             Import Swagger 2.0 or OpenAPI 3.x JSON
           </legend>
-          <input
+          <Input
             aria-label="Spec name"
             placeholder="Spec name"
-            value={importName}
-            onChange={(e) => setImportName(e.target.value)}
-            className={inputClass}
+            value={importName()}
+            onValueChange={setImportName}
           />
           <input
             aria-label="Spec JSON file"
             type="file"
             accept=".json,application/json"
-            onChange={(e) => void onFile(e.target.files?.[0])}
-            className="text-[10px] text-slate-400"
+            class="text-[10px] text-muted-foreground file:mr-2 file:rounded file:border file:bg-muted file:px-2 file:py-1 file:text-xs"
+            onChange={(e) => void onFile(e.currentTarget.files?.[0])}
           />
-          <textarea
-            aria-label="Spec JSON"
+          <AreaField
+            ariaLabel="Spec JSON"
             placeholder="Paste OpenAPI JSON"
-            value={importText}
-            onChange={(e) => setImportText(e.target.value)}
+            value={importText()}
             rows={6}
-            spellCheck={false}
-            className={inputClass}
+            onChange={setImportText}
           />
-          {importError && (
-            <p role="alert" className="text-[10px] text-red-400">
-              {importError}
+          <Show when={importError()}>
+            <p role="alert" class="text-[10px] text-destructive">
+              {importError()}
             </p>
-          )}
-          <div className="flex gap-2">
-            <button
+          </Show>
+          <div class="flex gap-2">
+            <Button
               type="button"
-              className={buttonClass}
-              onClick={() => void doImport()}
+              disabled={create.isPending}
+              onClick={doImport}
             >
-              Import
-            </button>
-            <button
+              {create.isPending ? <Spinner /> : null} Import
+            </Button>
+            <Button
               type="button"
-              className={buttonClass}
+              variant="ghost"
               onClick={() => setImporting(false)}
             >
               Cancel
-            </button>
+            </Button>
           </div>
         </fieldset>
-      )}
+      </Show>
 
-      {error && (
-        <p role="alert" className="text-[10px] text-red-400">
-          {error}
+      <Show when={loadErrorText()}>
+        <p role="alert" class="text-[10px] text-destructive">
+          {loadErrorText()}
         </p>
-      )}
+      </Show>
 
-      <select
+      <OptionSelect
         aria-label="OpenAPI operation"
-        value={selectedKey}
-        onChange={(e) => pickOperation(e.target.value)}
-        disabled={!specId && selectedKey === ""}
-        className={selectClass}
-      >
-        <option value="">Select an operation</option>
-        {savedOpMissing && (
-          <option value={selectedKey}>
-            Saved: {String(selected.method)} {String(selected.path)}
-          </option>
-        )}
-        {operations.map((o) => (
-          <option key={opKey(o)} value={opKey(o)}>
-            {o.method} {o.path} — {o.operationId}
-          </option>
-        ))}
-      </select>
+        value={selectedKey()}
+        options={operationOptions()}
+        disabled={!specId() && selectedKey() === ""}
+        onChange={pickOperation}
+      />
 
       <div>
         <label
-          htmlFor="openapi-base-url"
-          className="text-[10px] font-medium text-slate-400 block mb-1"
+          for="openapi-base-url"
+          class="mb-1 block text-[10px] font-medium"
         >
           Server URL
         </label>
-        <input
+        <Input
           id="openapi-base-url"
-          type="text"
-          value={baseUrl}
           list="openapi-servers"
-          onChange={(e) => onBaseUrlChange(e.target.value)}
+          class="font-mono"
+          value={props.baseUrl}
           placeholder="https://api.example.com"
-          className={inputClass}
+          onValueChange={props.onBaseUrlChange}
         />
         <datalist id="openapi-servers">
-          {servers.map((s) => (
-            <option key={s} value={s} />
-          ))}
+          <For each={servers()}>{(s) => <option value={s} />}</For>
         </datalist>
       </div>
 
-      {snapshotParams.length > 0 && (
-        <fieldset className="space-y-2 border-t border-slate-700 pt-2">
-          <legend className="text-[10px] font-medium text-slate-400 px-1">
+      <Show when={snapshotParams().length > 0}>
+        <fieldset class="flex flex-col gap-2 rounded-md border p-2">
+          <legend class="px-1 text-[10px] font-medium text-muted-foreground">
             Parameters
           </legend>
-          <p className="text-[10px] text-slate-500">
-            Values support{" "}
-            <code className="font-mono text-slate-300">{"{path}"}</code>{" "}
+          <p class="text-[10px] text-muted-foreground">
+            Values support <code class="rounded bg-muted px-1">{"{path}"}</code>{" "}
             templates from the input payload.
           </p>
-          {snapshotParams.map((p, i) => {
-            const id = `openapi-param-${i}`;
-            const value = Object.hasOwn(paramValues, p.name)
-              ? paramValues[p.name]
-              : "";
-            return (
-              <div key={`${p.in}:${p.name}`}>
-                <label
-                  htmlFor={id}
-                  className="text-[10px] font-medium text-slate-400 block mb-1"
-                >
-                  {p.name}
-                  <span className="ml-1 text-slate-500">
-                    {p.in}
-                    {p.required ? " · Required" : ""}
-                  </span>
-                </label>
-                <input
-                  id={id}
-                  type="text"
-                  aria-required={p.required}
-                  value={typeof value === "string" ? value : String(value)}
-                  onChange={(e) => {
-                    const next = { ...paramValues, [p.name]: e.target.value };
-                    if (e.target.value === "") delete next[p.name];
-                    onParamsChange(next as Record<string, string>);
-                  }}
-                  className={inputClass}
-                />
-              </div>
-            );
-          })}
+          <For each={snapshotParams()} keyed={(p) => `${p.in}:${p.name}`}>
+            {(p, i) => {
+              const id = `openapi-param-${i()}`;
+              const value = () => {
+                const v = Object.hasOwn(paramValues(), p().name)
+                  ? paramValues()[p().name]
+                  : "";
+                return typeof v === "string" ? v : String(v);
+              };
+              return (
+                <div>
+                  <label
+                    for={id}
+                    class="mb-1 flex items-center gap-1.5 text-[10px]"
+                  >
+                    <span class="font-mono font-medium">{p().name}</span>
+                    <span class="text-muted-foreground">
+                      {p().in}
+                      {p().required ? " · Required" : ""}
+                    </span>
+                  </label>
+                  <Input
+                    id={id}
+                    aria-required={p().required ? "true" : "false"}
+                    class="font-mono"
+                    value={value()}
+                    onValueChange={(raw) => {
+                      const next = { ...paramValues(), [p().name]: raw };
+                      if (raw === "") delete next[p().name];
+                      props.onParamsChange(next as Record<string, string>);
+                    }}
+                  />
+                </div>
+              );
+            }}
+          </For>
         </fieldset>
-      )}
+      </Show>
     </div>
   );
 }

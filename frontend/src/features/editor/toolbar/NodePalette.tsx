@@ -1,136 +1,119 @@
-import {
-  NODE_CATEGORIES,
-  NODE_DEFINITIONS,
-  NODE_ICON_MAP,
-  type NodeDefinition,
-} from "@/lib/nodeDefinitions";
-import { usePluginStore } from "@/stores/pluginStore";
-import { CATEGORY_COLORS, type NodeCategory } from "@/types/flow";
-import { Search } from "lucide-react";
-import { useCallback, useState } from "react";
+import { Search } from "@lucide/solid";
+import { For, Show, createSignal } from "solid-js";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import { NODE_DRAG_TYPE } from "~/features/editor/canvas/FlowCanvas";
+import { NODE_ICON_MAP, type NodeDefinition } from "~/lib/nodeDefinitions";
+import { groupDefinitions } from "~/lib/paletteGroups";
+import { useNodeDefinitions } from "~/queries/hooks";
+import { CATEGORY_COLORS } from "~/types/flow";
 
-function PaletteNode({ def }: { def: NodeDefinition }) {
-  const Icon = NODE_ICON_MAP[def.icon];
-  const color = CATEGORY_COLORS[def.category];
-
-  const onDragStart = useCallback(
-    (e: React.DragEvent) => {
-      e.dataTransfer.setData("application/q8run-node", def.type);
-      e.dataTransfer.effectAllowed = "move";
-    },
-    [def.type],
-  );
-
+/** One palette entry: drag it onto the canvas or click to add it. */
+export function PaletteNode(props: {
+  def: NodeDefinition;
+  onAdd: (def: NodeDefinition) => void;
+}) {
+  const color = () => CATEGORY_COLORS[props.def.category];
+  const Icon = () => NODE_ICON_MAP[props.def.icon];
   return (
-    <div
-      draggable
-      onDragStart={onDragStart}
-      className="flex items-center gap-2.5 px-3 py-2 rounded-md cursor-grab
-        hover:bg-slate-700/50 transition-colors active:cursor-grabbing"
+    <button
+      type="button"
+      draggable="true"
+      class="flex w-full cursor-grab items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent active:cursor-grabbing"
+      title={props.def.description}
+      onDragStart={(e) => {
+        e.dataTransfer?.setData(NODE_DRAG_TYPE, props.def.type);
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+      }}
+      onClick={() => props.onAdd(props.def)}
     >
-      <div
-        className="w-7 h-7 rounded flex items-center justify-center flex-shrink-0"
-        style={{ backgroundColor: `${color}20` }}
+      <span
+        class="flex size-7 shrink-0 items-center justify-center rounded"
+        style={{ "background-color": `${color()}22`, color: color() }}
       >
-        {Icon && <Icon size={14} className="text-slate-300" />}
-      </div>
-      <div className="min-w-0">
-        <div className="text-xs font-medium text-slate-200 truncate">
-          {def.label}
-        </div>
-        <div className="text-[10px] text-slate-500 truncate">
-          {def.description}
-        </div>
-      </div>
-    </div>
+        {(() => {
+          const I = Icon();
+          return I ? <I size={14} /> : null;
+        })()}
+      </span>
+      <span class="min-w-0">
+        <span class="block truncate text-xs font-medium">
+          {props.def.label}
+        </span>
+        <span class="block truncate text-[10px] text-muted-foreground">
+          {props.def.description}
+        </span>
+      </span>
+    </button>
   );
 }
 
-export function NodePalette() {
-  const [search, setSearch] = useState("");
-  const pluginDefinitions = usePluginStore((s) => s.definitions);
-  const pluginStatus = usePluginStore((s) => s.status);
-  const retryPlugins = usePluginStore((s) => s.load);
-
-  const filtered = [...NODE_DEFINITIONS, ...pluginDefinitions].filter(
-    (d) =>
-      d.label.toLowerCase().includes(search.toLowerCase()) ||
-      d.type.toLowerCase().includes(search.toLowerCase()) ||
-      d.description.toLowerCase().includes(search.toLowerCase()),
-  );
-
-  const grouped = NODE_CATEGORIES.map((cat) => ({
-    ...cat,
-    nodes: filtered.filter((d) => d.category === cat.id),
-  })).filter((g) => g.nodes.length > 0);
+/** Left sidebar: searchable, grouped node list (drag or click to add). */
+export function NodePalette(props: { onAdd: (def: NodeDefinition) => void }) {
+  const [query, setQuery] = createSignal("");
+  const { definitions, pluginStatus, retryPlugins } = useNodeDefinitions();
+  const groups = () => groupDefinitions(definitions(), query());
 
   return (
-    <div className="w-[260px] bg-slate-900 border-r border-slate-700 flex flex-col h-full">
-      {/* Header */}
-      <div className="p-3 border-b border-slate-700">
-        <div className="flex items-center gap-2 mb-3">
-          <div className="w-6 h-6 rounded bg-q8-600 flex items-center justify-center">
-            <span className="text-[10px] font-bold text-white">q8</span>
-          </div>
-          <span className="text-sm font-semibold text-slate-200">Nodes</span>
-        </div>
-        <div className="relative">
-          <Search
-            size={14}
-            className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500"
-          />
-          <input
-            id="node-search"
-            name="node-search"
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search nodes..."
-            className="w-full bg-slate-800 border border-slate-700 rounded-md pl-8 pr-3 py-1.5
-              text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-q8-500
-              transition-colors"
+    <aside
+      class="flex h-full w-64 shrink-0 flex-col border-r bg-card"
+      aria-label="Node palette"
+    >
+      <div class="border-b p-2">
+        <div class="relative">
+          <Search class="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            type="search"
+            aria-label="Search nodes"
+            placeholder="Search nodes…"
+            class="pl-7"
+            value={query()}
+            onValueChange={setQuery}
           />
         </div>
+        <p class="mt-1.5 px-0.5 text-[10px] text-muted-foreground">
+          Drag onto the canvas, click to add, or press Ctrl/⌘ K.
+        </p>
       </div>
-
-      {/* Node list */}
-      <div className="flex-1 overflow-y-auto p-2 space-y-3">
-        {grouped.map((group) => (
-          <div key={group.id}>
-            <div className="flex items-center gap-2 px-2 py-1 mb-1">
-              <div
-                className="w-2 h-2 rounded-full"
-                style={{
-                  backgroundColor: CATEGORY_COLORS[group.id as NodeCategory],
-                }}
-              />
-              <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
-                {group.label}
-              </span>
-            </div>
-            {group.nodes.map((def) => (
-              <PaletteNode key={def.type} def={def} />
-            ))}
-          </div>
-        ))}
-        {grouped.length === 0 && (
-          <div className="text-center text-xs text-slate-600 py-8">
-            No nodes found
-          </div>
-        )}
-        {pluginStatus === "error" && (
-          <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-[10px] text-slate-500">
-            <span>Plugins unavailable</span>
-            <button
-              type="button"
-              onClick={() => void retryPlugins()}
-              className="text-q8-400 hover:text-q8-300 underline"
+      <div class="min-h-0 flex-1 overflow-y-auto p-2">
+        <Show when={pluginStatus() === "error"}>
+          <div
+            role="alert"
+            class="mb-2 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-[11px]"
+          >
+            Plugin nodes could not be loaded.
+            <Button
+              size="xs"
+              variant="outline"
+              class="ml-2"
+              onClick={retryPlugins}
             >
               Retry
-            </button>
+            </Button>
           </div>
-        )}
+        </Show>
+        <Show
+          when={groups().length > 0}
+          fallback={
+            <p class="px-2 py-6 text-center text-xs text-muted-foreground">
+              No nodes match “{query()}”.
+            </p>
+          }
+        >
+          <For each={groups()}>
+            {(group) => (
+              <section class="mb-3">
+                <h3 class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  {group.label}
+                </h3>
+                <For each={group.nodes}>
+                  {(def) => <PaletteNode def={def} onAdd={props.onAdd} />}
+                </For>
+              </section>
+            )}
+          </For>
+        </Show>
       </div>
-    </div>
+    </aside>
   );
 }

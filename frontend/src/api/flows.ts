@@ -1,11 +1,12 @@
+import { HTTPError } from "ky";
 import {
   assertCreatedFlow,
+  assertExecutionList,
   assertFlowDetail,
   assertFlowList,
   assertStartResponse,
-} from "@/lib/validation";
-import type { CreateFlowRequest } from "@/types/flow";
-import { HTTPError } from "ky";
+} from "~/lib/validation";
+import type { CreateFlowRequest } from "~/types/flow";
 import { api, inWorkspace, workspacePath } from "./client";
 
 export interface SaveFlowRequest {
@@ -74,6 +75,13 @@ export const flowsApi = {
         }
         throw error;
       }),
+
+  /** Persisted run history (newest first) for the flow. */
+  executions: (id: string) =>
+    api
+      .get(inWorkspace(`flows/${id}/executions`))
+      .json<unknown>()
+      .then(assertExecutionList),
 
   import: (data: unknown) =>
     api
