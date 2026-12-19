@@ -4,7 +4,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { NODE_DRAG_TYPE } from "~/features/editor/canvas/FlowCanvas";
 import { NODE_ICON_MAP, type NodeDefinition } from "~/lib/nodeDefinitions";
-import { groupDefinitions } from "~/lib/paletteGroups";
+import { groupDefinitions, rankDefinitions } from "~/lib/paletteGroups";
 import { useNodeDefinitions } from "~/queries/hooks";
 import { CATEGORY_COLORS } from "~/types/flow";
 
@@ -52,7 +52,10 @@ export function PaletteNode(props: {
 export function NodePalette(props: { onAdd: (def: NodeDefinition) => void }) {
   const [query, setQuery] = createSignal("");
   const { definitions, pluginStatus, retryPlugins } = useNodeDefinitions();
-  const groups = createMemo(() => groupDefinitions(definitions(), query()));
+  const searching = () => query().trim() !== "";
+  // Searching lists matches by relevance; otherwise nodes sit in their sections.
+  const ranked = createMemo(() => rankDefinitions(definitions(), query()));
+  const groups = createMemo(() => groupDefinitions(definitions(), ""));
 
   return (
     <aside
@@ -93,25 +96,39 @@ export function NodePalette(props: { onAdd: (def: NodeDefinition) => void }) {
           </div>
         </Show>
         <Show
-          when={groups().length > 0}
+          when={searching() ? ranked().length > 0 : groups().length > 0}
           fallback={
             <p class="px-2 py-6 text-center text-xs text-muted-foreground">
               No nodes match “{query()}”.
             </p>
           }
         >
-          <For each={groups()}>
-            {(group) => (
-              <section class="mb-3">
-                <h3 class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  {group.label}
-                </h3>
-                <For each={group.nodes}>
-                  {(def) => <PaletteNode def={def} onAdd={props.onAdd} />}
-                </For>
-              </section>
-            )}
-          </For>
+          <Show
+            when={searching()}
+            fallback={
+              <For each={groups()}>
+                {(group) => (
+                  <section class="mb-3">
+                    <h3 class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      {group.label}
+                    </h3>
+                    <For each={group.nodes}>
+                      {(def) => <PaletteNode def={def} onAdd={props.onAdd} />}
+                    </For>
+                  </section>
+                )}
+              </For>
+            }
+          >
+            <section class="mb-3">
+              <h3 class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Best matches
+              </h3>
+              <For each={ranked()}>
+                {(def) => <PaletteNode def={def} onAdd={props.onAdd} />}
+              </For>
+            </section>
+          </Show>
         </Show>
       </div>
     </aside>
