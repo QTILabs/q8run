@@ -18,7 +18,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "check": "biome check .",
+    "check": "biome check . && bun run scripts/check-style.ts",
     "check:fix": "biome check --fix .",
     "test": "vitest run"
   },

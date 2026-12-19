@@ -79,14 +79,14 @@ export function ScriptSecretEnvForm(props: {
 
   return (
     <div class="flex flex-col gap-3">
-      <p class="text-[10px] text-muted-foreground">
+      <p class="text-xs text-muted-foreground">
         Choose workspace vault credentials. Only selected values are injected
         into the isolated script job.
       </p>
       <Show when={rows().length >= MAX_SCRIPT_FIELDS}>
         <p
           role={rows().length > MAX_SCRIPT_FIELDS ? "alert" : undefined}
-          class="text-[10px] text-warning"
+          class="text-xs text-warning"
         >
           Script jobs support at most {MAX_SCRIPT_FIELDS} secrets.
         </p>
@@ -103,7 +103,7 @@ export function ScriptSecretEnvForm(props: {
                 <div class="flex-1">
                   <label
                     for={envNameId}
-                    class="mb-1 block text-[10px] text-muted-foreground"
+                    class="mb-1 block text-xs text-muted-foreground"
                   >
                     Environment name
                   </label>
@@ -135,7 +135,7 @@ export function ScriptSecretEnvForm(props: {
                     id={`${envNameId}-hint`}
                     role={validName() ? undefined : "alert"}
                     class={cn(
-                      "mt-1 text-[10px]",
+                      "mt-1 text-xs",
                       validName()
                         ? "text-muted-foreground"
                         : "text-destructive",
@@ -159,7 +159,7 @@ export function ScriptSecretEnvForm(props: {
                 </Button>
               </div>
               <div>
-                <span class="mb-1 block text-[10px] text-muted-foreground">
+                <span class="mb-1 block text-xs text-muted-foreground">
                   Vault credential
                 </span>
                 <VaultCredentialField
@@ -183,7 +183,7 @@ export function ScriptSecretEnvForm(props: {
                   vaultOnly
                 />
                 <Show when={!validReference()}>
-                  <p role="alert" class="mt-1 text-[10px] text-warning">
+                  <p role="alert" class="mt-1 text-xs text-warning">
                     Choose a non-reserved workspace vault credential.
                   </p>
                 </Show>

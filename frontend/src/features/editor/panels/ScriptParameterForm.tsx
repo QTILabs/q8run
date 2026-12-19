@@ -204,7 +204,7 @@ export function ScriptParameterForm(props: {
   return (
     <div class="flex flex-col gap-3">
       <div class="flex flex-col gap-1">
-        <span class="text-[10px] font-medium text-muted-foreground">
+        <span class="text-xs font-medium text-muted-foreground">
           Parameters schema
         </span>
         <CodeEditor
@@ -221,35 +221,35 @@ export function ScriptParameterForm(props: {
         <Show
           when={schemaError()}
           fallback={
-            <p class="text-[10px] text-muted-foreground">
+            <p class="text-xs text-muted-foreground">
               Declare string, number, or boolean fields. Values may use input
               templates such as{" "}
               <code class="rounded bg-muted px-1">{"{payload.id}"}</code>.
             </p>
           }
         >
-          <p role="alert" class="text-[10px] text-destructive">
+          <p role="alert" class="text-xs text-destructive">
             {schemaError()}
           </p>
         </Show>
       </div>
       <fieldset class="flex flex-col gap-2 rounded-md border p-2">
-        <legend class="px-1 text-[10px] font-medium text-muted-foreground">
+        <legend class="px-1 text-xs font-medium text-muted-foreground">
           Parameters
         </legend>
         <Show when={hasUnsupportedSchema()}>
-          <p role="alert" class="text-[10px] text-warning">
+          <p role="alert" class="text-xs text-warning">
             Use an object schema with at most 32 string, number, or boolean
             fields. Set additionalProperties to false.
           </p>
         </Show>
         <Show when={Object.keys(values()).length > MAX_SCRIPT_FIELDS}>
-          <p role="alert" class="text-[10px] text-warning">
+          <p role="alert" class="text-xs text-warning">
             Script parameters may contain at most {MAX_SCRIPT_FIELDS} fields.
           </p>
         </Show>
         <Show when={missingRequired().length > 0}>
-          <p role="alert" class="text-[10px] text-warning">
+          <p role="alert" class="text-xs text-warning">
             Required parameters:{" "}
             {missingRequired()
               .map((f) => f.name)
@@ -260,7 +260,7 @@ export function ScriptParameterForm(props: {
         <Show
           when={fields().length > 0}
           fallback={
-            <p class="text-[10px] text-muted-foreground">
+            <p class="text-xs text-muted-foreground">
               Add properties to the schema to configure script parameters.
             </p>
           }
@@ -311,7 +311,7 @@ export function ScriptParameterForm(props: {
                   <div>
                     <label
                       for={fieldId}
-                      class="mb-1 flex items-center gap-1.5 text-[10px]"
+                      class="mb-1 flex items-center gap-1.5 text-xs"
                     >
                       <span class="font-mono font-medium">{field().name}</span>
                       <Show when={field().required}>
@@ -346,7 +346,7 @@ export function ScriptParameterForm(props: {
                     />
                     <p
                       id={`${fieldId}-hint`}
-                      class="mt-1 text-[10px] text-muted-foreground"
+                      class="mt-1 text-xs text-muted-foreground"
                     >
                       {field().description ??
                         `Expected ${field().kind}; use a template such as {payload.id} for input values.`}
@@ -355,7 +355,7 @@ export function ScriptParameterForm(props: {
                       <p
                         id={`${fieldId}-error`}
                         role="alert"
-                        class="mt-1 text-[10px] text-destructive"
+                        class="mt-1 text-xs text-destructive"
                       >
                         {field().kind === "number"
                           ? "Enter a finite number or an input template."
@@ -372,7 +372,7 @@ export function ScriptParameterForm(props: {
         </Show>
         <Show when={unknownParameters().length > 0}>
           <div class="flex flex-col items-start gap-1 border-t pt-2">
-            <p class="text-[10px] text-muted-foreground">
+            <p class="text-xs text-muted-foreground">
               Remove values for fields no longer declared in the schema:
             </p>
             <For each={unknownParameters()}>

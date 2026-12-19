@@ -24,9 +24,7 @@ export function humanizeKey(key: string): string {
 
 export function Hint(props: { children: JSX.Element; class?: string }) {
   return (
-    <p
-      class={cn("text-[10px] leading-snug text-muted-foreground", props.class)}
-    >
+    <p class={cn("text-xs leading-snug text-muted-foreground", props.class)}>
       {props.children}
     </p>
   );
@@ -111,9 +109,7 @@ export function NumberField(props: {
         class="flex-1 font-mono"
       />
       <Show when={props.unit}>
-        <span class="shrink-0 text-[10px] text-muted-foreground">
-          {props.unit}
-        </span>
+        <span class="shrink-0 text-xs text-muted-foreground">{props.unit}</span>
       </Show>
     </div>
   );
@@ -362,7 +358,7 @@ export function JsonObjectConfigField(props: {
         <Hint>{props.hint}</Hint>
       </Show>
       <Show when={error()}>
-        <p role="alert" class="text-[10px] text-destructive">
+        <p role="alert" class="text-xs text-destructive">
           {error()}
         </p>
       </Show>

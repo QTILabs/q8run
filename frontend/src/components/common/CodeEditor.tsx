@@ -187,7 +187,7 @@ export function CodeEditor(props: CodeEditorProps) {
         />
       </Loading>
       <Dialog open={fullscreen()} onOpenChange={setFullscreen}>
-        <DialogContent class="flex h-[90vh] w-[90vw] max-w-none flex-col gap-0 p-0 sm:max-w-none">
+        <DialogContent class="flex h-5/6 w-11/12 max-w-none flex-col gap-0 p-0 sm:max-w-none">
           <div class="flex items-center justify-between border-b px-4 py-2">
             <DialogTitle class="text-sm">
               {props.nodeLabel ?? "Code editor"}
@@ -220,7 +220,7 @@ export function CodeEditor(props: CodeEditorProps) {
               />
             </Loading>
           </div>
-          <div class="flex items-center justify-between border-t px-4 py-1 text-[10px] text-muted-foreground">
+          <div class="flex items-center justify-between border-t px-4 py-1 text-xs text-muted-foreground">
             <span>
               {lines()} {lines() === 1 ? "line" : "lines"} · {props.code.length}{" "}
               chars

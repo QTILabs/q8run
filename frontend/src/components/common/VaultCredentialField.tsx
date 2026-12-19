@@ -73,7 +73,7 @@ export function VaultCredentialField(props: VaultCredentialFieldProps) {
 
   const modeButton = (active: boolean) =>
     cn(
-      "h-5 px-2 text-[10px]",
+      "h-5 px-2 text-xs",
       active ? "bg-accent text-accent-foreground" : "text-muted-foreground",
     );
 
@@ -167,7 +167,7 @@ export function VaultCredentialField(props: VaultCredentialFieldProps) {
           </PopoverTrigger>
           <PopoverContent class="max-h-72 w-72 gap-1 overflow-y-auto p-1">
             <Show when={keys().length === 0 && vault.status !== "pending"}>
-              <p class="px-2 py-1.5 text-[11px] italic text-muted-foreground">
+              <p class="px-2 py-1.5 text-xs italic text-muted-foreground">
                 {vault.status === "error"
                   ? "Could not load credentials"
                   : "No credentials stored yet"}
@@ -271,12 +271,12 @@ export function VaultCredentialField(props: VaultCredentialFieldProps) {
       </Show>
 
       <Show when={props.vaultOnly && props.value && !isVaultRef()}>
-        <p role="alert" class="text-[10px] text-warning">
+        <p role="alert" class="text-xs text-warning">
           Move this value to the workspace vault.
         </p>
       </Show>
       <Show when={vaultMode()}>
-        <p class="text-[10px] text-muted-foreground">
+        <p class="text-xs text-muted-foreground">
           Credentials are encrypted with AES-256-GCM and resolved at execution
           time.
         </p>

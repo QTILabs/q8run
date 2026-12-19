@@ -40,7 +40,7 @@ export function PaletteNode(props: {
         <span class="block truncate text-xs font-medium">
           {props.def.label}
         </span>
-        <span class="block truncate text-[10px] text-muted-foreground">
+        <span class="block truncate text-xs text-muted-foreground">
           {props.def.description}
         </span>
       </span>
@@ -74,7 +74,7 @@ export function NodePalette(props: { onAdd: (def: NodeDefinition) => void }) {
             onValueChange={setQuery}
           />
         </div>
-        <p class="mt-1.5 px-0.5 text-[10px] text-muted-foreground">
+        <p class="mt-1.5 px-0.5 text-xs text-muted-foreground">
           Drag onto the canvas, click to add, or press Ctrl/⌘ K.
         </p>
       </div>
@@ -82,7 +82,7 @@ export function NodePalette(props: { onAdd: (def: NodeDefinition) => void }) {
         <Show when={pluginStatus() === "error"}>
           <div
             role="alert"
-            class="mb-2 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-[11px]"
+            class="mb-2 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs"
           >
             Plugin nodes could not be loaded.
             <Button
@@ -109,7 +109,7 @@ export function NodePalette(props: { onAdd: (def: NodeDefinition) => void }) {
               <For each={groups()}>
                 {(group) => (
                   <section class="mb-3">
-                    <h3 class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <h3 class="px-2 pb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                       {group.label}
                     </h3>
                     <For each={group.nodes}>
@@ -121,7 +121,7 @@ export function NodePalette(props: { onAdd: (def: NodeDefinition) => void }) {
             }
           >
             <section class="mb-3">
-              <h3 class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <h3 class="px-2 pb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Best matches
               </h3>
               <For each={ranked()}>

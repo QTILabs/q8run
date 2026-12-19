@@ -98,7 +98,7 @@ function SectionTitle(props: {
   icon?: Component<{ class?: string }>;
 }) {
   return (
-    <div class="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+    <div class="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
       {props.icon ? <props.icon class="size-3" /> : null}
       {props.children}
     </div>
@@ -109,7 +109,7 @@ function PortList(props: { title: string; ports: PortDefinition[] }) {
   return (
     <Show when={props.ports.length > 0}>
       <div class="mb-2">
-        <div class="mb-1 text-[10px] text-muted-foreground">{props.title}</div>
+        <div class="mb-1 text-xs text-muted-foreground">{props.title}</div>
         <ul class="flex flex-col gap-1">
           <For each={props.ports}>
             {(p) => (
@@ -121,7 +121,7 @@ function PortList(props: { title: string; ports: PortDefinition[] }) {
                   }}
                 />
                 <span class="flex-1 truncate text-xs">{p.name}</span>
-                <span class="font-mono text-[10px] text-muted-foreground">
+                <span class="font-mono text-xs text-muted-foreground">
                   {p.type}
                 </span>
               </li>
@@ -175,11 +175,11 @@ export function NodeConfigForm(props: {
           <div class="flex items-start justify-between gap-2 px-4 py-3">
             <div class="min-w-0">
               <h2 class="truncate text-sm font-semibold">{props.data.label}</h2>
-              <p class="font-mono text-[10px] text-muted-foreground">
+              <p class="font-mono text-xs text-muted-foreground">
                 {nodeType()}
               </p>
               <Show when={props.description}>
-                <p class="mt-1 text-[11px] text-muted-foreground">
+                <p class="mt-1 text-xs text-muted-foreground">
                   {props.description}
                 </p>
               </Show>
@@ -343,7 +343,7 @@ export function NodeConfigForm(props: {
                           value() === "hmac-sha256-replay"
                         }
                       >
-                        <p class="mt-1 text-[10px] leading-snug text-muted-foreground">
+                        <p class="mt-1 text-xs leading-snug text-muted-foreground">
                           Send{" "}
                           <code class="rounded bg-muted px-1">
                             X-Q8-Timestamp
@@ -386,7 +386,7 @@ export function NodeConfigForm(props: {
         </Show>
       </div>
 
-      <footer class="border-t px-4 py-2 font-mono text-[10px] text-muted-foreground">
+      <footer class="border-t px-4 py-2 font-mono text-xs text-muted-foreground">
         ID: {props.nodeId}
       </footer>
     </div>

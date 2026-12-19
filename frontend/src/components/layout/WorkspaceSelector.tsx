@@ -63,7 +63,7 @@ export function WorkspaceSelector() {
                   tooltip="Switch workspace"
                   aria-label="Workspace"
                 >
-                  <span class="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-[10px] font-bold text-primary-foreground">
+                  <span class="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
                     {workspaceInitials(auth.activeWorkspace()?.name)}
                   </span>
                   <span class="grid min-w-0 flex-1 text-left leading-tight">
@@ -93,7 +93,7 @@ export function WorkspaceSelector() {
                       }
                       onClick={() => switchTo(w.slug)}
                     >
-                      <span class="flex size-5 items-center justify-center rounded bg-muted text-[9px] font-semibold">
+                      <span class="flex size-5 items-center justify-center rounded bg-muted text-xs font-semibold">
                         {workspaceInitials(w.name)}
                       </span>
                       <span class="flex-1 truncate">{w.name}</span>

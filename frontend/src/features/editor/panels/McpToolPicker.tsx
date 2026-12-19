@@ -259,29 +259,29 @@ export function McpToolPicker(props: {
         </Button>
       </div>
       <Show when={error()}>
-        <p role="alert" class="text-[10px] text-destructive">
+        <p role="alert" class="text-xs text-destructive">
           {error()}
         </p>
       </Show>
       <Show when={notice() && !error()}>
-        <output class="text-[10px] text-muted-foreground">{notice()}</output>
+        <output class="text-xs text-muted-foreground">{notice()}</output>
       </Show>
       <Show when={savedToolMissing() && !error() && !notice()}>
-        <p class="text-[10px] text-warning">
+        <p class="text-xs text-warning">
           Fetch the current tool list to load this tool’s schema.
         </p>
       </Show>
       <Show when={selectedDefinition()?.description}>
-        <p class="text-[10px] text-muted-foreground">
+        <p class="text-xs text-muted-foreground">
           {selectedDefinition()?.description}
         </p>
       </Show>
       <Show when={props.selectedTool}>
         <fieldset class="flex flex-col gap-2 rounded-md border p-2">
-          <legend class="px-1 text-[10px] font-medium text-muted-foreground">
+          <legend class="px-1 text-xs font-medium text-muted-foreground">
             Arguments
           </legend>
-          <p class="text-[10px] text-muted-foreground">
+          <p class="text-xs text-muted-foreground">
             String values support{" "}
             <code class="rounded bg-muted px-1">{"{path}"}</code> templates from
             the input payload.
@@ -308,7 +308,7 @@ export function McpToolPicker(props: {
                       .filter((v): v is string => v !== undefined)
                       .join(" ") || undefined;
                   const label = (
-                    <label for={id} class="mb-1 block text-[10px] font-medium">
+                    <label for={id} class="mb-1 block text-xs font-medium">
                       {field().name}
                       <Show when={field().required}>
                         <span class="ml-1 text-warning">Required</span>
@@ -319,7 +319,7 @@ export function McpToolPicker(props: {
                     <Show when={field().description}>
                       <p
                         id={descriptionId()}
-                        class="mt-1 text-[10px] text-muted-foreground"
+                        class="mt-1 text-xs text-muted-foreground"
                       >
                         {field().description}
                       </p>
@@ -378,7 +378,7 @@ export function McpToolPicker(props: {
                           <p
                             id={errorId()}
                             role="alert"
-                            class="mt-1 text-[10px] text-destructive"
+                            class="mt-1 text-xs text-destructive"
                           >
                             {fieldError()}
                           </p>
@@ -459,13 +459,13 @@ export function McpToolPicker(props: {
             hidden={!showJsonEditor()}
           >
             <Show when={fields().length === 0}>
-              <p class="text-[10px] text-muted-foreground">
+              <p class="text-xs text-muted-foreground">
                 {selectedDefinition()
                   ? "This tool has no declared input fields. Enter arguments as JSON."
                   : "Fetch the tool list to load its schema. You can still enter arguments as JSON."}
               </p>
             </Show>
-            <span id={`${editorId}-label`} class="text-[10px] font-medium">
+            <span id={`${editorId}-label`} class="text-xs font-medium">
               Arguments JSON
             </span>
             <CodeEditor
@@ -479,7 +479,7 @@ export function McpToolPicker(props: {
               placeholder={String(argumentsDescriptor?.placeholder ?? "{}")}
             />
             <Show when={jsonError()}>
-              <p role="alert" class="text-[10px] text-destructive">
+              <p role="alert" class="text-xs text-destructive">
                 {jsonError()}
               </p>
             </Show>

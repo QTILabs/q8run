@@ -138,7 +138,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
   return (
     <div
       class={cn(
-        "group/node relative min-w-[190px] cursor-pointer rounded-lg border-2 bg-card text-card-foreground shadow-sm transition-shadow",
+        "group/node relative w-56 cursor-pointer rounded-lg border-2 bg-card text-card-foreground shadow-sm transition-shadow",
         STATUS_RING[status()],
         props.selected &&
           "ring-2 ring-primary ring-offset-1 ring-offset-background",
@@ -152,7 +152,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
         {(b) => (
           <span
             class={cn(
-              "absolute -top-2.5 left-3 z-10 rounded-full px-2 py-px text-[9px] font-semibold uppercase tracking-wide shadow",
+              "absolute -top-2.5 left-3 z-10 rounded-full px-2 py-px text-xs font-semibold uppercase tracking-wide shadow",
               b().class,
             )}
           >
@@ -220,7 +220,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
       <div style={{ "padding-bottom": `${PAD_BOTTOM}px` }}>
         <div class="flex items-center px-3" style={{ height: `${TYPE_H}px` }}>
           <span
-            class="truncate font-mono text-[10px] text-muted-foreground"
+            class="truncate font-mono text-xs text-muted-foreground"
             title={subtitle()}
           >
             {subtitle()}
@@ -233,7 +233,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
               style={{ height: `${ROW_H}px` }}
             >
               <span
-                class="truncate font-mono text-[9px]"
+                class="truncate font-mono text-xs"
                 style={{
                   color: inputs()[i]
                     ? portColor(inputs()[i] as PortDefinition)
@@ -243,7 +243,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
                 {inputs()[i]?.name ?? ""}
               </span>
               <span
-                class="truncate text-right font-mono text-[9px]"
+                class="truncate text-right font-mono text-xs"
                 style={{
                   color: outputs()[i]
                     ? portColor(outputs()[i] as PortDefinition)

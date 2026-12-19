@@ -238,7 +238,7 @@ export function OpenApiOperationPicker(props: {
 
       <Show when={importing()}>
         <fieldset class="flex flex-col gap-2 rounded-md border p-2">
-          <legend class="px-1 text-[10px] font-medium text-muted-foreground">
+          <legend class="px-1 text-xs font-medium text-muted-foreground">
             Import Swagger 2.0 or OpenAPI 3.x JSON
           </legend>
           <Input
@@ -251,7 +251,7 @@ export function OpenApiOperationPicker(props: {
             aria-label="Spec JSON file"
             type="file"
             accept=".json,application/json"
-            class="text-[10px] text-muted-foreground file:mr-2 file:rounded file:border file:bg-muted file:px-2 file:py-1 file:text-xs"
+            class="text-xs text-muted-foreground file:mr-2 file:rounded file:border file:bg-muted file:px-2 file:py-1 file:text-xs"
             onChange={(e) => void onFile(e.currentTarget.files?.[0])}
           />
           <AreaField
@@ -262,7 +262,7 @@ export function OpenApiOperationPicker(props: {
             onChange={setImportText}
           />
           <Show when={importError()}>
-            <p role="alert" class="text-[10px] text-destructive">
+            <p role="alert" class="text-xs text-destructive">
               {importError()}
             </p>
           </Show>
@@ -286,7 +286,7 @@ export function OpenApiOperationPicker(props: {
       </Show>
 
       <Show when={loadErrorText()}>
-        <p role="alert" class="text-[10px] text-destructive">
+        <p role="alert" class="text-xs text-destructive">
           {loadErrorText()}
         </p>
       </Show>
@@ -300,10 +300,7 @@ export function OpenApiOperationPicker(props: {
       />
 
       <div>
-        <label
-          for="openapi-base-url"
-          class="mb-1 block text-[10px] font-medium"
-        >
+        <label for="openapi-base-url" class="mb-1 block text-xs font-medium">
           Server URL
         </label>
         <Input
@@ -321,10 +318,10 @@ export function OpenApiOperationPicker(props: {
 
       <Show when={snapshotParams().length > 0}>
         <fieldset class="flex flex-col gap-2 rounded-md border p-2">
-          <legend class="px-1 text-[10px] font-medium text-muted-foreground">
+          <legend class="px-1 text-xs font-medium text-muted-foreground">
             Parameters
           </legend>
-          <p class="text-[10px] text-muted-foreground">
+          <p class="text-xs text-muted-foreground">
             Values support <code class="rounded bg-muted px-1">{"{path}"}</code>{" "}
             templates from the input payload.
           </p>
@@ -341,7 +338,7 @@ export function OpenApiOperationPicker(props: {
                 <div>
                   <label
                     for={id}
-                    class="mb-1 flex items-center gap-1.5 text-[10px]"
+                    class="mb-1 flex items-center gap-1.5 text-xs"
                   >
                     <span class="font-mono font-medium">{p().name}</span>
                     <span class="text-muted-foreground">

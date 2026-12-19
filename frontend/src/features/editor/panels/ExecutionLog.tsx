@@ -217,7 +217,7 @@ function LogEntry(props: { entry: EngineLogEntry; resolve: ResolveFn }) {
   const toggle = () => setOpen(!open());
 
   return (
-    <div class="border-b border-border/50 font-mono text-[11px]">
+    <div class="border-b border-border/50 font-mono text-xs">
       <div
         class={cn(
           "flex items-start gap-2 px-3 py-1 hover:bg-muted/50",
@@ -257,7 +257,7 @@ function LogEntry(props: { entry: EngineLogEntry; resolve: ResolveFn }) {
           {cfg().detail(props.entry.event, props.resolve)}
         </span>
         <Show when={hasPayload() && !open()}>
-          <span class="max-w-[40%] shrink-0 truncate text-muted-foreground">
+          <span class="max-w-2/5 shrink-0 truncate text-muted-foreground">
             {formatPreview(payload())}
           </span>
         </Show>
@@ -413,7 +413,7 @@ export function ExecutionLog() {
               <ul>
                 <For each={executions()}>
                   {(run) => (
-                    <li class="flex items-center gap-3 border-b border-border/50 px-3 py-1.5 text-[11px]">
+                    <li class="flex items-center gap-3 border-b border-border/50 px-3 py-1.5 text-xs">
                       <span
                         class={cn(
                           "w-24 shrink-0 font-semibold uppercase",

@@ -55,9 +55,15 @@ interface CollectionProps {
   actions: FlowActions;
 }
 
-const date = (iso: string) => new Date(iso).toLocaleDateString();
+// One compact format for every timestamp in the list: "Dec 18, 2026".
+const DATE = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const DATE_TIME = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+const date = (iso: string) => DATE.format(new Date(iso));
 const dateTime = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString() : "Never";
+  iso ? DATE_TIME.format(new Date(iso)) : "Never";
 
 function StatusBadges(props: { flow: FlowSummary; queued: boolean }) {
   return (

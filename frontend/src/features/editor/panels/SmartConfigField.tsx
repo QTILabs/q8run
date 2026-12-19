@@ -412,7 +412,7 @@ export function SmartConfigField(props: SmartFieldProps): JSX.Element {
         <p
           role={error() ? "alert" : undefined}
           class={cn(
-            "text-[10px]",
+            "text-xs",
             error() ? "text-destructive" : "text-muted-foreground",
           )}
         >
@@ -922,7 +922,7 @@ export function SmartConfigField(props: SmartFieldProps): JSX.Element {
       <Show
         when={!NO_VALUE_IF_OPERATORS.has(String(cfg().operator ?? "=="))}
         fallback={
-          <span class="text-[10px] italic text-muted-foreground">
+          <span class="text-xs italic text-muted-foreground">
             No value needed for this operator
           </span>
         }
@@ -1001,7 +1001,7 @@ export function SmartConfigField(props: SmartFieldProps): JSX.Element {
       <Show
         when={authType() !== "none"}
         fallback={
-          <span class="text-[10px] italic text-muted-foreground">
+          <span class="text-xs italic text-muted-foreground">
             No auth required
           </span>
         }
@@ -1124,7 +1124,7 @@ function MappingsEditor(props: {
   };
   return (
     <div class="flex flex-col gap-1.5">
-      <div class="grid grid-cols-[1fr_auto_1fr_auto] gap-1.5 text-[10px] text-muted-foreground">
+      <div class="grid grid-cols-[1fr_auto_1fr_auto] gap-1.5 text-xs text-muted-foreground">
         <span>Source (input path)</span>
         <span />
         <span>Target (output key)</span>
@@ -1217,9 +1217,7 @@ export function SwitchRulesEditor(props: {
         {(rule, i) => (
           <div class="flex flex-col gap-1.5 rounded-md border bg-muted/30 p-2">
             <div class="flex items-center gap-1.5">
-              <span class="w-4 text-[10px] text-muted-foreground">
-                {i + 1}.
-              </span>
+              <span class="w-4 text-xs text-muted-foreground">{i + 1}.</span>
               <div class="flex-1">
                 <OptionSelect
                   aria-label={`Rule ${i + 1} operator`}
