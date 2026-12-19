@@ -122,7 +122,7 @@ fn contains_dot_segment(path: &str) -> bool {
 /// A failure while reading or validating an OpenAPI document.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenApiError {
-    /// The document is not OpenAPI 3.0 or 3.1 JSON.
+    /// The document is not Swagger 2.0 or OpenAPI 3.0/3.1 JSON.
     #[error("{0}")]
     Unsupported(String),
     /// The document has a malformed or unsupported structure.
@@ -178,7 +178,7 @@ pub struct RequestBody {
     pub schema: Value,
 }
 
-/// Parses OpenAPI 3.0 or 3.1 JSON into operations without making network requests.
+/// Parses Swagger 2.0 or OpenAPI 3.0/3.1 JSON into operations without making network requests.
 ///
 /// Local component references are resolved one level. Remote schema and request-body
 /// references remain as `$ref` objects; external references are never fetched.
@@ -188,12 +188,15 @@ pub struct RequestBody {
 /// Returns [`OpenApiError::Unsupported`] for other OpenAPI versions and
 /// [`OpenApiError::Invalid`] for malformed document structure.
 pub fn parse_operations(spec: &Value) -> Result<ParsedSpec, OpenApiError> {
-    let openapi_version = spec
-        .get("openapi")
-        .and_then(Value::as_str)
-        .ok_or_else(unsupported_version)?;
-    if !openapi_version.starts_with("3.0.") && !openapi_version.starts_with("3.1.") {
-        return Err(unsupported_version());
+    let swagger2 = spec.get("swagger").and_then(Value::as_str) == Some("2.0");
+    if !swagger2 {
+        let openapi_version = spec
+            .get("openapi")
+            .and_then(Value::as_str)
+            .ok_or_else(unsupported_version)?;
+        if !openapi_version.starts_with("3.0.") && !openapi_version.starts_with("3.1.") {
+            return Err(unsupported_version());
+        }
     }
 
     let info = spec
@@ -202,7 +205,11 @@ pub fn parse_operations(spec: &Value) -> Result<ParsedSpec, OpenApiError> {
         .ok_or_else(|| OpenApiError::Invalid("info must be an object".into()))?;
     let title = required_string(info, "title", "info")?;
     let version = required_string(info, "version", "info")?;
-    let servers = parse_servers(spec)?;
+    let servers = if swagger2 {
+        swagger2_servers(spec)
+    } else {
+        parse_servers(spec)?
+    };
     let paths = spec
         .get("paths")
         .and_then(Value::as_object)
@@ -260,11 +267,15 @@ pub fn parse_operations(spec: &Value) -> Result<ParsedSpec, OpenApiError> {
                 .get("summary")
                 .and_then(Value::as_str)
                 .map(str::to_string);
-            let request_body = operation
-                .get("requestBody")
-                .map(|body| parse_request_body(spec, body, &mut budget))
-                .transpose()?
-                .flatten();
+            let request_body = if swagger2 {
+                swagger2_body(spec, path_item, operation, &mut budget)?
+            } else {
+                operation
+                    .get("requestBody")
+                    .map(|body| parse_request_body(spec, body, &mut budget))
+                    .transpose()?
+                    .flatten()
+            };
             let (security_schemes, security_bytes) =
                 if let Some(security) = operation.get("security") {
                     let schemes = parse_security_schemes(Some(security));
@@ -302,7 +313,7 @@ pub fn parse_operations(spec: &Value) -> Result<ParsedSpec, OpenApiError> {
 }
 
 fn unsupported_version() -> OpenApiError {
-    OpenApiError::Unsupported("Only OpenAPI 3.0/3.1 JSON is supported".into())
+    OpenApiError::Unsupported("Only Swagger 2.0 and OpenAPI 3.0/3.1 JSON are supported".into())
 }
 
 fn required_string(
@@ -365,7 +376,7 @@ fn parse_parameters(
     for raw_parameter in parameters {
         let parameter = resolve_component_ref(spec, raw_parameter, "parameters");
         let location = match parameter.get("in").and_then(Value::as_str) {
-            Some("cookie") => continue,
+            Some("cookie" | "formData" | "body") => continue,
             Some("path") => ParameterLocation::Path,
             Some("query") => ParameterLocation::Query,
             Some("header") => ParameterLocation::Header,
@@ -404,12 +415,16 @@ fn parse_parameters(
                 .get("required")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-        let raw_schema = parameter.get("schema").or_else(|| {
-            parameter
-                .get("content")
-                .and_then(|content| content.get("application/json"))
-                .and_then(|json| json.get("schema"))
-        });
+        let swagger_schema = swagger2_param_schema(parameter);
+        let raw_schema = parameter
+            .get("schema")
+            .or(swagger_schema.as_ref())
+            .or_else(|| {
+                parameter
+                    .get("content")
+                    .and_then(|content| content.get("application/json"))
+                    .and_then(|json| json.get("schema"))
+            });
         let schema = raw_schema.map(|schema| resolve_schema_ref(spec, schema));
         budget.add_parameter(name, schema)?;
         parsed.push(Parameter {
@@ -427,7 +442,14 @@ fn resolve_component_ref<'a>(spec: &'a Value, value: &'a Value, component: &str)
         return value;
     };
     let prefix = format!("#/components/{component}/");
-    if !reference.starts_with(&prefix) {
+    let swagger_prefix = match component {
+        "schemas" => "#/definitions/",
+        "parameters" => "#/parameters/",
+        _ => "",
+    };
+    if !reference.starts_with(&prefix)
+        && (swagger_prefix.is_empty() || !reference.starts_with(swagger_prefix))
+    {
         return value;
     }
     spec.pointer(&reference[1..]).unwrap_or(value)
@@ -435,6 +457,70 @@ fn resolve_component_ref<'a>(spec: &'a Value, value: &'a Value, component: &str)
 
 fn resolve_schema_ref<'a>(spec: &'a Value, schema: &'a Value) -> &'a Value {
     resolve_component_ref(spec, schema, "schemas")
+}
+
+fn swagger2_servers(spec: &Value) -> Vec<String> {
+    let Some(host) = spec
+        .get("host")
+        .and_then(Value::as_str)
+        .filter(|host| !host.trim().is_empty())
+    else {
+        return Vec::new();
+    };
+    let base = spec.get("basePath").and_then(Value::as_str).unwrap_or("");
+    let schemes: Vec<&str> = spec
+        .get("schemes")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(Value::as_str).collect())
+        .filter(|list: &Vec<&str>| !list.is_empty())
+        .unwrap_or_else(|| vec!["https"]);
+    schemes
+        .into_iter()
+        .map(|scheme| format!("{scheme}://{host}{base}"))
+        .collect()
+}
+
+/// Swagger 2.0 non-body parameters carry their type fields inline instead of a `schema`.
+fn swagger2_param_schema(object: &Map<String, Value>) -> Option<Value> {
+    if object.contains_key("schema") {
+        return None;
+    }
+    object.get("type")?;
+    let schema: Map<String, Value> = ["type", "format", "items", "enum"]
+        .iter()
+        .filter_map(|key| Some((key.to_string(), object.get(*key)?.clone())))
+        .collect();
+    Some(Value::Object(schema))
+}
+
+fn swagger2_body(
+    spec: &Value,
+    path_item: &Map<String, Value>,
+    operation: &Map<String, Value>,
+    budget: &mut ParseBudget,
+) -> Result<Option<RequestBody>, OpenApiError> {
+    // The operation-level body parameter overrides a path-level one.
+    for list in [operation.get("parameters"), path_item.get("parameters")] {
+        for raw in list.and_then(Value::as_array).into_iter().flatten() {
+            let parameter = resolve_component_ref(spec, raw, "parameters");
+            if parameter.get("in").and_then(Value::as_str) != Some("body") {
+                continue;
+            }
+            let Some(schema) = parameter.get("schema") else {
+                return Ok(None);
+            };
+            let schema = resolve_schema_ref(spec, schema);
+            budget.add_expanded_bytes(estimated_value_size(schema))?;
+            return Ok(Some(RequestBody {
+                required: parameter
+                    .get("required")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                schema: schema.clone(),
+            }));
+        }
+    }
+    Ok(None)
 }
 
 fn parse_request_body(
@@ -547,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_openapi_31_and_rejects_swagger_20() {
+    fn accepts_openapi_31_and_swagger_20_but_rejects_other_versions() {
         let mut spec = fixture();
         spec["openapi"] = Value::String("3.1.1".into());
         assert!(parse_operations(&spec).is_ok());
@@ -555,8 +641,37 @@ mod tests {
         assert!(matches!(
             parse_operations(&spec),
             Err(OpenApiError::Unsupported(message))
-                if message == "Only OpenAPI 3.0/3.1 JSON is supported"
+                if message == "Only Swagger 2.0 and OpenAPI 3.0/3.1 JSON are supported"
         ));
+    }
+
+    #[test]
+    fn parses_swagger_20() {
+        let spec = serde_json::json!({
+            "swagger":"2.0",
+            "info":{"title":"Pets","version":"1"},
+            "host":"api.example.com","basePath":"/v1","schemes":["https","http"],
+            "parameters":{"lim":{"name":"limit","in":"query","type":"integer","format":"int32"}},
+            "definitions":{"Pet":{"type":"object"}},
+            "paths":{"/pets/{id}":{"post":{
+                "parameters":[
+                    {"name":"id","in":"path","required":true,"type":"string"},
+                    {"$ref":"#/parameters/lim"},
+                    {"name":"f","in":"formData","type":"string"},
+                    {"name":"pet","in":"body","required":true,"schema":{"$ref":"#/definitions/Pet"}}
+                ]}}}
+        });
+        let parsed = parse_operations(&spec).unwrap();
+        assert_eq!(
+            parsed.servers,
+            ["https://api.example.com/v1", "http://api.example.com/v1"]
+        );
+        let op = &parsed.operations[0];
+        assert_eq!(op.parameters.len(), 2);
+        assert_eq!(op.parameters[1].schema["format"], "int32");
+        let body = op.request_body.as_ref().unwrap();
+        assert!(body.required);
+        assert_eq!(body.schema["type"], "object");
     }
 
     #[test]

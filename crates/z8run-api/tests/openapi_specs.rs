@@ -191,7 +191,7 @@ async fn openapi_spec_library() {
         "POST",
         "/api/v1/w/team/openapi-specs",
         &alice_t,
-        Some(json!({"name": "old", "spec": {"swagger": "2.0"}})),
+        Some(json!({"name": "old", "spec": {"swagger": "1.2"}})),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -212,6 +212,42 @@ async fn openapi_spec_library() {
     assert_eq!(ops["servers"][0], "https://pets.example.com");
     assert_eq!(ops["operations"][0]["operationId"], "getPet");
     assert_eq!(ops["operations"][0]["parameters"][0]["location"], "path");
+
+    // Swagger 2.0 imports too; delete it so later assertions are unaffected.
+    let (status, sw, _) = send(
+        &app,
+        "POST",
+        "/api/v1/w/team/openapi-specs",
+        &alice_t,
+        Some(json!({"name": "legacy", "spec": {
+            "swagger": "2.0", "info": {"title": "Legacy", "version": "1"},
+            "host": "legacy.example.com",
+            "paths": {"/ping": {"get": {"operationId": "ping"}}}
+        }})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{sw}");
+    let sw_id = sw["id"].as_str().unwrap();
+    let (status, sw_ops, _) = send(
+        &app,
+        "GET",
+        &format!("/api/v1/w/team/openapi-specs/{sw_id}/operations"),
+        &alice_t,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sw_ops["servers"][0], "https://legacy.example.com");
+    assert_eq!(sw_ops["operations"][0]["operationId"], "ping");
+    let (status, ..) = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/w/team/openapi-specs/{sw_id}"),
+        &alice_t,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
 
     // Workspace scoping: bob's personal workspace cannot see or delete it.
     let (status, ..) = send(

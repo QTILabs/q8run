@@ -17,6 +17,7 @@
 - Workspace roles are `owner`, `admin`, `developer`, `viewer` ([ADR 0020](decisions/0020-blueprint-workspace-roles.md), proposed): developers edit flows and the vault, admins also manage members, invites and group mappings, and nobody can grant `owner`.
 - Workspaces have unique slugs (`u-<username>` for personal ones); workspace APIs are served under `/api/v1/w/{slug}/…`, hooks at `/hook/{slug}/{flow_id}/…` and the engine socket at `/ws/engine?workspace={slug}`; the session no longer carries a workspace ([ADR 0021](decisions/0021-workspace-slugs-in-urls.md), proposed).
 - Auth routes are served under `/api/v1/auth`; `GET /api/v1/auth/config` reports the login modes and OIDC uses `/api/v1/auth/oidc/login` and `/api/v1/auth/oidc/callback` ([ADR 0022](decisions/0022-auth-routes-under-api-v1.md), proposed).
+- The OpenAPI node also imports Swagger 2.0 JSON specs ([ADR 0023](decisions/0023-openapi-swagger2-import.md), proposed); `formData` parameters are skipped.
 - Existing databases at the pre-generic connector schema are not automatically converted and may need an explicit manual reset or migration. z8run does not delete database files or data automatically.
 
 ## Log
@@ -50,3 +51,4 @@
 - 2026-12-19 — Workspace roles follow the blueprint: `editor` became `developer` (PostgreSQL V21, SQLite V20) and `admin` was added ([ADR 0020](decisions/0020-blueprint-workspace-roles.md), proposed). Checks: fmt, clippy, full workspace tests, PostgreSQL storage/hook/pipeline/replica tests as a non-superuser role (incl. V20→V21 editor migration), frontend check/test/build.
 - 2026-12-19 — Added workspace slugs and slug-scoped API, hook and WebSocket URLs (PostgreSQL V22, SQLite V21; [ADR 0021](decisions/0021-workspace-slugs-in-urls.md), proposed). Checks: fmt, clippy, full workspace tests, PostgreSQL suites as a non-superuser role, frontend check/test/build, SQLite server smoke (own slug 200, foreign slug 404, slug hook 202, wrong slug 404).
 - 2026-12-19 — Moved auth to `/api/v1/auth`, added `/api/v1/auth/config` and renamed OIDC start to `/oidc/login` ([ADR 0022](decisions/0022-auth-routes-under-api-v1.md), proposed). Checks: fmt, clippy, full workspace tests, `oidc_auth`, PostgreSQL suites as a non-superuser role, frontend check/test/build, Helm template callback path.
+- 2026-12-19 — Added Swagger 2.0 JSON import to the OpenAPI spec library ([ADR 0023](decisions/0023-openapi-swagger2-import.md), proposed). Checks: `z8run-core` openapi tests (19), `openapi_specs` API tests, fmt, clippy, full workspace tests, frontend check/test/build.
