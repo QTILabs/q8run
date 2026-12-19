@@ -261,7 +261,7 @@ async fn create_flow(
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    ctx.require_editor()?;
+    ctx.require_developer()?;
     let name = payload["name"]
         .as_str()
         .ok_or_else(|| ApiError::bad_request("Field 'name' is required"))?;
@@ -583,7 +583,7 @@ async fn update_flow(
     Path(id): Path<Uuid>,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<axum::response::Response, ApiError> {
-    ctx.require_editor()?;
+    ctx.require_developer()?;
     let expected_revision = payload
         .get("expected_revision")
         .and_then(|value| value.as_i64())
@@ -736,7 +736,7 @@ async fn delete_flow(
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    ctx.require_editor()?;
+    ctx.require_developer()?;
     state
         .storage
         .delete_flow_in_workspace(ctx.workspace_id, id)
@@ -755,7 +755,7 @@ async fn start_flow(
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    ctx.require_editor()?;
+    ctx.require_developer()?;
     let stored_flow = state
         .storage
         .get_flow_in_workspace(ctx.workspace_id, id)
@@ -996,13 +996,13 @@ async fn list_openapi_specs(
     Ok(Json(serde_json::json!({ "specs": specs })))
 }
 
-/// POST /api/v1/openapi-specs — editor-only; parser failures are 422.
+/// POST /api/v1/openapi-specs — developer or higher; parser failures are 422.
 async fn create_openapi_spec(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
     Json(req): Json<CreateOpenApiSpecRequest>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
-    ctx.require_editor()?;
+    ctx.require_developer()?;
     let name = req.name.trim().to_string();
     if name.is_empty() || name.chars().count() > 100 {
         return Err(ApiError::bad_request("name must be 1-100 characters"));
@@ -1064,13 +1064,13 @@ async fn openapi_operations(
     ))
 }
 
-/// DELETE /api/v1/openapi-specs/{id} — editor-only.
+/// DELETE /api/v1/openapi-specs/{id} — developer or higher.
 async fn delete_openapi_spec(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    ctx.require_editor()?;
+    ctx.require_developer()?;
     if !state
         .workspaces
         .delete_openapi_spec(ctx.workspace_id, id)
@@ -1089,14 +1089,14 @@ struct McpToolsRequest {
     bearer_token: Option<String>,
 }
 
-/// POST /api/v1/mcp/tools — editor-only tool inspector for the MCP node.
+/// POST /api/v1/mcp/tools — developer or higher tool inspector for the MCP node.
 /// Errors never echo the token or the server URL.
 async fn list_mcp_tools(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
     Json(req): Json<McpToolsRequest>,
 ) -> Result<axum::response::Response, ApiError> {
-    ctx.require_editor()?;
+    ctx.require_developer()?;
     let Ok(_permit) = MCP_INSPECTOR_LIMIT.try_acquire() else {
         return Ok((
             StatusCode::TOO_MANY_REQUESTS,
@@ -1765,7 +1765,7 @@ async fn list_credentials(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    ctx.require_editor()?;
+    ctx.require_developer()?;
     let mut keys = state
         .vault
         .list_keys_in_workspace(ctx.workspace_id)
@@ -1789,7 +1789,7 @@ async fn store_credential(
     if key.starts_with(crate::integrations::INTEGRATION_VAULT_PREFIX) {
         return Err(ApiError::not_found("Credential not found"));
     }
-    ctx.require_editor()?;
+    ctx.require_developer()?;
     let value = body["value"]
         .as_str()
         .ok_or_else(|| ApiError::bad_request("Missing 'value' field"))?;
@@ -1813,7 +1813,7 @@ async fn get_credential(
     if key.starts_with(crate::integrations::INTEGRATION_VAULT_PREFIX) {
         return Err(ApiError::not_found("Credential not found"));
     }
-    ctx.require_editor()?;
+    ctx.require_developer()?;
     let value = state
         .vault
         .retrieve_in_workspace(ctx.workspace_id, &key)
@@ -1832,7 +1832,7 @@ async fn delete_credential(
     if key.starts_with(crate::integrations::INTEGRATION_VAULT_PREFIX) {
         return Err(ApiError::not_found("Credential not found"));
     }
-    ctx.require_editor()?;
+    ctx.require_developer()?;
     state
         .vault
         .delete_in_workspace(ctx.workspace_id, &key)
@@ -1910,7 +1910,7 @@ async fn stop_flow(
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    ctx.require_editor()?;
+    ctx.require_developer()?;
     state
         .storage
         .get_flow_in_workspace(ctx.workspace_id, id)
@@ -2798,7 +2798,7 @@ async fn import_flow(
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    ctx.require_editor()?;
+    ctx.require_developer()?;
     // Validate export format
     let flow_data = payload
         .get("flow")

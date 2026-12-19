@@ -14,13 +14,13 @@ The roadmap targets future integrations with local-environment services through 
 
 ## Binding API
 
-Workspace owners provision a binding through `POST /api/v1/integrations/connectors/{connector}/bindings` with `external_account_id`, `source: {kind, ref}`, `flow_id`, and `deployment_revision_id`:
+Workspace owners (role `owner`) provision a binding through `POST /api/v1/integrations/connectors/{connector}/bindings` with `external_account_id`, `source: {kind, ref}`, `flow_id`, and `deployment_revision_id`:
 
 ```json
 {"external_account_id":"account-1","source":{"kind":"queue","ref":"source-1"},"flow_id":"<flow UUID>","deployment_revision_id":"<revision UUID>"}
 ```
 
-The server validates the registered connector and source kind, workspace ownership, flow, and pinned revision. The response is `201` with `z8_binding_id`, `key_id`, and a generated `secret`; it is `no-store`, and the secret is shown only once. Provisioning requires an owner and an allowed public base URL.
+The server validates the registered connector and source kind, workspace ownership, flow, and pinned revision. The response is `201` with `z8_binding_id`, `key_id`, and a generated `secret`; it is `no-store`, and the secret is shown only once. Provisioning requires the `owner` role (`admin` and `developer` are rejected with 403; ADR 0020 keeps bindings owner-only) and an allowed public base URL.
 
 - Rotate a key with `POST /api/v1/integrations/connectors/{connector}/bindings/{z8_binding_id}/rotate`.
 - Retire a key with `DELETE /api/v1/integrations/connectors/{connector}/bindings/{z8_binding_id}/keys/{key_id}`.

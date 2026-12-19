@@ -1,4 +1,8 @@
-import { type WorkspaceMember, workspacesApi } from "@/api/workspaces";
+import {
+  type GrantableRole,
+  type WorkspaceMember,
+  workspacesApi,
+} from "@/api/workspaces";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useAuthStore } from "@/stores/authStore";
 import { HTTPError } from "ky";
@@ -7,17 +11,18 @@ import { useCallback, useEffect, useState } from "react";
 
 export function MembersSection({
   workspaceId,
-  isOwner,
+  canManage,
 }: {
   workspaceId: string;
-  isOwner: boolean;
+  canManage: boolean;
 }) {
   const selfId = useAuthStore((s) => s.user?.id);
+  const selfRole = useAuthStore((s) => s.user?.workspace_role);
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<"editor" | "viewer">("viewer");
+  const [role, setRole] = useState<GrantableRole>("viewer");
   const [saving, setSaving] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<WorkspaceMember | null>(
     null,
@@ -94,7 +99,7 @@ export function MembersSection({
           {error}
         </p>
       )}
-      {isOwner && (
+      {canManage && (
         <form
           className="flex items-end gap-3 mb-6"
           onSubmit={(e) => {
@@ -121,11 +126,12 @@ export function MembersSection({
             <select
               id="member-role"
               value={role}
-              onChange={(e) => setRole(e.target.value as "editor" | "viewer")}
+              onChange={(e) => setRole(e.target.value as GrantableRole)}
               className="bg-slate-800 border border-slate-700 rounded-md px-3 py-2 text-sm text-slate-200"
             >
               <option value="viewer">viewer</option>
-              <option value="editor">editor</option>
+              <option value="admin">admin</option>
+              <option value="developer">developer</option>
             </select>
           </div>
           <button
@@ -162,16 +168,18 @@ export function MembersSection({
                   {m.source === "oidc_group" ? "SSO group" : "Direct"}
                 </td>
                 <td className="py-2 text-right">
-                  {isOwner && m.user_id !== selfId && (
-                    <button
-                      type="button"
-                      onClick={() => setRemoveTarget(m)}
-                      aria-label={`Remove ${m.username}`}
-                      className="p-2 text-slate-400 hover:text-red-400"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  )}
+                  {canManage &&
+                    m.user_id !== selfId &&
+                    (m.role !== "owner" || selfRole === "owner") && (
+                      <button
+                        type="button"
+                        onClick={() => setRemoveTarget(m)}
+                        aria-label={`Remove ${m.username}`}
+                        className="p-2 text-slate-400 hover:text-red-400"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
                 </td>
               </tr>
             ))}

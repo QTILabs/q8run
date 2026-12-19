@@ -197,7 +197,7 @@ async fn flow_revisions_compare_and_swap_and_track_the_last_editor() {
     let owner_id = owner(&pg).await;
     let editor_id = owner(&pg).await;
     let workspace_id = personal_workspace_id(owner_id);
-    pg.add_workspace_member(workspace_id, editor_id, WorkspaceRole::Editor)
+    pg.add_workspace_member(workspace_id, editor_id, WorkspaceRole::Developer)
         .await
         .unwrap();
     let flow = Flow::new("revision");
@@ -603,7 +603,7 @@ async fn workspace_repository_scopes_flows_hooks_vault_and_members() {
         .await
         .unwrap();
     assert!(matches!(
-        pg.add_workspace_member(team.id, bob, WorkspaceRole::Editor)
+        pg.add_workspace_member(team.id, bob, WorkspaceRole::Developer)
             .await,
         Err(StorageError::Conflict(_))
     ));
@@ -1025,6 +1025,103 @@ async fn migration_v6_backfill_assigns_workspaces_and_preserves_data() {
     );
 
     sqlx::raw_sql("DROP SCHEMA v6_backfill CASCADE")
+        .execute(&admin)
+        .await
+        .unwrap();
+}
+
+/// A database at V20 with `editor` rows migrates to `developer` even though
+/// row-level security is forced on the role tables.
+#[tokio::test]
+async fn migration_v21_maps_editor_to_developer_under_forced_rls() {
+    let Ok(url) = std::env::var("Z8_TEST_POSTGRES_URL") else {
+        eprintln!("skipped: Z8_TEST_POSTGRES_URL is not set");
+        return;
+    };
+    let database = url
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .split('?')
+        .next()
+        .unwrap_or("");
+    assert!(database.contains("test"), "refusing to touch '{database}'");
+
+    let admin = sqlx::PgPool::connect(&url).await.expect("connect");
+    let mut conn = admin.acquire().await.unwrap();
+    // Session-level bypass so the fixture can seed and inspect forced-RLS tables.
+    let mut setup = String::from(
+        "DROP SCHEMA IF EXISTS v21_roles CASCADE; CREATE SCHEMA v21_roles; SET search_path TO v21_roles;\
+         SELECT set_config('z8run.rls_bypass', 'on', false);\
+         CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL);",
+    );
+    setup.push_str("INSERT INTO schema_migrations SELECT v, NOW() FROM generate_series(1, 20) v;");
+    for (table, extra, roles) in [
+        (
+            "workspace_members",
+            ", user_id TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'manual'",
+            "'owner', 'editor', 'viewer'",
+        ),
+        (
+            "workspace_group_mappings",
+            ", oidc_group TEXT NOT NULL",
+            "'editor', 'viewer'",
+        ),
+        (
+            "workspace_invites",
+            ", token_hash TEXT NOT NULL",
+            "'editor', 'viewer'",
+        ),
+    ] {
+        setup.push_str(&format!(
+            "CREATE TABLE {table} (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL{extra}, \
+             role TEXT NOT NULL CHECK (role IN ({roles})));\
+             ALTER TABLE {table} ENABLE ROW LEVEL SECURITY; ALTER TABLE {table} FORCE ROW LEVEL SECURITY;\
+             CREATE POLICY p ON {table} USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on');"
+        ));
+    }
+    setup.push_str(
+        "INSERT INTO workspace_members (id, workspace_id, user_id, role) VALUES ('1','w','a','owner'), ('2','w','b','editor'), ('3','w','c','viewer');\
+         INSERT INTO workspace_group_mappings (id, workspace_id, oidc_group, role) VALUES ('1','w','eng','editor');\
+         INSERT INTO workspace_invites (id, workspace_id, token_hash, role) VALUES ('1','w','h','editor');",
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(setup))
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+
+    let scoped = format!("{url}?options=-c%20search_path%3Dv21_roles");
+    PgStorage::new(&scoped)
+        .await
+        .unwrap()
+        .migrate()
+        .await
+        .unwrap();
+
+    let roles =
+        |table: &'static str| format!("SELECT string_agg(role, ',' ORDER BY id) FROM {table}");
+    for (table, expected) in [
+        ("workspace_members", "owner,developer,viewer"),
+        ("workspace_group_mappings", "developer"),
+        ("workspace_invites", "developer"),
+    ] {
+        let got: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(roles(table)))
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+        assert_eq!(got.as_deref(), Some(expected), "{table}");
+    }
+    let rejected = sqlx::query("UPDATE workspace_group_mappings SET role = 'owner'")
+        .execute(&mut *conn)
+        .await;
+    assert!(rejected.is_err(), "mappings must not allow owner");
+    let admin_ok = sqlx::query("UPDATE workspace_members SET role = 'admin' WHERE id = '3'")
+        .execute(&mut *conn)
+        .await;
+    assert!(admin_ok.is_ok(), "members allow admin");
+
+    drop(conn);
+    sqlx::raw_sql("DROP SCHEMA v21_roles CASCADE")
         .execute(&admin)
         .await
         .unwrap();
@@ -1755,21 +1852,21 @@ async fn group_mapping_reconciliation_matrix() {
     assert_eq!(role(sso).await.unwrap(), Some(WorkspaceRole::Viewer));
     // Duplicate group in the same workspace conflicts.
     assert!(matches!(
-        pg.create_group_mapping(ws, "eng", WorkspaceRole::Editor, None)
+        pg.create_group_mapping(ws, "eng", WorkspaceRole::Developer, None)
             .await,
         Err(StorageError::Conflict(_))
     ));
 
-    // (b) a higher mapping upgrades to editor.
+    // (b) a higher mapping upgrades to developer.
     let ops = pg
-        .create_group_mapping(ws, "ops", WorkspaceRole::Editor, None)
+        .create_group_mapping(ws, "ops", WorkspaceRole::Developer, None)
         .await
         .unwrap();
     let both = vec!["eng".to_owned(), "ops".to_owned()];
     pg.reconcile_user_group_memberships(sso, &both)
         .await
         .unwrap();
-    assert_eq!(role(sso).await.unwrap(), Some(WorkspaceRole::Editor));
+    assert_eq!(role(sso).await.unwrap(), Some(WorkspaceRole::Developer));
 
     // (c) a manual owner is untouched, (d) a manual viewer is not upgraded.
     pg.reconcile_user_group_memberships(ws_owner, &both)
@@ -1798,7 +1895,7 @@ async fn group_mapping_reconciliation_matrix() {
         .await
         .unwrap();
     pg.reconcile_workspace_group_memberships(ws).await.unwrap();
-    assert_eq!(role(sso).await.unwrap(), Some(WorkspaceRole::Editor));
+    assert_eq!(role(sso).await.unwrap(), Some(WorkspaceRole::Developer));
     pg.delete_group_mapping(ws, ops.id).await.unwrap();
     pg.reconcile_workspace_group_memberships(ws).await.unwrap();
     assert_eq!(role(sso).await.unwrap(), Some(WorkspaceRole::Viewer));
@@ -1827,7 +1924,7 @@ async fn workspace_invite_lifecycle() {
         workspace_id: ws,
         token_hash: hash.to_string(),
         invited_email: email.map(str::to_string),
-        role: WorkspaceRole::Editor,
+        role: WorkspaceRole::Developer,
         created_by: owner_id,
         max_uses: max,
         expires_at: now + chrono::Duration::hours(ttl),
@@ -1876,12 +1973,12 @@ async fn workspace_invite_lifecycle() {
             .unwrap(),
         InviteAcceptOutcome::Accepted {
             workspace_id: ws,
-            role: WorkspaceRole::Editor
+            role: WorkspaceRole::Developer
         }
     );
     assert_eq!(
         pg.get_workspace_role(ws, a).await.unwrap(),
-        Some(WorkspaceRole::Editor)
+        Some(WorkspaceRole::Developer)
     );
     assert_eq!(
         pg.accept_workspace_invite(&one, b, &_b_email, now)
@@ -1930,7 +2027,7 @@ async fn workspace_invite_lifecycle() {
     assert_eq!(members[0].role, WorkspaceRole::Owner);
     assert!(members
         .iter()
-        .any(|m| m.user_id == a && m.role == WorkspaceRole::Editor));
+        .any(|m| m.user_id == a && m.role == WorkspaceRole::Developer));
 }
 #[tokio::test]
 async fn openapi_spec_library_is_workspace_scoped() {

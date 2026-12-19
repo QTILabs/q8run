@@ -1,6 +1,11 @@
-import { type GroupMapping, workspacesApi } from "@/api/workspaces";
+import {
+  type GrantableRole,
+  type GroupMapping,
+  workspacesApi,
+} from "@/api/workspaces";
 import { WorkspaceSelector } from "@/components/layout/WorkspaceSelector";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { canManage } from "@/lib/returnTo";
 import { useAuthStore } from "@/stores/authStore";
 import { HTTPError } from "ky";
 import { Loader2, Plus, Trash2 } from "lucide-react";
@@ -12,13 +17,13 @@ import { MembersSection } from "./MembersSection";
 export function WorkspaceSettingsPage() {
   const user = useAuthStore((s) => s.user);
   const workspaceId = user?.active_workspace_id;
-  const isOwner = user?.workspace_role === "owner";
+  const isManager = canManage(user?.workspace_role);
 
   const [mappings, setMappings] = useState<GroupMapping[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [group, setGroup] = useState("");
-  const [role, setRole] = useState<"editor" | "viewer">("viewer");
+  const [role, setRole] = useState<GrantableRole>("viewer");
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<GroupMapping | null>(null);
 
@@ -38,11 +43,11 @@ export function WorkspaceSettingsPage() {
   useEffect(() => {
     let cancelled = false;
     setMappings([]);
-    if (workspaceId && isOwner) load(workspaceId, () => cancelled);
+    if (workspaceId && isManager) load(workspaceId, () => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [load, workspaceId, isOwner]);
+  }, [load, workspaceId, isManager]);
 
   const add = async () => {
     if (!workspaceId || !group.trim()) return;
@@ -103,9 +108,11 @@ export function WorkspaceSettingsPage() {
 
       <div className="max-w-5xl mx-auto px-6 py-8">
         {workspaceId && (
-          <MembersSection workspaceId={workspaceId} isOwner={isOwner} />
+          <MembersSection workspaceId={workspaceId} canManage={isManager} />
         )}
-        {workspaceId && isOwner && <InvitesSection workspaceId={workspaceId} />}
+        {workspaceId && isManager && (
+          <InvitesSection workspaceId={workspaceId} />
+        )}
         <h2 className="text-base font-medium text-slate-100">
           SSO group mappings
         </h2>
@@ -115,9 +122,9 @@ export function WorkspaceSettingsPage() {
           and when a mapping changes.
         </p>
 
-        {!isOwner ? (
+        {!isManager ? (
           <p className="text-sm text-slate-400">
-            Only workspace owners can manage group mappings.
+            Only workspace owners and admins can manage group mappings.
           </p>
         ) : (
           <>
@@ -152,13 +159,12 @@ export function WorkspaceSettingsPage() {
                 <select
                   id="gm-role"
                   value={role}
-                  onChange={(e) =>
-                    setRole(e.target.value as "editor" | "viewer")
-                  }
+                  onChange={(e) => setRole(e.target.value as GrantableRole)}
                   className="bg-slate-800 border border-slate-700 rounded-md px-3 py-2 text-sm text-slate-200"
                 >
                   <option value="viewer">viewer</option>
-                  <option value="editor">editor</option>
+                  <option value="admin">admin</option>
+                  <option value="developer">developer</option>
                 </select>
               </div>
               <button

@@ -409,7 +409,7 @@ async fn workspace_authorization() {
             "POST",
             &members,
             &alice_p,
-            add("carol@example.com", "editor")
+            add("carol@example.com", "developer")
         )
         .await
         .0,
@@ -421,7 +421,7 @@ async fn workspace_authorization() {
             "POST",
             &members,
             &alice_p,
-            add("bob@example.com", "editor")
+            add("bob@example.com", "developer")
         )
         .await
         .0,
@@ -717,7 +717,7 @@ async fn workspace_authorization() {
         );
     }
 
-    // ── Editor: mutates flows and the vault, cannot administer members.
+    // ── Developer: mutates flows and the vault, cannot administer members.
     let editor_flow = create_flow(&app, &carol_t, vec![debug_node()], vec![]).await;
     assert_eq!(
         send(
@@ -749,7 +749,7 @@ async fn workspace_authorization() {
         "vault entries are shared inside the workspace"
     );
 
-    // ── An editor of another workspace gets 404 on foreign ids and changes nothing.
+    // ── A developer of another workspace gets 404 on foreign ids and changes nothing.
     let (eve_t, eve_ws) = {
         let r = send(
             &app,
@@ -1164,4 +1164,185 @@ async fn workspace_authorization() {
     );
     let (status, _) = send(&app, "GET", "/auth/session", &dave_p, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    workspace_role_matrix(&app).await;
+}
+
+/// Admin/developer/viewer matrix; runs inside `workspace_authorization`
+/// because the responder map and rate limiters are process-wide.
+async fn workspace_role_matrix(app: &Router) {
+    let (owen_p, owen_id) = register(app, "owen").await;
+    let (dana_p, _) = register(app, "dana").await;
+    let (cyd_p, _) = register(app, "cyd").await;
+    let (bea_p, _) = register(app, "bea").await;
+    let (_eli_p, _) = register(app, "eli").await;
+
+    let (_, team) = send(
+        app,
+        "POST",
+        "/api/v1/workspaces",
+        &owen_p,
+        Some(json!({"name": "team"})),
+    )
+    .await;
+    let team_ws = team["id"].as_str().unwrap().to_string();
+    let owen_t = switch(app, &owen_p, &team_ws).await.cookie_token.unwrap();
+    let members = format!("/api/v1/workspaces/{team_ws}/members");
+    let invites = format!("/api/v1/workspaces/{team_ws}/invites");
+    let mappings = format!("/api/v1/workspaces/{team_ws}/group-mappings");
+    let add = |email: &str, role: &str| Some(json!({"email": email, "role": role}));
+    for (email, role) in [
+        ("dana@example.com", "admin"),
+        ("cyd@example.com", "developer"),
+        ("bea@example.com", "viewer"),
+    ] {
+        assert_eq!(
+            send(app, "POST", &members, &owen_t, add(email, role))
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+    let dana_t = switch(app, &dana_p, &team_ws).await.cookie_token.unwrap();
+    let cyd_t = switch(app, &cyd_p, &team_ws).await.cookie_token.unwrap();
+    let bea_t = switch(app, &bea_p, &team_ws).await.cookie_token.unwrap();
+
+    // Admin: manages members, invites and mappings, and edits flows.
+    let (status, _) = send(
+        app,
+        "POST",
+        &members,
+        &dana_t,
+        add("eli@example.com", "developer"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(
+        app,
+        "POST",
+        &invites,
+        &dana_t,
+        Some(json!({"role": "admin"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        send(app, "GET", &mappings, &dana_t, None).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(
+            app,
+            "POST",
+            "/api/v1/flows",
+            &dana_t,
+            Some(json!({"name": "f"}))
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    // Admin cannot grant owner, remove an owner, or rewrite an owner's role.
+    assert_eq!(
+        send(
+            app,
+            "POST",
+            &members,
+            &dana_t,
+            add("bea@example.com", "owner")
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        send(
+            app,
+            "POST",
+            &invites,
+            &dana_t,
+            Some(json!({"role": "owner"}))
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        send(
+            app,
+            "DELETE",
+            &format!("{members}/{owen_id}"),
+            &dana_t,
+            None
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send(
+            app,
+            "POST",
+            &members,
+            &dana_t,
+            add("owen@example.com", "viewer")
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let (_, listed) = send(app, "GET", &members, &dana_t, None).await;
+    assert!(listed["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["user_id"] == owen_id.as_str() && m["role"] == "owner"));
+
+    // Deliloper: edits flows, cannot administer.
+    assert_eq!(
+        send(
+            app,
+            "POST",
+            "/api/v1/flows",
+            &cyd_t,
+            Some(json!({"name": "f"}))
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    for (method, uri, body) in [
+        ("POST", &invites, Some(json!({"role": "viewer"}))),
+        ("GET", &invites, None),
+        ("GET", &mappings, None),
+        ("POST", &members, add("eli@example.com", "viewer")),
+    ] {
+        assert_eq!(
+            send(app, method, uri, &cyd_t, body).await.0,
+            StatusCode::FORBIDDEN,
+            "developer {method} {uri}"
+        );
+    }
+
+    // Viewer: reads only.
+    assert_eq!(
+        send(app, "GET", "/api/v1/flows", &bea_t, None).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(
+            app,
+            "POST",
+            "/api/v1/flows",
+            &bea_t,
+            Some(json!({"name": "f"}))
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send(app, "GET", &invites, &bea_t, None).await.0,
+        StatusCode::FORBIDDEN
+    );
 }

@@ -133,13 +133,13 @@ async fn invite_links_grant_membership() {
     let (_, ws_list) = send(&app, "GET", "/api/v1/workspaces", &owner, None).await;
     let ws = ws_list["workspaces"][0]["id"].as_str().unwrap().to_string();
 
-    // Owner creates a single-use editor invite.
+    // Owner creates a single-use developer invite.
     let (st, inv) = send(
         &app,
         "POST",
         &format!("/api/v1/workspaces/{ws}/invites"),
         &owner,
-        Some(json!({"role": "editor"})),
+        Some(json!({"role": "developer"})),
     )
     .await;
     assert_eq!(st, StatusCode::CREATED, "{inv}");
@@ -151,7 +151,7 @@ async fn invite_links_grant_membership() {
     // Preview, accept, and membership appears with the role.
     let (st, prev) = send(&app, "GET", &format!("/api/v1/invites/{token}"), &bob, None).await;
     assert_eq!(st, StatusCode::OK, "{prev}");
-    assert_eq!(prev["role"], "editor");
+    assert_eq!(prev["role"], "developer");
     let (st, acc) = send(
         &app,
         "POST",
@@ -172,7 +172,7 @@ async fn invite_links_grant_membership() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert!(members["members"].as_array().unwrap().iter().any(|m| {
-        m["user_id"] == bob_id.as_str() && m["role"] == "editor" && m["source"] == "manual"
+        m["user_id"] == bob_id.as_str() && m["role"] == "developer" && m["source"] == "manual"
     }));
     assert!(members["members"]
         .as_array()

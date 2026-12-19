@@ -913,7 +913,7 @@ async fn oidc_sign_in_scenarios() {
         )
         .header("origin", BASE)
         .header("content-type", "application/json")
-        .body(Body::from(json!({"role": "editor"}).to_string()))
+        .body(Body::from(json!({"role": "developer"}).to_string()))
         .unwrap(),
     )
     .await;

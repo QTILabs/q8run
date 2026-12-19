@@ -15,7 +15,8 @@ pub fn personal_workspace_id(user_id: Uuid) -> Uuid {
 #[serde(rename_all = "lowercase")]
 pub enum WorkspaceRole {
     Owner,
-    Editor,
+    Admin,
+    Developer,
     Viewer,
 }
 
@@ -23,15 +24,27 @@ impl WorkspaceRole {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Owner => "owner",
-            Self::Editor => "editor",
+            Self::Admin => "admin",
+            Self::Developer => "developer",
             Self::Viewer => "viewer",
+        }
+    }
+
+    /// Privilege order: owner 3, admin 2, developer 1, viewer 0.
+    pub fn rank(self) -> u8 {
+        match self {
+            Self::Owner => 3,
+            Self::Admin => 2,
+            Self::Developer => 1,
+            Self::Viewer => 0,
         }
     }
 
     pub fn parse(s: &str) -> Result<Self, StorageError> {
         match s {
             "owner" => Ok(Self::Owner),
-            "editor" => Ok(Self::Editor),
+            "admin" => Ok(Self::Admin),
+            "developer" => Ok(Self::Developer),
             "viewer" => Ok(Self::Viewer),
             other => Err(StorageError::Serialization(format!(
                 "unknown workspace role: {other}"
@@ -115,8 +128,8 @@ pub(crate) fn plan_group_memberships(
             continue;
         }
         let entry = desired.entry(*ws).or_insert(*role);
-        if *role == WorkspaceRole::Editor {
-            *entry = WorkspaceRole::Editor;
+        if role.rank() > entry.rank() {
+            *entry = *role;
         }
     }
     let mut changes = Vec::new();

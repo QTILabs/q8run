@@ -32,11 +32,12 @@ pub struct WorkspaceContext {
 }
 
 impl WorkspaceContext {
-    /// Mutations of flows and vault access need `editor` or `owner`.
-    pub fn require_editor(&self) -> Result<(), ApiError> {
-        match self.role {
-            WorkspaceRole::Owner | WorkspaceRole::Editor => Ok(()),
-            WorkspaceRole::Viewer => Err(ApiError::forbidden("Editor or owner role required")),
+    /// Mutations of flows and vault access need `developer`, `admin` or `owner`.
+    pub fn require_developer(&self) -> Result<(), ApiError> {
+        if self.role.rank() >= WorkspaceRole::Developer.rank() {
+            Ok(())
+        } else {
+            Err(ApiError::forbidden("Developer role or higher required"))
         }
     }
 }
@@ -151,23 +152,26 @@ async fn create_workspace(
     })))
 }
 
-/// Member administration is owner-only. A non-member gets 404, like a
-/// workspace that doesn't exist; a non-owner member gets 403.
-async fn require_owner(
+/// Member, invite and group-mapping administration needs `admin` or `owner`.
+/// A non-member gets 404, like a workspace that doesn't exist; a lower role
+/// gets 403. Returns the caller's role.
+async fn require_admin(
     state: &AppState,
     workspace_id: Uuid,
     user_id: Uuid,
-) -> Result<(), ApiError> {
+) -> Result<WorkspaceRole, ApiError> {
     match state
         .workspaces
         .get_workspace_role(workspace_id, user_id)
         .await?
     {
-        Some(WorkspaceRole::Owner) => Ok(()),
-        Some(_) => Err(ApiError::forbidden("Owner role required")),
+        Some(role) if role.rank() >= WorkspaceRole::Admin.rank() => Ok(role),
+        Some(_) => Err(ApiError::forbidden("Admin or owner role required")),
         None => Err(ApiError::not_found("Workspace not found")),
     }
 }
+
+const GRANTABLE_ROLES: &str = "Role must be 'admin', 'developer' or 'viewer'";
 
 #[derive(Debug, Deserialize)]
 struct AddMemberRequest {
@@ -177,16 +181,16 @@ struct AddMemberRequest {
 
 /// POST /api/v1/workspaces/{id}/members
 ///
-/// Adds an existing z8run user by email as `editor` or `viewer`.
+/// Adds an existing z8run user by email as `admin`, `developer` or `viewer`.
 async fn add_member(
     State(state): State<Arc<AppState>>,
     axum::Extension(claims): axum::Extension<Claims>,
     Path(workspace_id): Path<Uuid>,
     Json(payload): Json<AddMemberRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    require_owner(&state, workspace_id, claims.sub).await?;
+    let caller_role = require_admin(&state, workspace_id, claims.sub).await?;
     if payload.role == WorkspaceRole::Owner {
-        return Err(ApiError::bad_request("Role must be 'editor' or 'viewer'"));
+        return Err(ApiError::bad_request(GRANTABLE_ROLES));
     }
     let user = state
         .user_storage
@@ -196,6 +200,16 @@ async fn add_member(
             z8run_storage::StorageError::UserNotFound(_) => ApiError::not_found("User not found"),
             error => error.into(),
         })?;
+    // Adding an existing member rewrites its role, so an admin must not touch an owner.
+    if caller_role != WorkspaceRole::Owner
+        && state
+            .workspaces
+            .get_workspace_role(workspace_id, user.id)
+            .await?
+            == Some(WorkspaceRole::Owner)
+    {
+        return Err(ApiError::forbidden("Only an owner can change an owner"));
+    }
     state
         .workspaces
         .add_workspace_member(workspace_id, user.id, payload.role)
@@ -213,7 +227,16 @@ async fn remove_member(
     axum::Extension(claims): axum::Extension<Claims>,
     Path((workspace_id, user_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    require_owner(&state, workspace_id, claims.sub).await?;
+    let caller_role = require_admin(&state, workspace_id, claims.sub).await?;
+    if caller_role != WorkspaceRole::Owner
+        && state
+            .workspaces
+            .get_workspace_role(workspace_id, user_id)
+            .await?
+            == Some(WorkspaceRole::Owner)
+    {
+        return Err(ApiError::forbidden("Only an owner can remove an owner"));
+    }
     state
         .workspaces
         .remove_workspace_member(workspace_id, user_id)
@@ -227,7 +250,7 @@ async fn list_group_mappings(
     axum::Extension(claims): axum::Extension<Claims>,
     Path(workspace_id): Path<Uuid>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    require_owner(&state, workspace_id, claims.sub).await?;
+    require_admin(&state, workspace_id, claims.sub).await?;
     let mappings: Vec<_> = state
         .workspaces
         .list_group_mappings(workspace_id)
@@ -250,7 +273,7 @@ struct CreateGroupMappingRequest {
 
 /// POST /api/v1/workspaces/{id}/group-mappings
 ///
-/// Maps an OIDC group to `editor` or `viewer`; ownership is never granted
+/// Maps an OIDC group to `admin`, `developer` or `viewer`; ownership is never granted
 /// by a group.
 async fn create_group_mapping(
     State(state): State<Arc<AppState>>,
@@ -258,9 +281,9 @@ async fn create_group_mapping(
     Path(workspace_id): Path<Uuid>,
     Json(payload): Json<CreateGroupMappingRequest>,
 ) -> Result<(axum::http::StatusCode, Json<serde_json::Value>), ApiError> {
-    require_owner(&state, workspace_id, claims.sub).await?;
+    require_admin(&state, workspace_id, claims.sub).await?;
     if payload.role == WorkspaceRole::Owner {
-        return Err(ApiError::bad_request("Role must be 'editor' or 'viewer'"));
+        return Err(ApiError::bad_request(GRANTABLE_ROLES));
     }
     let group = payload.oidc_group.trim();
     if group.is_empty() || group.chars().count() > 256 {
@@ -291,7 +314,7 @@ async fn delete_group_mapping(
     axum::Extension(claims): axum::Extension<Claims>,
     Path((workspace_id, mapping_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    require_owner(&state, workspace_id, claims.sub).await?;
+    require_admin(&state, workspace_id, claims.sub).await?;
     state
         .workspaces
         .delete_group_mapping(workspace_id, mapping_id)
@@ -382,7 +405,7 @@ struct CreateInviteRequest {
     max_uses: Option<Option<i64>>,
 }
 
-/// POST /api/v1/workspaces/{id}/invites (owner)
+/// POST /api/v1/workspaces/{id}/invites (admin or owner)
 ///
 /// The token is returned once; only its SHA-256 is stored.
 async fn create_invite(
@@ -394,9 +417,9 @@ async fn create_invite(
     use base64::Engine;
     use rand::RngCore;
 
-    require_owner(&state, workspace_id, claims.sub).await?;
+    require_admin(&state, workspace_id, claims.sub).await?;
     if payload.role == WorkspaceRole::Owner {
-        return Err(ApiError::bad_request("Role must be 'editor' or 'viewer'"));
+        return Err(ApiError::bad_request(GRANTABLE_ROLES));
     }
     let email = match payload.email.as_deref().map(str::trim) {
         None | Some("") => None,
@@ -448,13 +471,13 @@ async fn create_invite(
     Ok((StatusCode::CREATED, Json(body)))
 }
 
-/// GET /api/v1/workspaces/{id}/invites (owner)
+/// GET /api/v1/workspaces/{id}/invites (admin or owner)
 async fn list_invites(
     State(state): State<Arc<AppState>>,
     axum::Extension(claims): axum::Extension<Claims>,
     Path(workspace_id): Path<Uuid>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    require_owner(&state, workspace_id, claims.sub).await?;
+    require_admin(&state, workspace_id, claims.sub).await?;
     let invites: Vec<_> = state
         .workspaces
         .list_workspace_invites(workspace_id)
@@ -465,13 +488,13 @@ async fn list_invites(
     Ok(Json(serde_json::json!({ "invites": invites })))
 }
 
-/// DELETE /api/v1/workspaces/{id}/invites/{invite_id} (owner)
+/// DELETE /api/v1/workspaces/{id}/invites/{invite_id} (admin or owner)
 async fn revoke_invite(
     State(state): State<Arc<AppState>>,
     axum::Extension(claims): axum::Extension<Claims>,
     Path((workspace_id, invite_id)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    require_owner(&state, workspace_id, claims.sub).await?;
+    require_admin(&state, workspace_id, claims.sub).await?;
     if !state
         .workspaces
         .revoke_workspace_invite(workspace_id, invite_id, chrono::Utc::now())

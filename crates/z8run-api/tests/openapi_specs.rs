@@ -160,7 +160,7 @@ async fn openapi_spec_library() {
     .await;
     let bob_t = cookie.unwrap();
 
-    // Viewer cannot create; editor/owner can.
+    // Viewer cannot create; developer/owner can.
     let body = json!({"name": "  pets  ", "spec": spec()});
     let (status, ..) = send(
         &app,
@@ -244,7 +244,7 @@ async fn openapi_spec_library() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Viewer cannot delete; editor can.
+    // Viewer cannot delete; developer can.
     let (status, ..) = send(
         &app,
         "DELETE",

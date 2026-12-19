@@ -3219,14 +3219,14 @@ mod tests {
         // Duplicate group in the same workspace conflicts.
         assert!(matches!(
             storage
-                .create_group_mapping(ws, "eng", WorkspaceRole::Editor, None)
+                .create_group_mapping(ws, "eng", WorkspaceRole::Developer, None)
                 .await,
             Err(StorageError::Conflict(_))
         ));
 
-        // (b) a higher mapping upgrades to editor.
+        // (b) a higher mapping upgrades to developer.
         let ops = storage
-            .create_group_mapping(ws, "ops", WorkspaceRole::Editor, None)
+            .create_group_mapping(ws, "ops", WorkspaceRole::Developer, None)
             .await
             .unwrap();
         let both = vec!["eng".to_owned(), "ops".to_owned()];
@@ -3234,7 +3234,7 @@ mod tests {
             .reconcile_user_group_memberships(sso, &both)
             .await
             .unwrap();
-        assert_eq!(role(sso).await.unwrap(), Some(WorkspaceRole::Editor));
+        assert_eq!(role(sso).await.unwrap(), Some(WorkspaceRole::Developer));
 
         // (c) a manual owner is untouched, (d) a manual viewer is not upgraded.
         storage
@@ -3274,7 +3274,7 @@ mod tests {
             .reconcile_workspace_group_memberships(ws)
             .await
             .unwrap();
-        assert_eq!(role(sso).await.unwrap(), Some(WorkspaceRole::Editor));
+        assert_eq!(role(sso).await.unwrap(), Some(WorkspaceRole::Developer));
         storage.delete_group_mapping(ws, ops.id).await.unwrap();
         storage
             .reconcile_workspace_group_memberships(ws)
@@ -3719,7 +3719,7 @@ mod tests {
         let editor = user(&storage, "revision-editor").await;
         let workspace_id = personal_workspace_id(owner);
         storage
-            .add_workspace_member(workspace_id, editor, WorkspaceRole::Editor)
+            .add_workspace_member(workspace_id, editor, WorkspaceRole::Developer)
             .await
             .unwrap();
         let flow = Flow::new("revision");
@@ -4863,7 +4863,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             storage
-                .add_workspace_member(team.id, bob, WorkspaceRole::Editor)
+                .add_workspace_member(team.id, bob, WorkspaceRole::Developer)
                 .await,
             Err(StorageError::Conflict(_))
         ));
@@ -4898,7 +4898,7 @@ mod tests {
         );
         // A member that is not a user cannot be added.
         assert!(storage
-            .add_workspace_member(team.id, Uuid::now_v7(), WorkspaceRole::Editor)
+            .add_workspace_member(team.id, Uuid::now_v7(), WorkspaceRole::Developer)
             .await
             .is_err());
     }
@@ -5736,7 +5736,7 @@ mod tests {
             workspace_id: ws,
             token_hash: hash.to_string(),
             invited_email: email.map(str::to_string),
-            role: WorkspaceRole::Editor,
+            role: WorkspaceRole::Developer,
             created_by: owner_id,
             max_uses: max,
             expires_at: now + chrono::Duration::hours(ttl),
@@ -5800,12 +5800,12 @@ mod tests {
                 .unwrap(),
             InviteAcceptOutcome::Accepted {
                 workspace_id: ws,
-                role: WorkspaceRole::Editor
+                role: WorkspaceRole::Developer
             }
         );
         assert_eq!(
             storage.get_workspace_role(ws, a).await.unwrap(),
-            Some(WorkspaceRole::Editor)
+            Some(WorkspaceRole::Developer)
         );
         assert_eq!(
             storage
@@ -5860,7 +5860,7 @@ mod tests {
         assert_eq!(members[0].role, WorkspaceRole::Owner);
         assert!(members
             .iter()
-            .any(|m| m.user_id == a && m.role == WorkspaceRole::Editor));
+            .any(|m| m.user_id == a && m.role == WorkspaceRole::Developer));
     }
     #[tokio::test]
     async fn openapi_spec_library_is_workspace_scoped() {

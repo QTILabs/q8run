@@ -280,11 +280,11 @@ outbound (egress) policy for flows, database node limits and webhook limits.
 | `DELETE` | `/api/v1/flows/{id}` | Delete a flow |
 | `POST` | `/api/v1/flows/{id}/start` | Start flow execution |
 | `POST` | `/api/v1/flows/{id}/stop` | Stop flow execution |
-| `POST` | `/api/v1/mcp/tools` | Discover MCP tools for the active workspace; editor/owner only; does not invoke tools |
+| `POST` | `/api/v1/mcp/tools` | Discover MCP tools for the active workspace; developer, admin or owner only; does not invoke tools |
 | `GET` | `/api/v1/openapi-specs` | List OpenAPI specs in the active workspace |
-| `POST` | `/api/v1/openapi-specs` | Import an OpenAPI JSON spec (2 MiB maximum; editor/owner only) |
+| `POST` | `/api/v1/openapi-specs` | Import an OpenAPI JSON spec (2 MiB maximum; developer, admin or owner only) |
 | `GET` | `/api/v1/openapi-specs/{id}/operations` | Read a workspace spec's operations |
-| `DELETE` | `/api/v1/openapi-specs/{id}` | Delete a workspace spec (editor/owner only) |
+| `DELETE` | `/api/v1/openapi-specs/{id}` | Delete a workspace spec (developer, admin or owner only) |
 
 Flow updates must send the `expected_revision` returned by the latest list/detail response. A stale save returns `409` with `current_revision` and `updated_by`.
 

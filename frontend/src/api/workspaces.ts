@@ -2,9 +2,9 @@ import { api } from "@/api/client";
 import {
   type CreatedInvite,
   CreatedInviteSchema,
+  type GrantableRole,
   type GroupMapping,
   GroupMappingListSchema,
-  type GroupMappingRole,
   GroupMappingSchema,
   type Invite,
   InviteAcceptSchema,
@@ -18,14 +18,14 @@ import {
 export type {
   CreatedInvite,
   GroupMapping,
-  GroupMappingRole,
+  GrantableRole,
   Invite,
   InvitePreview,
   WorkspaceMember,
 } from "@/lib/schemas";
 
 export interface CreateInviteInput {
-  role: GroupMappingRole;
+  role: GrantableRole;
   email?: string;
   expires_in_hours: number;
   /** `null` means unlimited (only valid without an email). */
@@ -42,7 +42,7 @@ export const workspacesApi = {
   createGroupMapping: (
     workspaceId: string,
     oidcGroup: string,
-    role: GroupMappingRole,
+    role: GrantableRole,
   ): Promise<GroupMapping> =>
     api
       .post(`workspaces/${workspaceId}/group-mappings`, {
@@ -62,7 +62,7 @@ export const workspacesApi = {
       .json<unknown>()
       .then((v) => WorkspaceMemberListSchema.parse(v).members),
 
-  addMember: (workspaceId: string, email: string, role: GroupMappingRole) =>
+  addMember: (workspaceId: string, email: string, role: GrantableRole) =>
     api
       .post(`workspaces/${workspaceId}/members`, { json: { email, role } })
       .json<unknown>(),

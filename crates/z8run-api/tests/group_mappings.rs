@@ -246,7 +246,7 @@ async fn group_mapping_grants_and_revokes_access() {
         "POST",
         &maps,
         &owner,
-        Some(json!({"oidc_group": "eng", "role": "editor"})),
+        Some(json!({"oidc_group": "eng", "role": "developer"})),
     )
     .await;
     assert_eq!(s, StatusCode::CREATED, "{m}");
@@ -269,7 +269,7 @@ async fn group_mapping_grants_and_revokes_access() {
         (StatusCode::OK, 1)
     );
 
-    // SSO user in group "eng" becomes an editor of the team workspace.
+    // SSO user in group "eng" becomes a developer of the team workspace.
     let user = sso_login(
         &app,
         &mock,
@@ -284,7 +284,7 @@ async fn group_mapping_grants_and_revokes_access() {
         .iter()
         .find(|w| w["id"] == team_id.as_str())
         .expect("mapped workspace listed");
-    assert_eq!(entry["role"], "editor");
+    assert_eq!(entry["role"], "developer");
     let (s, b) = api(
         &app,
         "POST",
