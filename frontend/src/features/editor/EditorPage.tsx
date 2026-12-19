@@ -583,6 +583,7 @@ export function EditorPage() {
                 <FlowCanvas
                   onApi={setCanvas}
                   onAddNode={() => setPickerOpen(true)}
+                  onTidied={() => canvas()?.fitView()}
                   onDropNode={dropNode}
                 />
                 <Show when={editable() && editor.nodes.length > 0}>

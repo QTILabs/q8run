@@ -151,3 +151,10 @@
   background: var(--background);
   cursor: crosshair;
 }
+
+/* The flow library fills control icons; ours are stroked line icons. */
+.solid-flow__controls-button svg.q8-control-icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}

@@ -22,6 +22,7 @@ import {
 import * as v from "valibot";
 import { getActiveWorkspaceSlug } from "~/api/client";
 import { type SaveFlowRequest, flowsApi } from "~/api/flows";
+import { tidyLayout } from "~/lib/autoLayout";
 import { type NodeDefinition, createNodeData } from "~/lib/nodeDefinitions";
 import {
   type FlowConflict,
@@ -29,6 +30,7 @@ import {
   type FlowDetail,
 } from "~/lib/schemas";
 import { qk } from "~/queries/keys";
+import { autoArrange } from "~/state/preferences";
 import type { NodeStatus, Q8NodeData } from "~/types/flow";
 
 /** The one custom node type the canvas renders. */
@@ -299,6 +301,27 @@ export function createEditorState(deps: EditorDeps) {
     return id;
   };
 
+  /**
+   * With auto-arrange on, re-lays the graph out after a structural edit
+   * (connect, insert, remove) inside that edit's own undo step. Dragging a
+   * node moves only that node; the next structural edit tidies again.
+   */
+  const relayout = () => {
+    if (!autoArrange()) return;
+    flush();
+    if (nodes.length === 0) return;
+    const layout = tidyLayout(
+      nodes.map((n) => ({ id: n.id, position: n.position })),
+      edges.map((e) => ({ source: e.source, target: e.target })),
+    );
+    setNodes((draft) => {
+      for (const n of draft) {
+        const next = layout.get(n.id);
+        if (next) n.position = next;
+      }
+    });
+  };
+
   const connect = (
     connection: Omit<EdgeConnection, "id"> & { id?: string },
   ) => {
@@ -326,6 +349,7 @@ export function createEditorState(deps: EditorDeps) {
     setEdges((draft) => {
       draft.push(edge);
     });
+    relayout();
     markDirty();
   };
 
@@ -469,6 +493,25 @@ export function createEditorState(deps: EditorDeps) {
       m.insertOn = null;
     });
 
+  /** Re-lays the graph out in tidy columns, as one undo step. */
+  const tidyUp = () => {
+    flush();
+    if (nodes.length === 0) return;
+    const layout = tidyLayout(
+      nodes.map((n) => ({ id: n.id, position: n.position })),
+      edges.map((e) => ({ source: e.source, target: e.target })),
+    );
+    batch(() => {
+      setNodes((draft) => {
+        for (const n of draft) {
+          const next = layout.get(n.id);
+          if (next) n.position = next;
+        }
+      });
+      markDirty();
+    });
+  };
+
   /** First output of a node that has nothing connected yet, or null. */
   const firstFreeOutput = (nodeId: string): string | null => {
     const node = nodes.find((n) => n.id === nodeId);
@@ -504,6 +547,7 @@ export function createEditorState(deps: EditorDeps) {
         m.configOpen = false;
       }
     });
+    relayout();
     markDirty();
   };
 
@@ -540,6 +584,7 @@ export function createEditorState(deps: EditorDeps) {
         m.configOpen = false;
       }
     });
+    relayout();
     markDirty();
   };
 
@@ -762,6 +807,7 @@ export function createEditorState(deps: EditorDeps) {
     addNodeAfter,
     duplicateNodes,
     firstFreeOutput,
+    tidyUp,
     insertNodeOnEdge,
     reconnectEdge,
     requestInsertOn,

@@ -4,6 +4,7 @@ import { createRoot, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NodeDefinition } from "~/lib/nodeDefinitions";
 import type { FlowDetail } from "~/lib/schemas";
+import { setAutoArrange } from "~/state/preferences";
 import { type EditorDeps, createEditorState } from "./editor";
 
 const disposers: Array<() => void> = [];
@@ -224,6 +225,46 @@ describe("connections and node deletion", () => {
     const { editor, a, b } = chain();
     expect(editor.firstFreeOutput(a)).toBeNull();
     expect(editor.firstFreeOutput(b)).toBe("out");
+  });
+
+  it("tidies the graph itself when a connection is made (auto-arrange)", () => {
+    const editor = dirtyEditor();
+    const a = editor.addNode(def("a"), { x: 0, y: 0 });
+    const b = editor.addNode(def("b"), { x: 40, y: 500 });
+    editor.connect({
+      source: a,
+      sourceHandle: "out",
+      target: b,
+      targetHandle: "in",
+    });
+    flush();
+    const at = (id: string) => editor.nodes.find((n) => n.id === id)?.position;
+    expect(at(b)?.x).toBeGreaterThan(at(a)?.x ?? 0);
+    expect(at(b)?.y).toBe(at(a)?.y);
+    // One undo step puts both the connection and the positions back.
+    editor.undo();
+    flush();
+    expect(editor.edges).toHaveLength(0);
+    expect(at(b)).toEqual({ x: 40, y: 500 });
+  });
+
+  it("leaves positions alone when auto-arrange is off", () => {
+    setAutoArrange(false);
+    const editor = dirtyEditor();
+    const a = editor.addNode(def("a"), { x: 0, y: 0 });
+    const b = editor.addNode(def("b"), { x: 40, y: 500 });
+    editor.connect({
+      source: a,
+      sourceHandle: "out",
+      target: b,
+      targetHandle: "in",
+    });
+    flush();
+    expect(editor.nodes.find((n) => n.id === b)?.position).toEqual({
+      x: 40,
+      y: 500,
+    });
+    setAutoArrange(true);
   });
 
   it("duplicates nodes with the connections between them", () => {

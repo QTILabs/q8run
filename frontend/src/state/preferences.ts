@@ -8,6 +8,8 @@ const KEYS = {
   density: "q8.density",
   sidebar: "q8.sidebar",
   flowView: "q8.flowView",
+  minimap: "q8.minimap",
+  autoArrange: "q8.autoArrange",
 } as const;
 
 function read<T extends string>(
@@ -34,6 +36,10 @@ function write(key: string, value: string) {
 const [density, setDensitySignal] = createSignal<Density>("comfortable");
 const [sidebarOpen, setSidebarSignal] = createSignal(true);
 const [flowView, setFlowViewSignal] = createSignal<FlowView>("table");
+// The editor mini-map is off by default: it covers the corner of the canvas.
+const [minimap, setMinimapSignal] = createSignal(false);
+// Auto-arrange is on by default: connecting, inserting and deleting nodes keeps the flow tidy.
+const [autoArrange, setAutoArrangeSignal] = createSignal(true);
 
 function applyDensity(next: Density) {
   document.documentElement.dataset.density = next;
@@ -50,6 +56,8 @@ export function initPreferences() {
   applyDensity(d);
   setSidebarSignal(read(KEYS.sidebar, ["open", "closed"], "open") === "open");
   setFlowViewSignal(read<FlowView>(KEYS.flowView, ["table", "cards"], "table"));
+  setMinimapSignal(read(KEYS.minimap, ["on", "off"], "off") === "on");
+  setAutoArrangeSignal(read(KEYS.autoArrange, ["on", "off"], "on") === "on");
 }
 
 export function setDensity(next: Density) {
@@ -68,4 +76,14 @@ export function setFlowView(next: FlowView) {
   write(KEYS.flowView, next);
 }
 
-export { density, flowView, sidebarOpen };
+export { autoArrange, density, flowView, minimap, sidebarOpen };
+
+export function setMinimap(on: boolean) {
+  setMinimapSignal(on);
+  write(KEYS.minimap, on ? "on" : "off");
+}
+
+export function setAutoArrange(on: boolean) {
+  setAutoArrangeSignal(on);
+  write(KEYS.autoArrange, on ? "on" : "off");
+}

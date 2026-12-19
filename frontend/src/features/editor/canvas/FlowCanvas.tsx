@@ -1,12 +1,21 @@
 import {
   Background,
+  ControlButton,
   Controls,
   MiniMap,
   SolidFlow,
   type XYPosition,
   useSolidFlow,
 } from "@dschz/solid-flow";
-import { Copy, Pencil, Plus, Trash2 } from "@lucide/solid";
+import {
+  Copy,
+  LayoutGrid,
+  Map as MapIcon,
+  Pencil,
+  Plus,
+  Trash2,
+  WandSparkles,
+} from "@lucide/solid";
 import { Show, createSignal, onSettled } from "solid-js";
 import {
   ContextMenu,
@@ -20,6 +29,12 @@ import { Q8Node } from "~/features/editor/nodes/Q8Node";
 import { canEdit } from "~/lib/returnTo";
 import { useAuth } from "~/state/auth";
 import { type Viewport, useEditor } from "~/state/editor";
+import {
+  autoArrange,
+  minimap,
+  setAutoArrange,
+  setMinimap,
+} from "~/state/preferences";
 import { theme } from "~/state/theme";
 import { Q8Edge } from "./Q8Edge";
 import { hoveredEdge } from "./canvasHover";
@@ -72,6 +87,8 @@ function CanvasBridge(props: { onApi: (api: CanvasApi | null) => void }) {
 /** The node graph. Drop a palette node on it, drag to connect, double-click to configure. */
 export function FlowCanvas(props: {
   onApi: (api: CanvasApi | null) => void;
+  /** Called after "Tidy up" moved the nodes, so the view can re-fit. */
+  onTidied: () => void;
   /** Opens the node picker (the pane context menu's "Add node"). */
   onAddNode: () => void;
   /** Called with the node type and flow position of a palette drop. */
@@ -207,8 +224,49 @@ export function FlowCanvas(props: {
         >
           <CanvasBridge onApi={props.onApi} />
           <Background gap={20} size={1} />
-          <Controls showLock={false} />
-          <MiniMap pannable zoomable />
+          <Controls position="bottom-left">
+            <Show when={editable()}>
+              <ControlButton
+                aria-label="Auto-arrange"
+                aria-pressed={autoArrange() ? "true" : "false"}
+                title={
+                  autoArrange()
+                    ? "Auto-arrange is on: the flow tidies itself when you connect or delete nodes"
+                    : "Auto-arrange is off"
+                }
+                onClick={() => {
+                  setAutoArrange(!autoArrange());
+                  if (autoArrange()) {
+                    editor.tidyUp();
+                    queueMicrotask(() => props.onTidied());
+                  }
+                }}
+              >
+                <WandSparkles class="q8-control-icon" />
+              </ControlButton>
+              <ControlButton
+                aria-label="Tidy up"
+                title="Tidy up: arrange nodes in columns"
+                onClick={() => {
+                  editor.tidyUp();
+                  queueMicrotask(() => props.onTidied());
+                }}
+              >
+                <LayoutGrid class="q8-control-icon" />
+              </ControlButton>
+            </Show>
+            <ControlButton
+              aria-label={minimap() ? "Hide mini-map" : "Show mini-map"}
+              aria-pressed={minimap() ? "true" : "false"}
+              title={minimap() ? "Hide mini-map" : "Show mini-map"}
+              onClick={() => setMinimap(!minimap())}
+            >
+              <MapIcon class="q8-control-icon" />
+            </ControlButton>
+          </Controls>
+          <Show when={minimap()}>
+            <MiniMap pannable zoomable />
+          </Show>
         </SolidFlow>
       </ContextMenuTrigger>
       <ContextMenuContent class="w-56">
