@@ -13,8 +13,8 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_Q8RUN: ghcr.io/${{ github.repository }}-api
-  IMAGE_NGINX: ghcr.io/${{ github.repository }}-nginx
+  IMAGE_Q8RUN: ghcr.io/qtilabs/q8run-api
+  IMAGE_NGINX: ghcr.io/qtilabs/q8run-nginx
 
 jobs:
   build-and-push:
