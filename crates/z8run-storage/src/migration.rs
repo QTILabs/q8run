@@ -3506,7 +3506,12 @@ mod integration_schema_tests {
         }
         let now = chrono::Utc::now().to_rfc3339();
         let mut personal = Vec::new();
-        for username in ["Alice Smith", "bob-smith", "Bob  SMITH"] {
+        // Distinct creation times: the earliest workspace keeps the unsuffixed slug.
+        for (i, username) in ["Alice Smith", "bob-smith", "Bob  SMITH"]
+            .into_iter()
+            .enumerate()
+        {
+            let now = (chrono::Utc::now() + chrono::Duration::seconds(i as i64)).to_rfc3339();
             let id = uuid::Uuid::now_v7().to_string();
             sqlx::query(
                 "INSERT INTO users (id, email, username, roles, created_at, updated_at) \
