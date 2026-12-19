@@ -1,4 +1,4 @@
-import { Check, ChevronsUpDown } from "@lucide/solid";
+import { ChevronsUpDown } from "@lucide/solid";
 import { useLocation, useNavigate } from "@solidjs/router";
 import { For, Show } from "solid-js";
 import {
@@ -14,6 +14,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "~/components/ui/sidebar";
+import { cn } from "~/lib/utils";
 import { useAuth } from "~/state/auth";
 import { useEditor } from "~/state/editor";
 
@@ -85,7 +86,13 @@ export function WorkspaceSelector() {
                 <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
                 <For each={auth.workspaces()}>
                   {(w) => (
-                    <DropdownMenuItem onClick={() => switchTo(w.slug)}>
+                    <DropdownMenuItem
+                      class={cn(w.slug === auth.activeSlug() && "bg-accent")}
+                      aria-current={
+                        w.slug === auth.activeSlug() ? "true" : undefined
+                      }
+                      onClick={() => switchTo(w.slug)}
+                    >
                       <span class="flex size-5 items-center justify-center rounded bg-muted text-[9px] font-semibold">
                         {workspaceInitials(w.name)}
                       </span>
@@ -93,9 +100,6 @@ export function WorkspaceSelector() {
                       <span class="text-muted-foreground capitalize">
                         {w.role}
                       </span>
-                      <Show when={w.slug === auth.activeSlug()}>
-                        <Check aria-label="Current workspace" />
-                      </Show>
                     </DropdownMenuItem>
                   )}
                 </For>

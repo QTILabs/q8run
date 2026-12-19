@@ -42,7 +42,7 @@ export function RegisterPage() {
           Already have an account?{" "}
           <a
             href={loginUrl(returnTo(), "/login")}
-            class="text-primary underline-offset-4 hover:underline"
+            class="font-medium text-foreground underline underline-offset-4 hover:no-underline"
           >
             Sign in
           </a>

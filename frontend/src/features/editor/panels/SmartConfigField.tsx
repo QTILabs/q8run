@@ -1166,7 +1166,7 @@ function MappingsEditor(props: {
         type="button"
         variant="ghost"
         size="xs"
-        class="w-fit text-primary"
+        class="w-fit text-foreground"
         onClick={() => props.onChange([...mappings(), { from: "", to: "" }])}
       >
         <Plus /> Add field mapping

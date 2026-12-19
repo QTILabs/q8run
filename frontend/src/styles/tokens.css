@@ -1,13 +1,17 @@
 /*
  * Design tokens: the only file with literal colours.
  *
- * Brand: ONE flat signal colour (vermilion) on near-black, used for the logo
- * and nothing else. The UI itself stays neutral (greys from the SolidUI
- * preset); status colours are separate hues that can't be mistaken for it.
+ * Brand: ONE flat signal colour, vermilion (the logo's colour), carried into
+ * the UI as the single accent: primary buttons, the focus ring, selection and
+ * "on" states. Everything else stays neutral greys from the SolidUI preset.
+ * Vermilion is used as a FILL or ring only, always with near-black on top
+ * (5.99:1); it is never used for small text (3.29:1 on white), so links and
+ * labels stay in the foreground colour. Status colours sit on other hues so
+ * they cannot be mistaken for it:
  *
  *   hue   token
- *    10   --error            crimson/pink-red (brand is ~38)
- *    38   --brand            vermilion  (logo only)
+ *    10   --error            crimson/pink-red
+ *    38   --brand            vermilion
  *    85   --warning          amber
  *   150   --success          green
  *   255   --info             blue
@@ -20,6 +24,14 @@
   --brand: #ff4f1f;
   --brand-foreground: #0b0b0c;
 
+  /* The accent: SolidUI's primary, ring and sidebar accent are the brand. */
+  --primary: var(--brand);
+  --primary-foreground: var(--brand-foreground);
+  --ring: var(--brand);
+  --sidebar-primary: var(--brand);
+  --sidebar-primary-foreground: var(--brand-foreground);
+  --sidebar-ring: var(--brand);
+
   /* Status: text-safe on the page and on a 12% tint of itself. */
   --success: oklch(0.5 0.13 150);
   --success-foreground: oklch(0.985 0 0);
@@ -29,6 +41,9 @@
   --info-foreground: oklch(0.985 0 0);
   --error: oklch(0.5 0.2 10);
   --error-foreground: oklch(0.985 0 0);
+
+  /* Control outlines (inputs, selects, outline buttons) must reach 3:1 against the page (WCAG 1.4.11). */
+  --input: oklch(0.62 0 0);
 
   /* Preset muted text is 4.34:1 on muted surfaces; this holds 4.5:1 there. */
   --muted-foreground: oklch(0.5 0 0);
@@ -69,6 +84,15 @@
 }
 
 .dark {
+  /* Same accent; control outlines are white at 40% to reach 3:1 on the dark page. */
+  --input: oklch(1 0 0 / 40%);
+  --primary: var(--brand);
+  --primary-foreground: var(--brand-foreground);
+  --ring: var(--brand);
+  --sidebar-primary: var(--brand);
+  --sidebar-primary-foreground: var(--brand-foreground);
+  --sidebar-ring: var(--brand);
+
   --success: oklch(0.82 0.15 150);
   --success-foreground: oklch(0.145 0 0);
   --warning: oklch(0.84 0.14 85);
@@ -89,9 +113,12 @@
   --cat-plugin: oklch(0.76 0 0);
   --port-any: oklch(0.7 0 0);
 
-  /* The preset's saturated blue sidebar accent is replaced by the neutral primary. */
-  --sidebar-primary: oklch(0.922 0 0);
-  --sidebar-primary-foreground: oklch(0.205 0 0);
+  --primary: var(--brand);
+  --primary-foreground: var(--brand-foreground);
+  --ring: var(--brand);
+  --sidebar-primary: var(--brand);
+  --sidebar-primary-foreground: var(--brand-foreground);
+  --sidebar-ring: var(--brand);
 
   --cm-keyword: #c4b5fd;
   --cm-string: #6ee7b7;

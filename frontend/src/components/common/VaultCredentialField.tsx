@@ -197,7 +197,7 @@ export function VaultCredentialField(props: VaultCredentialFieldProps) {
                 fallback={
                   <button
                     type="button"
-                    class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs text-primary hover:bg-accent"
+                    class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs font-medium text-foreground hover:bg-accent"
                     onClick={() => setShowNew(true)}
                   >
                     <Plus class="size-3" /> New credential

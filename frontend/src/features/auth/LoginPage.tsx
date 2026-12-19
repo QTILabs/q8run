@@ -53,7 +53,7 @@ export function LoginPage() {
           Don't have an account?{" "}
           <a
             href={loginUrl(returnTo(), "/register")}
-            class="text-primary underline-offset-4 hover:underline"
+            class="font-medium text-foreground underline underline-offset-4 hover:no-underline"
           >
             Create one
           </a>
