@@ -39,6 +39,7 @@ import {
 } from "~/components/ui/empty";
 import { Input } from "~/components/ui/input";
 import { CreateFlowFormSchema } from "~/lib/formSchemas";
+import { formInput } from "~/lib/formisch";
 import { canEdit, ssoErrorMessage } from "~/lib/returnTo";
 import type { FlowSummary } from "~/lib/schemas";
 import { cn } from "~/lib/utils";
@@ -361,7 +362,7 @@ export function FlowListPage() {
                   error={field.errors?.[0]}
                 >
                   <Input
-                    {...field.props}
+                    {...formInput(field)}
                     id="flow-name"
                     placeholder="e.g. Sync new orders to CRM"
                     value={field.input ?? ""}

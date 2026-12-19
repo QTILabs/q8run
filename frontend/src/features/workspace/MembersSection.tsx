@@ -20,6 +20,7 @@ import {
   TableRow,
 } from "~/components/ui/table";
 import { AddMemberFormSchema } from "~/lib/formSchemas";
+import { formInput } from "~/lib/formisch";
 import type { GrantableRole, WorkspaceMember } from "~/lib/schemas";
 import { useMembers } from "~/queries/hooks";
 import { qk } from "~/queries/keys";
@@ -99,7 +100,7 @@ export function MembersSection(props: { slug: string; canManage: boolean }) {
                 error={field.errors?.[0]}
               >
                 <Input
-                  {...field.props}
+                  {...formInput(field)}
                   id="member-email"
                   type="email"
                   value={field.input ?? ""}

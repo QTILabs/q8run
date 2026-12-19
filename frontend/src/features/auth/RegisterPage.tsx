@@ -7,6 +7,7 @@ import { Spinner } from "~/components/common/Spinner";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { RegisterFormSchema } from "~/lib/formSchemas";
+import { formInput } from "~/lib/formisch";
 import { loginUrl, safeReturnTo } from "~/lib/returnTo";
 import { useAuthConfig } from "~/queries/hooks";
 import { useAuth } from "~/state/auth";
@@ -70,7 +71,7 @@ export function RegisterPage() {
                 error={field.errors?.[0]}
               >
                 <Input
-                  {...field.props}
+                  {...formInput(field)}
                   id="register-email"
                   type="email"
                   autocomplete="email"
@@ -88,7 +89,7 @@ export function RegisterPage() {
                 error={field.errors?.[0]}
               >
                 <Input
-                  {...field.props}
+                  {...formInput(field)}
                   id="register-username"
                   type="text"
                   autocomplete="username"
@@ -106,7 +107,7 @@ export function RegisterPage() {
                 error={field.errors?.[0]}
               >
                 <Input
-                  {...field.props}
+                  {...formInput(field)}
                   id="register-password"
                   type="password"
                   autocomplete="new-password"

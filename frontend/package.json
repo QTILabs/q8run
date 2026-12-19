@@ -58,6 +58,7 @@
     "@biomejs/biome": "^1.9.4",
     "@solidjs/vite-plugin": "^3.0.1",
     "@tailwindcss/vite": "^4.3.5",
+    "@testing-library/user-event": "14",
     "@types/node": "^26.6.12",
     "happy-dom": "^21.0.4",
     "tailwindcss": "^4.3.5",

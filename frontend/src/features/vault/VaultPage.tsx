@@ -38,6 +38,7 @@ import { Input } from "~/components/ui/input";
 import { Textarea } from "~/components/ui/textarea";
 import { generateRandomSecret } from "~/lib/crypto";
 import { VaultFormSchema } from "~/lib/formSchemas";
+import { formInput } from "~/lib/formisch";
 import { canEdit } from "~/lib/returnTo";
 import { useVault } from "~/queries/hooks";
 import { qk } from "~/queries/keys";
@@ -268,7 +269,7 @@ export function VaultPage() {
                   error={field.errors?.[0]}
                 >
                   <Input
-                    {...field.props}
+                    {...formInput(field)}
                     id="vault-key"
                     placeholder="e.g. openai_api_key"
                     value={field.input ?? ""}
@@ -284,7 +285,7 @@ export function VaultPage() {
                   error={field.errors?.[0]}
                 >
                   <Textarea
-                    {...field.props}
+                    {...formInput(field)}
                     id="vault-value"
                     rows={3}
                     class="font-mono"

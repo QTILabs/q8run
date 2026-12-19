@@ -7,6 +7,7 @@ import { Spinner } from "~/components/common/Spinner";
 import { Button, buttonVariants } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { LoginFormSchema } from "~/lib/formSchemas";
+import { formInput } from "~/lib/formisch";
 import { loginUrl, safeReturnTo, ssoErrorMessage } from "~/lib/returnTo";
 import { cn } from "~/lib/utils";
 import { useAuthConfig } from "~/queries/hooks";
@@ -91,7 +92,7 @@ export function LoginPage() {
                 error={field.errors?.[0]}
               >
                 <Input
-                  {...field.props}
+                  {...formInput(field)}
                   id="login-email"
                   type="email"
                   autocomplete="username"
@@ -109,7 +110,7 @@ export function LoginPage() {
                 error={field.errors?.[0]}
               >
                 <Input
-                  {...field.props}
+                  {...formInput(field)}
                   id="login-password"
                   type="password"
                   autocomplete="current-password"

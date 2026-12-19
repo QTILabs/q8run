@@ -18,6 +18,7 @@ import {
   TableRow,
 } from "~/components/ui/table";
 import { InviteFormSchema } from "~/lib/formSchemas";
+import { formInput } from "~/lib/formisch";
 import type { CreatedInvite, GrantableRole } from "~/lib/schemas";
 import { useInvites } from "~/queries/hooks";
 import { qk } from "~/queries/keys";
@@ -122,7 +123,7 @@ export function InvitesSection(props: { slug: string }) {
               error={field.errors?.[0]}
             >
               <Input
-                {...field.props}
+                {...formInput(field)}
                 id="inv-email"
                 type="email"
                 value={field.input ?? ""}
@@ -139,7 +140,7 @@ export function InvitesSection(props: { slug: string }) {
               error={field.errors?.[0]}
             >
               <Input
-                {...field.props}
+                {...formInput(field, { number: true })}
                 id="inv-hours"
                 type="number"
                 min={1}
@@ -158,7 +159,7 @@ export function InvitesSection(props: { slug: string }) {
               error={field.errors?.[0]}
             >
               <Input
-                {...field.props}
+                {...formInput(field)}
                 id="inv-uses"
                 inputmode="numeric"
                 value={field.input ?? ""}

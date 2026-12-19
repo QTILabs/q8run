@@ -22,6 +22,7 @@ import {
   TableRow,
 } from "~/components/ui/table";
 import { GroupMappingFormSchema } from "~/lib/formSchemas";
+import { formInput } from "~/lib/formisch";
 import { canManage } from "~/lib/returnTo";
 import type { GrantableRole, GroupMapping } from "~/lib/schemas";
 import { useGroupMappings } from "~/queries/hooks";
@@ -109,7 +110,7 @@ export function WorkspaceSettingsPage() {
                         error={field.errors?.[0]}
                       >
                         <Input
-                          {...field.props}
+                          {...formInput(field)}
                           id="group-name"
                           value={field.input ?? ""}
                         />
