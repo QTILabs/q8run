@@ -264,6 +264,8 @@ function socketUrl(slug: string): string {
 }
 
 const RECONNECT_MS = 3000;
+/** Retries back off up to this, so a server that is down isn't hammered. */
+const RECONNECT_MAX_MS = 30_000;
 
 /**
  * Keeps one `/ws/engine` socket open for the active workspace. A workspace
@@ -284,12 +286,14 @@ function createEngineSocket(
       let disposed = false;
       let current: WebSocket | null = null;
       let timer: ReturnType<typeof setTimeout> | null = null;
+      let delay = RECONNECT_MS;
 
       const open = () => {
         const ws = new WebSocket(socketUrl(workspace));
         current = ws;
         ws.onopen = () => {
           if (current !== ws) return;
+          delay = RECONNECT_MS;
           setSocket(ws);
           engine.setConnected(true);
         };
@@ -310,7 +314,10 @@ function createEngineSocket(
           setSocket(null);
           engine.setConnected(false);
           engine.clearPresence();
-          if (!disposed) timer = setTimeout(open, RECONNECT_MS);
+          if (!disposed) {
+            timer = setTimeout(open, delay);
+            delay = Math.min(delay * 2, RECONNECT_MAX_MS);
+          }
         };
       };
       open();

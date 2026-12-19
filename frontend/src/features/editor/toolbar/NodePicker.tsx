@@ -1,4 +1,4 @@
-import { For } from "solid-js";
+import { For, createMemo } from "solid-js";
 import {
   Command,
   CommandDialog,
@@ -26,7 +26,7 @@ export function NodePicker(props: {
 }) {
   const { definitions } = useNodeDefinitions();
   // The command list filters itself; group with an empty query.
-  const groups = () => groupDefinitions(definitions(), "");
+  const groups = createMemo(() => groupDefinitions(definitions(), ""));
   const byType = () => new Map(definitions().map((d) => [d.type, d]));
 
   return (

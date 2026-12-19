@@ -76,9 +76,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
   const status = (): NodeStatus => editor.meta.nodeStatus[props.id] ?? "idle";
   const badge = () => STATUS_BADGE[status()];
   const connectedSources = (portId: string) =>
-    editor.edges.some(
-      (e) => e.source === props.id && (e.sourceHandle ?? "") === portId,
-    );
+    editor.connectedOutputs().has(`${props.id}:${portId}`);
 
   return (
     <div

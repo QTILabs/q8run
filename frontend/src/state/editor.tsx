@@ -475,6 +475,12 @@ export function createEditorState(deps: EditorDeps) {
       ),
     }));
 
+  /** `nodeId:handle` for every connected output; one pass over the edges
+   *  instead of one per port per node. */
+  const connectedOutputs = createMemo(
+    () => new Set(edges.map((e) => `${e.source}:${e.sourceHandle ?? ""}`)),
+  );
+
   const selectedNode = createMemo(
     () => nodes.find((n) => n.id === meta.selectedNodeId) as Q8Node | undefined,
   );
@@ -612,6 +618,7 @@ export function createEditorState(deps: EditorDeps) {
     setEdges,
     meta,
     selectedNode,
+    connectedOutputs,
     loadFlow,
     clear,
     addNode,

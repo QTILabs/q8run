@@ -1,5 +1,5 @@
 import { Search } from "@lucide/solid";
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal } from "solid-js";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { NODE_DRAG_TYPE } from "~/features/editor/canvas/FlowCanvas";
@@ -52,7 +52,7 @@ export function PaletteNode(props: {
 export function NodePalette(props: { onAdd: (def: NodeDefinition) => void }) {
   const [query, setQuery] = createSignal("");
   const { definitions, pluginStatus, retryPlugins } = useNodeDefinitions();
-  const groups = () => groupDefinitions(definitions(), query());
+  const groups = createMemo(() => groupDefinitions(definitions(), query()));
 
   return (
     <aside

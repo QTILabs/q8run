@@ -2,18 +2,14 @@ import { createRouter } from "@solidjs/router";
 import { useLocation } from "@solidjs/router";
 import { QueryClientProvider } from "@tanstack/solid-query";
 import { useQueryClient } from "@tanstack/solid-query";
-import { Loading, type ParentProps, Show } from "solid-js";
+import { Loading, type ParentProps, Show, lazy } from "solid-js";
 import { getActiveWorkspaceSlug } from "~/api/client";
 import { Redirect } from "~/components/common/Redirect";
 import { PageLoading } from "~/components/common/Spinner";
 import { Toaster } from "~/components/ui/sonner";
 import { LoginPage } from "~/features/auth/LoginPage";
 import { RegisterPage } from "~/features/auth/RegisterPage";
-import { EditorPage } from "~/features/editor/EditorPage";
 import { FlowListPage } from "~/features/flows/FlowListPage";
-import { VaultPage } from "~/features/vault/VaultPage";
-import { AcceptInvitePage } from "~/features/workspace/AcceptInvitePage";
-import { WorkspaceSettingsPage } from "~/features/workspace/WorkspaceSettingsPage";
 import { findNodeDefinitionIn } from "~/lib/nodeDefinitions";
 import type { NodeDefinition } from "~/lib/nodeDefinitions";
 import { loginUrl } from "~/lib/returnTo";
@@ -22,6 +18,26 @@ import { AuthProvider, useAuth } from "~/state/auth";
 import { EditorProvider, useEditor } from "~/state/editor";
 import { EngineProvider } from "~/state/engine";
 import { createQueryClient } from "./queryClient";
+
+// Heavy pages load on first visit so the login and list screens stay small.
+const EditorPage = lazy(() =>
+  import("~/features/editor/EditorPage").then((m) => ({
+    default: m.EditorPage,
+  })),
+);
+const VaultPage = lazy(() =>
+  import("~/features/vault/VaultPage").then((m) => ({ default: m.VaultPage })),
+);
+const WorkspaceSettingsPage = lazy(() =>
+  import("~/features/workspace/WorkspaceSettingsPage").then((m) => ({
+    default: m.WorkspaceSettingsPage,
+  })),
+);
+const AcceptInvitePage = lazy(() =>
+  import("~/features/workspace/AcceptInvitePage").then((m) => ({
+    default: m.AcceptInvitePage,
+  })),
+);
 
 /** Signed-in pages. Waits for the session probe before deciding. */
 function Protected(props: ParentProps) {

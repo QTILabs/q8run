@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/solid-query";
-import type { Accessor } from "solid-js";
+import { type Accessor, createMemo } from "solid-js";
 import { authService } from "~/api/auth";
 import { flowsApi } from "~/api/flows";
 import { openApiApi } from "~/api/openapi";
@@ -135,10 +135,11 @@ export function useInvitePreview(token: Accessor<string>) {
 /** Built-in node definitions plus the workspace's plugin nodes (when loaded). */
 export function useNodeDefinitions() {
   const plugins = usePlugins();
-  const definitions = () => [
+  // Memoized: many components read this, and the list only changes with plugins.
+  const definitions = createMemo(() => [
     ...NODE_DEFINITIONS,
     ...(plugins.status === "success" ? plugins.data : []),
-  ];
+  ]);
   return {
     definitions,
     pluginStatus: () => plugins.status,

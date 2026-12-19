@@ -85,10 +85,13 @@ export function FlowCanvas(props: {
         forceColorMode={theme()}
         // Delete/Backspace is handled by the page so undo history stays in one place.
         deleteKey={null}
+        // Off-screen nodes and edges are not mounted: large flows stay responsive.
+        onlyRenderVisibleElements
         nodesDraggable={editable()}
         nodesConnectable={editable()}
         elementsSelectable={true}
-        defaultEdgeOptions={{ animated: true }}
+        // Animated dashes cost a CSS animation per edge; keep them for small graphs.
+        defaultEdgeOptions={{ animated: editor.edges.length <= 40 }}
         onConnect={(connection) => editor.connect(connection)}
         onNodeDragStart={() => editor.beginMove()}
         onNodeDragStop={() => editor.endMove()}
