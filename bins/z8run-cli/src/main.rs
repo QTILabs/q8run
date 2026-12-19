@@ -361,18 +361,6 @@ async fn cmd_serve(
     std::fs::create_dir_all(data_dir)?;
     std::fs::create_dir_all(format!("{}/plugins", data_dir))?;
 
-    // Scan plugins
-    let registry = z8run_runtime::registry::PluginRegistry::new(format!("{}/plugins", data_dir));
-    // A failed scan leaves the server usable without plugins, but says so.
-    let plugin_count = match registry.scan().await {
-        Ok(n) => n,
-        Err(e) => {
-            tracing::error!(error = %e, "Could not scan the plugins directory; no plugins will be loaded");
-            0
-        }
-    };
-    tracing::info!(plugins = plugin_count, "Plugins scanned");
-
     let cluster_mode = cluster_mode_enabled()?;
     let local_plugins_present = if cluster_mode {
         std::fs::read_dir(format!("{data_dir}/plugins"))?
@@ -421,6 +409,7 @@ async fn cmd_serve(
         }
     }
 
+    let mut cluster_plugins = Vec::new();
     let (storage, user_storage, workspaces, executions, vault, cluster): Backends = if url
         .starts_with("postgres")
     {
@@ -428,6 +417,9 @@ async fn cmd_serve(
         let pg = z8run_storage::postgres::PgStorage::new(&url).await?;
         pg.migrate().await?;
         tracing::info!("PostgreSQL ready");
+        if cluster_mode {
+            cluster_plugins = pg.list_plugins().await?;
+        }
         let pg_arc = Arc::new(pg);
         let cluster = Arc::new(z8run_api::cluster::PgClusterCoordinator::new(
             pg_arc.pool().clone(),
@@ -465,6 +457,41 @@ async fn cmd_serve(
         )
     };
     tracing::info!("Credential vault initialized");
+
+    // Cluster mode loads plugins from PostgreSQL into a per-pod temp directory.
+    let plugins_root = if cluster_mode {
+        let root = std::env::temp_dir().join("z8run-plugins");
+        if root.exists() {
+            std::fs::remove_dir_all(&root)?;
+        }
+        std::fs::create_dir_all(&root)?;
+        for stored in cluster_plugins {
+            let artifact = z8run_runtime::registry::PluginArtifact {
+                name: stored.name,
+                manifest_toml: stored.manifest_toml,
+                wasm_file: stored.wasm_file,
+                wasm: stored.wasm,
+                manifest_sha256: stored.manifest_sha256,
+                wasm_sha256: stored.wasm_sha256,
+            };
+            if let Err(e) = z8run_runtime::registry::materialize_artifact(&root, &artifact) {
+                tracing::error!(plugin = %artifact.name, error = %e, "Could not materialize cluster plugin");
+            }
+        }
+        root
+    } else {
+        std::path::PathBuf::from(format!("{}/plugins", data_dir))
+    };
+    let registry = z8run_runtime::registry::PluginRegistry::new(plugins_root);
+    // A failed scan leaves the server usable without plugins, but says so.
+    let plugin_count = match registry.scan().await {
+        Ok(n) => n,
+        Err(e) => {
+            tracing::error!(error = %e, "Could not scan the plugins directory; no plugins will be loaded");
+            0
+        }
+    };
+    tracing::info!(plugins = plugin_count, "Plugins scanned");
 
     // SQLite remains single-process; PostgreSQL interrupts only leases whose
     // owners stopped heartbeating, preserving executions on live replicas.
@@ -586,6 +613,9 @@ async fn cmd_migrate(db_url: Option<String>, data_dir: &str) -> anyhow::Result<(
 
 /// Plugin management.
 async fn cmd_plugin(action: PluginAction, data_dir: &str) -> anyhow::Result<()> {
+    if cluster_mode_enabled()? {
+        return cmd_plugin_cluster(action).await;
+    }
     let registry = z8run_runtime::registry::PluginRegistry::new(format!("{}/plugins", data_dir));
 
     match action {
@@ -667,6 +697,72 @@ async fn cmd_plugin(action: PluginAction, data_dir: &str) -> anyhow::Result<()> 
         }
     }
 
+    Ok(())
+}
+
+/// Plugin management against the PostgreSQL plugin store (cluster mode).
+async fn cmd_plugin_cluster(action: PluginAction) -> anyhow::Result<()> {
+    let url = std::env::var("Z8_DB_URL")
+        .map_err(|_| anyhow::anyhow!("cluster mode plugin commands need Z8_DB_URL"))?;
+    validate_cluster_mode(true, &url, false)?;
+    let pg = z8run_storage::postgres::PgStorage::new(&url).await?;
+    pg.migrate().await?;
+    let restart_hint =
+        "restart all z8run pods (kubectl rollout restart deployment/<release>) to load it";
+    match action {
+        PluginAction::Install { source, approve } => {
+            let tmp =
+                std::env::temp_dir().join(format!("z8run-plugin-install-{}", uuid::Uuid::new_v4()));
+            let engine = z8run_core::FlowEngine::new();
+            z8run_core::nodes::register_builtin_nodes(&engine).await;
+            let mut reserved = engine.registered_node_types().await;
+            reserved.push("resonate".to_string());
+            let installed = async {
+                let registry = z8run_runtime::registry::PluginRegistry::new(&tmp);
+                let name = registry
+                    .install_local(std::path::Path::new(&source), &reserved, approve)
+                    .await?;
+                z8run_runtime::registry::read_artifact(&tmp.join(&name))
+            }
+            .await;
+            let _ = std::fs::remove_dir_all(&tmp);
+            let artifact =
+                installed.map_err(|e| anyhow::anyhow!("Failed to install plugin: {e}"))?;
+            pg.upsert_plugin(&z8run_storage::repository::StoredPlugin {
+                name: artifact.name.clone(),
+                manifest_toml: artifact.manifest_toml,
+                wasm_file: artifact.wasm_file,
+                wasm: artifact.wasm,
+                manifest_sha256: artifact.manifest_sha256,
+                wasm_sha256: artifact.wasm_sha256,
+                installed_at: chrono::Utc::now(),
+            })
+            .await?;
+            println!(
+                "Installed {} into the cluster plugin store; {restart_hint}",
+                artifact.name
+            );
+        }
+        PluginAction::Remove { name } => {
+            if !pg.delete_plugin(&name).await? {
+                anyhow::bail!("plugin {name} is not installed");
+            }
+            println!("Removed {name} from the cluster plugin store; {restart_hint}");
+        }
+        PluginAction::List | PluginAction::Scan => {
+            for p in pg.list_plugins().await? {
+                println!(
+                    "{}  {}  {}",
+                    p.name,
+                    &p.manifest_sha256[..12.min(p.manifest_sha256.len())],
+                    p.installed_at
+                );
+            }
+        }
+        PluginAction::Approve { .. } => {
+            anyhow::bail!("cluster plugins are approved at install time; reinstall with --approve")
+        }
+    }
     Ok(())
 }
 

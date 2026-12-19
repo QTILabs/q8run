@@ -292,3 +292,20 @@ fn manifest_capability_validation() {
         .unwrap_err()
         .contains("invalid http host 'https://x'"));
 }
+
+#[tokio::test]
+async fn a_stored_artifact_loads_only_while_its_bytes_match_the_pinned_hashes() {
+    let src = scratch();
+    install(&src, "stored");
+    let artifact = z8run_runtime::registry::read_artifact(&src.join("stored")).unwrap();
+
+    let ok = scratch();
+    z8run_runtime::registry::materialize_artifact(&ok, &artifact).unwrap();
+    assert_eq!(PluginRegistry::new(&ok).scan().await.unwrap(), 1);
+
+    let mut tampered = artifact.clone();
+    tampered.wasm[0] ^= 1;
+    let bad = scratch();
+    z8run_runtime::registry::materialize_artifact(&bad, &tampered).unwrap();
+    assert_eq!(PluginRegistry::new(&bad).scan().await.unwrap(), 0);
+}

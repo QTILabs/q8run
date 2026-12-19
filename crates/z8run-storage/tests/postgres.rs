@@ -14,8 +14,8 @@ use z8run_storage::repository::{
     personal_workspace_id, EncryptedFlowCheckpoint, ExecutionRepository, FlowJobState,
     FlowRepository, FlowSchedule, FlyteRunCreateOutcome, FlyteRunState, FlyteRunUpdate, HookRoute,
     IntegrationKeyState, IntegrationReceiptOutcome, IntegrationRunState, InviteAcceptOutcome,
-    NewFlowJob, NewFlyteRun, NewInvite, NewOpenApiSpec, ResonatePromiseBinding, UserRecord,
-    UserRepository, WorkspaceHookMatch, WorkspaceRepository, WorkspaceRole,
+    NewFlowJob, NewFlyteRun, NewInvite, NewOpenApiSpec, ResonatePromiseBinding, StoredPlugin,
+    UserRecord, UserRepository, WorkspaceHookMatch, WorkspaceRepository, WorkspaceRole,
 };
 use z8run_storage::StorageError;
 
@@ -2073,4 +2073,40 @@ async fn resonate_bindings_and_replay_nonces_are_workspace_scoped() {
         .consume_resonate_callback_nonce(other_workspace, "nonce-1234567890ab", expires_at, now)
         .await
         .unwrap());
+}
+
+#[tokio::test]
+async fn plugin_store_upserts_lists_and_deletes() {
+    let pg = pg_or_skip!();
+    let name = format!("plug-{}", Uuid::new_v4());
+    let mut plugin = StoredPlugin {
+        name: name.clone(),
+        manifest_toml: "m".into(),
+        wasm_file: "p.wasm".into(),
+        wasm: vec![0, 1, 2, 255],
+        manifest_sha256: "a".into(),
+        wasm_sha256: "b".into(),
+        installed_at: chrono::Utc::now(),
+    };
+    pg.upsert_plugin(&plugin).await.unwrap();
+    let found = pg
+        .list_plugins()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|p| p.name == name)
+        .unwrap();
+    assert_eq!(found.wasm, plugin.wasm);
+    plugin.wasm = vec![9];
+    pg.upsert_plugin(&plugin).await.unwrap();
+    let found = pg
+        .list_plugins()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|p| p.name == name)
+        .unwrap();
+    assert_eq!(found.wasm, vec![9]);
+    assert!(pg.delete_plugin(&name).await.unwrap());
+    assert!(!pg.delete_plugin(&name).await.unwrap());
 }

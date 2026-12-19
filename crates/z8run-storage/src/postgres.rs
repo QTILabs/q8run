@@ -12,9 +12,9 @@ use crate::repository::{
     GroupMembershipChange, HookRoute, IntegrationIngressContext, IntegrationKeyState,
     IntegrationReceiptOutcome, IntegrationRunClaim, IntegrationRunState, IntegrationRunStatus,
     InviteAcceptOutcome, InvitePreview, MembershipSource, NewFlowContinuation, NewFlowJob,
-    NewFlyteRun, NewInvite, NewOpenApiSpec, OpenApiSpecSummary, ResonatePromiseBinding, UserRecord,
-    UserRepository, Workspace, WorkspaceGroupMapping, WorkspaceHookMatch, WorkspaceInvite,
-    WorkspaceMember, WorkspaceMembership, WorkspaceRepository, WorkspaceRole,
+    NewFlyteRun, NewInvite, NewOpenApiSpec, OpenApiSpecSummary, ResonatePromiseBinding,
+    StoredPlugin, UserRecord, UserRepository, Workspace, WorkspaceGroupMapping, WorkspaceHookMatch,
+    WorkspaceInvite, WorkspaceMember, WorkspaceMembership, WorkspaceRepository, WorkspaceRole,
 };
 use crate::{conflict_or_db, oidc_username, StorageError};
 
@@ -87,6 +87,17 @@ pub struct PgStorage {
     pool: PgPool,
 }
 
+#[derive(sqlx::FromRow)]
+struct PgPluginRow {
+    name: String,
+    manifest_toml: String,
+    wasm_file: String,
+    wasm: Vec<u8>,
+    manifest_sha256: String,
+    wasm_sha256: String,
+    installed_at: chrono::DateTime<chrono::Utc>,
+}
+
 impl PgStorage {
     /// Creates a new PostgreSQL storage.
     /// Example URL: `postgres://user:pass@localhost:5432/z8run`
@@ -110,6 +121,63 @@ impl PgStorage {
     /// Runs migrations on this pool.
     pub async fn migrate(&self) -> Result<(), StorageError> {
         crate::migration::run_pg_migrations(&self.pool).await
+    }
+
+    /// Inserts or replaces an approved plugin (cluster-mode plugin store).
+    pub async fn upsert_plugin(&self, plugin: &StoredPlugin) -> Result<(), StorageError> {
+        sqlx::query(
+            r#"
+            INSERT INTO plugins (name, manifest_toml, wasm_file, wasm, manifest_sha256, wasm_sha256, installed_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            ON CONFLICT (name) DO UPDATE SET
+                manifest_toml = EXCLUDED.manifest_toml,
+                wasm_file = EXCLUDED.wasm_file,
+                wasm = EXCLUDED.wasm,
+                manifest_sha256 = EXCLUDED.manifest_sha256,
+                wasm_sha256 = EXCLUDED.wasm_sha256,
+                installed_at = EXCLUDED.installed_at
+            "#,
+        )
+        .bind(&plugin.name)
+        .bind(&plugin.manifest_toml)
+        .bind(&plugin.wasm_file)
+        .bind(&plugin.wasm)
+        .bind(&plugin.manifest_sha256)
+        .bind(&plugin.wasm_sha256)
+        .bind(plugin.installed_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Lists stored plugins ordered by name.
+    pub async fn list_plugins(&self) -> Result<Vec<StoredPlugin>, StorageError> {
+        let rows: Vec<PgPluginRow> = sqlx::query_as(
+            "SELECT name, manifest_toml, wasm_file, wasm, manifest_sha256, wasm_sha256, installed_at FROM plugins ORDER BY name",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| StoredPlugin {
+                name: row.name,
+                manifest_toml: row.manifest_toml,
+                wasm_file: row.wasm_file,
+                wasm: row.wasm,
+                manifest_sha256: row.manifest_sha256,
+                wasm_sha256: row.wasm_sha256,
+                installed_at: row.installed_at,
+            })
+            .collect())
+    }
+
+    /// Deletes a stored plugin; true when a row was removed.
+    pub async fn delete_plugin(&self, name: &str) -> Result<bool, StorageError> {
+        let result = sqlx::query("DELETE FROM plugins WHERE name = $1")
+            .bind(name)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
     }
     async fn history_rows(
         &self,

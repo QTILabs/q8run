@@ -821,6 +821,18 @@ pub struct NewFlowContinuation {
     pub integration_run_id: Option<Uuid>,
 }
 
+/// An approved WASM plugin stored for cluster mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredPlugin {
+    pub name: String,
+    pub manifest_toml: String,
+    pub wasm_file: String,
+    pub wasm: Vec<u8>,
+    pub manifest_sha256: String,
+    pub wasm_sha256: String,
+    pub installed_at: chrono::DateTime<chrono::Utc>,
+}
+
 /// Immutable Flyte run request identity and mutable observed status.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlyteRunRecord {

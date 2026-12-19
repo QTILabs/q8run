@@ -45,6 +45,73 @@ pub fn write_approval(dir: &Path) -> Result<PluginManifest, RuntimeError> {
     Ok(manifest)
 }
 
+/// An approved plugin's files and pinned hashes, as stored for cluster mode.
+#[derive(Debug, Clone)]
+pub struct PluginArtifact {
+    pub name: String,
+    pub manifest_toml: String,
+    pub wasm_file: String,
+    pub wasm: Vec<u8>,
+    pub manifest_sha256: String,
+    pub wasm_sha256: String,
+}
+
+/// Reads an approved plugin directory into an artifact, keeping the stored approval hashes.
+pub fn read_artifact(dir: &Path) -> Result<PluginArtifact, RuntimeError> {
+    let manifest_toml = std::fs::read_to_string(dir.join("manifest.toml"))
+        .map_err(|e| RuntimeError::Manifest(e.to_string()))?;
+    let manifest = PluginManifest::from_toml(&manifest_toml)
+        .map_err(|e| RuntimeError::Manifest(e.to_string()))?;
+    manifest.validate().map_err(RuntimeError::Manifest)?;
+    let wasm = std::fs::read(dir.join(&manifest.wasm_file))
+        .map_err(|e| RuntimeError::ModuleNotFound(format!("{}: {e}", manifest.wasm_file)))?;
+    let approval: PluginApproval = std::fs::read_to_string(dir.join(APPROVAL_FILE))
+        .ok()
+        .and_then(|content| toml::from_str(&content).ok())
+        .ok_or_else(|| {
+            RuntimeError::Manifest(format!("plugin '{}' is not approved", manifest.name))
+        })?;
+    Ok(PluginArtifact {
+        name: manifest.name,
+        manifest_toml,
+        wasm_file: manifest.wasm_file,
+        wasm,
+        manifest_sha256: approval.manifest_sha256,
+        wasm_sha256: approval.wasm_sha256,
+    })
+}
+
+/// Writes an artifact under `plugins_dir/<name>` with its stored (not recomputed) approval,
+/// so `scan` rejects bytes that no longer match the pinned hashes.
+pub fn materialize_artifact(
+    plugins_dir: &Path,
+    artifact: &PluginArtifact,
+) -> Result<(), RuntimeError> {
+    let manifest = PluginManifest::from_toml(&artifact.manifest_toml)
+        .map_err(|e| RuntimeError::Manifest(e.to_string()))?;
+    manifest.validate().map_err(RuntimeError::Manifest)?;
+    if manifest.name != artifact.name || manifest.wasm_file != artifact.wasm_file {
+        return Err(RuntimeError::Manifest(format!(
+            "stored plugin '{}' does not match its manifest",
+            artifact.name
+        )));
+    }
+    let dir = plugins_dir.join(&manifest.name);
+    let io = |e: std::io::Error| RuntimeError::Manifest(e.to_string());
+    let wasm_path = dir.join(&manifest.wasm_file);
+    if let Some(parent) = wasm_path.parent() {
+        std::fs::create_dir_all(parent).map_err(io)?;
+    }
+    std::fs::write(&wasm_path, &artifact.wasm).map_err(io)?;
+    std::fs::write(dir.join("manifest.toml"), &artifact.manifest_toml).map_err(io)?;
+    let approval = PluginApproval {
+        manifest_sha256: artifact.manifest_sha256.clone(),
+        wasm_sha256: artifact.wasm_sha256.clone(),
+    };
+    let content = toml::to_string(&approval).map_err(|e| RuntimeError::Manifest(e.to_string()))?;
+    std::fs::write(dir.join(APPROVAL_FILE), content).map_err(io)
+}
+
 /// Information about a registered plugin.
 #[derive(Debug, Clone)]
 pub struct RegisteredPlugin {
