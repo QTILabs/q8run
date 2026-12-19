@@ -1,6 +1,14 @@
 import { Handle, type NodeProps, Position } from "@dschz/solid-flow";
-import { Plus, X } from "@lucide/solid";
-import { For, Show } from "solid-js";
+import { Copy, Pencil, Plus, Trash2 } from "@lucide/solid";
+import type { JSX } from "@solidjs/web";
+import { For, Show, createMemo } from "solid-js";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "~/components/ui/tooltip";
+import { hoveredNode } from "~/features/editor/canvas/canvasHover";
+import { deleteNodes } from "~/features/editor/canvas/deleteActions";
 import { NODE_ICON_MAP } from "~/lib/nodeDefinitions";
 import { canEdit } from "~/lib/returnTo";
 import { cn } from "~/lib/utils";
@@ -57,6 +65,42 @@ const handleStyle = (port: PortDefinition, index: number) => ({
   border: "2px solid var(--card)",
 });
 
+function ToolbarButton(props: {
+  label: string;
+  shortcut: string;
+  danger?: boolean;
+  onClick: () => void;
+  children: JSX.Element;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={(p) => (
+          <button
+            {...p}
+            type="button"
+            aria-label={props.label}
+            class={cn(
+              "flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:outline-none",
+              props.danger &&
+                "hover:bg-destructive hover:text-white focus-visible:bg-destructive focus-visible:text-white",
+            )}
+            onClick={(e) => {
+              e.stopPropagation();
+              props.onClick();
+            }}
+          />
+        )}
+      >
+        {props.children}
+      </TooltipTrigger>
+      <TooltipContent>
+        {props.label} ({props.shortcut})
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 /** One flow node: category header, typed port rows, run status, "+" to chain. */
 export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
   const auth = useAuth();
@@ -75,6 +119,10 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
   const Icon = () => NODE_ICON_MAP[props.data?.icon ?? "Code"];
   const status = (): NodeStatus => editor.meta.nodeStatus[props.id] ?? "idle";
   const badge = () => STATUS_BADGE[status()];
+  const toolbarVisible = createMemo(
+    () =>
+      hoveredNode.id() === props.id || editor.meta.selectedNodeId === props.id,
+  );
   const connectedSources = (portId: string) =>
     editor.connectedOutputs().has(`${props.id}:${portId}`);
 
@@ -87,6 +135,8 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
           "ring-2 ring-primary ring-offset-1 ring-offset-background",
       )}
       data-testid={`node-${props.id}`}
+      onPointerEnter={() => hoveredNode.enter(props.id)}
+      onPointerLeave={() => hoveredNode.leave()}
       data-status={status()}
     >
       <Show when={badge()}>
@@ -101,18 +151,40 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
           </span>
         )}
       </Show>
-      <Show when={editable()}>
-        <button
-          type="button"
-          aria-label={`Delete ${props.data?.label ?? "node"}`}
-          class="nodrag absolute -right-2 -top-2 z-10 flex size-5 items-center justify-center rounded-full bg-destructive text-white opacity-0 shadow transition-opacity focus-visible:opacity-100 group-hover/node:opacity-100"
-          onClick={(e) => {
-            e.stopPropagation();
-            editor.removeNodes([props.id]);
-          }}
+      <Show when={editable() && toolbarVisible()}>
+        <div
+          role="toolbar"
+          aria-label={`${props.data?.label ?? "Node"} actions`}
+          class="nodrag absolute -top-9 right-0 z-20 flex gap-0.5 rounded-lg border bg-popover p-0.5 text-popover-foreground shadow-md"
+          onPointerEnter={() => hoveredNode.enter(props.id)}
+          onPointerLeave={() => hoveredNode.leave()}
         >
-          <X class="size-3" />
-        </button>
+          <ToolbarButton
+            label="Open"
+            shortcut="Enter"
+            onClick={() => editor.openConfig(props.id)}
+          >
+            <Pencil class="size-3.5" />
+          </ToolbarButton>
+          <ToolbarButton
+            label="Duplicate"
+            shortcut="Ctrl+D"
+            onClick={() => editor.duplicateNodes([props.id])}
+          >
+            <Copy class="size-3.5" />
+          </ToolbarButton>
+          <ToolbarButton
+            label="Delete"
+            shortcut="Del"
+            danger
+            onClick={() => {
+              hoveredNode.clear();
+              deleteNodes(editor, [props.id]);
+            }}
+          >
+            <Trash2 class="size-3.5" />
+          </ToolbarButton>
+        </div>
       </Show>
 
       <div

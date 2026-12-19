@@ -44,6 +44,7 @@ import { useEditor } from "~/state/editor";
 import { hasPendingFlowJob, useEngine } from "~/state/engine";
 import { useRunControls } from "~/state/runControls";
 import { type CanvasApi, FlowCanvas } from "./canvas/FlowCanvas";
+import { deleteSelection } from "./canvas/deleteActions";
 import { ConfigPanel } from "./panels/ConfigPanel";
 import { ExecutionLog } from "./panels/ExecutionLog";
 import { NodePalette } from "./toolbar/NodePalette";
@@ -267,9 +268,14 @@ export function EditorPage() {
       } else if (mod && key === "y") {
         e.preventDefault();
         editor.redo();
+      } else if (mod && key === "d") {
+        e.preventDefault();
+        editor.duplicateNodes(
+          editor.nodes.filter((n) => n.selected).map((n) => n.id),
+        );
       } else if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
-        editor.removeSelected();
+        deleteSelection(editor);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -501,7 +507,11 @@ export function EditorPage() {
                 when={flowId() === id()}
                 fallback={<PageLoading label="Loading flow…" />}
               >
-                <FlowCanvas onApi={setCanvas} onDropNode={dropNode} />
+                <FlowCanvas
+                  onApi={setCanvas}
+                  onAddNode={() => setPickerOpen(true)}
+                  onDropNode={dropNode}
+                />
                 <Show when={editor.nodes.length === 0}>
                   <div class="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
                     <Empty class="pointer-events-auto max-w-md flex-none border bg-card/90">
@@ -565,6 +575,18 @@ export function EditorPage() {
         onPick={(def) => {
           const target = editor.meta.addAfter;
           if (target) editor.addNodeAfter(target.nodeId, target.handle, def);
+        }}
+      />
+
+      <NodePicker
+        open={editor.meta.insertOn !== null}
+        onOpenChange={(open) => {
+          if (!open) editor.cancelInsertOn();
+        }}
+        title="Insert a node on the connection"
+        onPick={(def) => {
+          const edgeId = editor.meta.insertOn;
+          if (edgeId) editor.insertNodeOnEdge(edgeId, def);
         }}
       />
 

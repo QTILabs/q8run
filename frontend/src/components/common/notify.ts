@@ -9,3 +9,8 @@ export async function notifyError(err: unknown, fallback: string) {
 export function notifySuccess(message: string) {
   toast.success(message);
 }
+
+/** A short confirmation with an Undo button — for edits that are one step to take back. */
+export function notifyUndo(message: string, undo: () => void) {
+  toast(message, { action: { label: "Undo", onClick: undo }, duration: 5000 });
+}

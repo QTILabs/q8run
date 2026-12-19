@@ -126,6 +126,8 @@ export function createEditorState(deps: EditorDeps) {
     configOpen: false,
     /** Output handle whose "+" asked for a next node (opens the picker). */
     addAfter: null as { nodeId: string; handle: string } | null,
+    /** Edge whose "insert node" asked for a node in its middle (opens the picker). */
+    insertOn: null as string | null,
     /** Run status per canvas node; engine events write here. */
     nodeStatus: {} as Record<string, NodeStatus>,
     canUndo: false,
@@ -137,6 +139,8 @@ export function createEditorState(deps: EditorDeps) {
   let past: Snapshot[] = [];
   let future: Snapshot[] = [];
   let lastPush = { key: "", at: 0 };
+  /** True inside `batch`: nested edits share the one history step it took. */
+  let batching = false;
 
   const syncHistoryFlags = () =>
     setMeta((m) => {
@@ -153,6 +157,7 @@ export function createEditorState(deps: EditorDeps) {
   /** Records the state before an edit. Same-key edits in quick succession
    *  (typing in one field) collapse into one step. */
   const pushHistory = (key = "") => {
+    if (batching) return;
     const now = Date.now();
     if (key && lastPush.key === key && now - lastPush.at < COALESCE_MS) {
       lastPush.at = now;
@@ -164,6 +169,18 @@ export function createEditorState(deps: EditorDeps) {
     if (past.length > HISTORY_LIMIT) past.shift();
     future = [];
     syncHistoryFlags();
+  };
+
+  /** Runs several edits as one undo step. */
+  const batch = <T,>(edit: () => T): T => {
+    flush();
+    pushHistory();
+    batching = true;
+    try {
+      return edit();
+    } finally {
+      batching = false;
+    }
   };
 
   const markDirty = () => {
@@ -233,6 +250,7 @@ export function createEditorState(deps: EditorDeps) {
       m.selectedNodeId = null;
       m.configOpen = false;
       m.addAfter = null;
+      m.insertOn = null;
       m.nodeStatus = {};
       m.canUndo = false;
       m.canRedo = false;
@@ -343,6 +361,111 @@ export function createEditorState(deps: EditorDeps) {
     return id;
   };
 
+  /** Copies nodes (and the edges between them) a little down-right, selects the copies. */
+  const duplicateNodes = (ids: string[]): string[] => {
+    flush();
+    const wanted = new Set(ids);
+    const sources = nodes.filter((n) => wanted.has(n.id));
+    if (sources.length === 0) return [];
+    return batch(() => {
+      const renamed = new Map<string, string>();
+      const copies = sources.map((n) => {
+        const id = newNodeId();
+        renamed.set(n.id, id);
+        return {
+          ...(structuredClone(snapshot(n)) as Q8Node),
+          id,
+          position: { x: n.position.x + 40, y: n.position.y + 40 },
+          selected: true,
+        };
+      });
+      const edgeCopies = edges
+        .filter((e) => renamed.has(e.source) && renamed.has(e.target))
+        .map((e) => {
+          const source = renamed.get(e.source) as string;
+          const target = renamed.get(e.target) as string;
+          return {
+            ...(structuredClone(snapshot(e)) as Q8Edge),
+            id: `e_${source}_${e.sourceHandle ?? "out"}_${target}_${e.targetHandle ?? "in"}`,
+            source,
+            target,
+            selected: false,
+          };
+        });
+      setNodes((draft) => {
+        for (const n of draft) n.selected = false;
+        draft.push(...copies);
+      });
+      setEdges((draft) => {
+        draft.push(...edgeCopies);
+      });
+      setMeta((m) => {
+        m.selectedNodeId = copies[0]?.id ?? null;
+      });
+      markDirty();
+      return copies.map((c) => c.id);
+    });
+  };
+
+  /** Puts a new node in the middle of an edge: source → node → target, one undo step. */
+  const insertNodeOnEdge = (
+    edgeId: string,
+    def: NodeDefinition,
+  ): string | null => {
+    flush();
+    const edge = edges.find((e) => e.id === edgeId);
+    const from = nodes.find((n) => n.id === edge?.source);
+    const to = nodes.find((n) => n.id === edge?.target);
+    if (!edge || !from || !to) return null;
+    return batch(() => {
+      setEdges((draft) => draft.filter((e) => e.id !== edgeId));
+      const id = addNode(def, {
+        x: Math.round((from.position.x + to.position.x) / 2),
+        y: Math.round((from.position.y + to.position.y) / 2),
+      });
+      connect({
+        source: edge.source,
+        sourceHandle: edge.sourceHandle ?? null,
+        target: id,
+        targetHandle: def.inputs[0]?.id ?? null,
+      });
+      connect({
+        source: id,
+        sourceHandle: def.outputs[0]?.id ?? null,
+        target: edge.target,
+        targetHandle: edge.targetHandle ?? null,
+      });
+      setMeta((m) => {
+        m.selectedNodeId = id;
+        m.insertOn = null;
+      });
+      return id;
+    });
+  };
+
+  /** Moves an edge end to another handle (dragged from its old one). */
+  const reconnectEdge = (
+    edgeId: string,
+    connection: Omit<EdgeConnection, "id">,
+  ) => {
+    flush();
+    if (!edges.some((e) => e.id === edgeId)) return;
+    batch(() => {
+      setEdges((draft) => draft.filter((e) => e.id !== edgeId));
+      connect(connection);
+    });
+  };
+
+  const requestInsertOn = (edgeId: string) =>
+    setMeta((m) => {
+      m.insertOn = edgeId;
+    });
+
+  const cancelInsertOn = () =>
+    setMeta((m) => {
+      m.insertOn = null;
+    });
+
   const requestAddAfter = (nodeId: string, handle: string) =>
     setMeta((m) => {
       m.addAfter = { nodeId, handle };
@@ -372,6 +495,7 @@ export function createEditorState(deps: EditorDeps) {
   };
 
   const removeEdges = (ids: string[]) => {
+    flush();
     if (ids.length === 0) return;
     pushHistory();
     const gone = new Set(ids);
@@ -623,6 +747,11 @@ export function createEditorState(deps: EditorDeps) {
     clear,
     addNode,
     addNodeAfter,
+    duplicateNodes,
+    insertNodeOnEdge,
+    reconnectEdge,
+    requestInsertOn,
+    cancelInsertOn,
     requestAddAfter,
     cancelAddAfter,
     connect,

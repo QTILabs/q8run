@@ -2,6 +2,7 @@
 import { HTTPError } from "ky";
 import { createRoot, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { NodeDefinition } from "~/lib/nodeDefinitions";
 import type { FlowDetail } from "~/lib/schemas";
 import { type EditorDeps, createEditorState } from "./editor";
 
@@ -122,5 +123,91 @@ describe("flow revision saves", () => {
       dirty: false,
       saveConflict: null,
     });
+  });
+});
+
+describe("connections and node deletion", () => {
+  const def = (type: string) =>
+    ({
+      type,
+      label: type,
+      category: "process",
+      icon: "Code",
+      inputs: [{ id: "in", name: "in", type: "any" }],
+      outputs: [{ id: "out", name: "out", type: "any" }],
+      defaultConfig: {},
+    }) as unknown as NodeDefinition;
+
+  /** a → b connected, loaded fresh. */
+  function chain() {
+    const editor = dirtyEditor();
+    const a = editor.addNode(def("a"), { x: 0, y: 0 });
+    const b = editor.addNode(def("b"), { x: 300, y: 0 });
+    editor.connect({
+      source: a,
+      sourceHandle: "out",
+      target: b,
+      targetHandle: "in",
+    });
+    flush();
+    return { editor, a, b };
+  }
+
+  it("removes a connection in one undo step", () => {
+    const { editor } = chain();
+    const edge = editor.edges[0]?.id as string;
+    editor.removeEdges([edge]);
+    flush();
+    expect(editor.edges).toHaveLength(0);
+    editor.undo();
+    flush();
+    expect(editor.edges).toHaveLength(1);
+  });
+
+  it("inserts a node on a connection and undoes it as one step", () => {
+    const { editor, a, b } = chain();
+    const edge = editor.edges[0]?.id as string;
+    const id = editor.insertNodeOnEdge(edge, def("mid")) as string;
+    flush();
+    expect(editor.nodes).toHaveLength(3);
+    expect(
+      editor.edges
+        .map(
+          (e) =>
+            `${e.source === a ? "a" : e.source === id ? "mid" : "b"}>${e.target === b ? "b" : e.target === id ? "mid" : "a"}`,
+        )
+        .sort(),
+    ).toEqual(["a>mid", "mid>b"]);
+    editor.undo();
+    flush();
+    expect(editor.nodes).toHaveLength(2);
+    expect(editor.edges.map((e) => e.id)).toEqual([edge]);
+  });
+
+  it("deleting the selection removes its connections in one undo step", () => {
+    const { editor, a } = chain();
+    editor.selectNode(a);
+    flush();
+    editor.removeSelected();
+    flush();
+    expect(editor.nodes).toHaveLength(1);
+    expect(editor.edges).toHaveLength(0);
+    editor.undo();
+    flush();
+    expect(editor.nodes).toHaveLength(2);
+    expect(editor.edges).toHaveLength(1);
+  });
+
+  it("duplicates nodes with the connections between them", () => {
+    const { editor } = chain();
+    const ids = editor.nodes.map((n) => n.id);
+    const copies = editor.duplicateNodes(ids);
+    flush();
+    expect(copies).toHaveLength(2);
+    expect(editor.nodes).toHaveLength(4);
+    expect(editor.edges).toHaveLength(2);
+    editor.undo();
+    flush();
+    expect(editor.nodes).toHaveLength(2);
   });
 });

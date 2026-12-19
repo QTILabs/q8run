@@ -6,12 +6,24 @@ import {
   type XYPosition,
   useSolidFlow,
 } from "@dschz/solid-flow";
-import { onSettled } from "solid-js";
+import { Copy, Pencil, Plus, Trash2 } from "@lucide/solid";
+import { Show, createSignal, onSettled } from "solid-js";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuShortcut,
+  ContextMenuTrigger,
+} from "~/components/ui/context-menu";
 import { Q8Node } from "~/features/editor/nodes/Q8Node";
 import { canEdit } from "~/lib/returnTo";
 import { useAuth } from "~/state/auth";
 import { type Viewport, useEditor } from "~/state/editor";
 import { theme } from "~/state/theme";
+import { Q8Edge } from "./Q8Edge";
+import { hoveredEdge } from "./canvasHover";
+import { deleteEdges, deleteNodes } from "./deleteActions";
 
 /** What the page needs from the running canvas. */
 export interface CanvasApi {
@@ -26,6 +38,16 @@ export interface CanvasApi {
 export const NODE_DRAG_TYPE = "application/q8run-node";
 
 const nodeTypes = { q8node: Q8Node };
+const edgeTypes = { q8edge: Q8Edge };
+
+/** What a right-click landed on. */
+type ContextTarget =
+  | { kind: "node"; id: string }
+  | { kind: "edge"; id: string }
+  | { kind: "pane" };
+
+const isMultiKey = (e: MouseEvent | TouchEvent) =>
+  "shiftKey" in e && (e.shiftKey || e.metaKey || e.ctrlKey);
 
 /** Lives inside <SolidFlow> to reach its commands and publish them upward. */
 function CanvasBridge(props: { onApi: (api: CanvasApi | null) => void }) {
@@ -50,62 +72,178 @@ function CanvasBridge(props: { onApi: (api: CanvasApi | null) => void }) {
 /** The node graph. Drop a palette node on it, drag to connect, double-click to configure. */
 export function FlowCanvas(props: {
   onApi: (api: CanvasApi | null) => void;
+  /** Opens the node picker (the pane context menu's "Add node"). */
+  onAddNode: () => void;
   /** Called with the node type and flow position of a palette drop. */
   onDropNode: (type: string, screen: XYPosition) => void;
 }) {
   const auth = useAuth();
   const editor = useEditor();
   const editable = () => canEdit(auth.activeRole());
+  /** Right-clicking one of several selected nodes acts on the whole selection. */
+  const selectedNodeIds = (t: ContextTarget): string[] => {
+    if (t.kind !== "node") return [];
+    const picked = editor.nodes.filter((n) => n.selected).map((n) => n.id);
+    return picked.includes(t.id) ? picked : [t.id];
+  };
+  const [target, setTarget] = createSignal<ContextTarget>({ kind: "pane" });
+
+  /** Finds the node or connection under a right-click from the DOM. */
+  const targetOf = (el: EventTarget | null): ContextTarget => {
+    const node = (el as Element | null)?.closest?.(".solid-flow__node");
+    const nodeId = node?.getAttribute("data-id");
+    if (nodeId) return { kind: "node", id: nodeId };
+    const edge = (el as Element | null)?.closest?.(".solid-flow__edge");
+    const edgeId = edge?.getAttribute("data-id");
+    if (edgeId) return { kind: "edge", id: edgeId };
+    return { kind: "pane" };
+  };
 
   return (
-    <div
-      class="relative h-full min-w-0 flex-1"
-      onDragOver={(e) => {
-        if (!editable() || !e.dataTransfer?.types.includes(NODE_DRAG_TYPE))
-          return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = "move";
-      }}
-      onDrop={(e) => {
-        if (!editable()) return;
-        const type = e.dataTransfer?.getData(NODE_DRAG_TYPE);
-        if (!type) return;
-        e.preventDefault();
-        props.onDropNode(type, { x: e.clientX, y: e.clientY });
-      }}
-    >
-      <SolidFlow
-        nodes={editor.nodes}
-        edges={editor.edges}
-        nodeTypes={nodeTypes}
-        fitView
-        fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
-        minZoom={0.1}
-        snapGrid={[20, 20]}
-        forceColorMode={theme()}
-        // Delete/Backspace is handled by the page so undo history stays in one place.
-        deleteKey={null}
-        // Off-screen nodes and edges are not mounted: large flows stay responsive.
-        onlyRenderVisibleElements
-        nodesDraggable={editable()}
-        nodesConnectable={editable()}
-        elementsSelectable={true}
-        // Animated dashes cost a CSS animation per edge; keep them for small graphs.
-        defaultEdgeOptions={{ animated: editor.edges.length <= 40 }}
-        onConnect={(connection) => editor.connect(connection)}
-        onNodeDragStart={() => editor.beginMove()}
-        onNodeDragStop={() => editor.endMove()}
-        onNodeClick={({ node }) => editor.selectNode(node.id)}
-        onNodeDoubleClick={({ node }) => {
-          if (editable()) editor.openConfig(node.id);
+    <ContextMenu>
+      <ContextMenuTrigger
+        disabled={!editable()}
+        class="relative block h-full min-w-0 flex-1 select-none"
+        onContextMenu={(e) => {
+          const next = targetOf(e.target);
+          setTarget(next);
+          // Right-click selects what it lands on, like every file manager.
+          if (next.kind === "node") editor.selectNode(next.id);
         }}
-        onPaneClick={() => editor.selectNode(null)}
+        onDragOver={(e) => {
+          if (!editable() || !e.dataTransfer?.types.includes(NODE_DRAG_TYPE))
+            return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+        }}
+        onDrop={(e) => {
+          if (!editable()) return;
+          const type = e.dataTransfer?.getData(NODE_DRAG_TYPE);
+          if (!type) return;
+          e.preventDefault();
+          props.onDropNode(type, { x: e.clientX, y: e.clientY });
+        }}
       >
-        <CanvasBridge onApi={props.onApi} />
-        <Background gap={20} size={1} />
-        <Controls showLock={false} />
-        <MiniMap pannable zoomable />
-      </SolidFlow>
-    </div>
+        <SolidFlow
+          nodes={editor.nodes}
+          edges={editor.edges}
+          nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
+          fitView
+          fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+          minZoom={0.1}
+          snapGrid={[20, 20]}
+          forceColorMode={theme()}
+          // Delete/Backspace is handled by the page so undo history stays in one place.
+          deleteKey={null}
+          // Off-screen nodes and edges are not mounted: large flows stay responsive.
+          onlyRenderVisibleElements
+          nodesDraggable={editable()}
+          nodesConnectable={editable()}
+          elementsSelectable={true}
+          // Animated dashes cost a CSS animation per edge; keep them for small graphs.
+          defaultEdgeOptions={{
+            type: "q8edge",
+            animated: editor.edges.length <= 40,
+          }}
+          // Shift (or Ctrl/Cmd) click adds to the selection; Shift-drag boxes nodes.
+          multiSelectionKey={["Shift", "Meta", "Control"]}
+          onConnect={(connection) => editor.connect(connection)}
+          onConnectEnd={(_event, state) => {
+            // Dropped on empty canvas from an output: choose the next node there.
+            if (
+              editable() &&
+              state.fromHandle &&
+              state.fromHandle.type === "source" &&
+              state.isValid !== true &&
+              state.toHandle === null
+            ) {
+              editor.requestAddAfter(
+                state.fromNode.id,
+                state.fromHandle.id ?? "",
+              );
+            }
+          }}
+          onReconnect={(oldEdge, connection) =>
+            editor.reconnectEdge(oldEdge.id, connection)
+          }
+          onReconnectEnd={(_event, edge, _type, state) => {
+            // An end dragged off its handle and dropped on empty canvas disconnects.
+            if (state.isValid !== true && state.toHandle === null) {
+              deleteEdges(editor, [edge.id]);
+            }
+          }}
+          onEdgePointerEnter={({ edge }) => hoveredEdge.enter(edge.id)}
+          onEdgePointerLeave={() => hoveredEdge.leave()}
+          onNodeDragStart={() => editor.beginMove()}
+          onNodeDragStop={() => editor.endMove()}
+          onNodeClick={({ node, event }) => {
+            // Modifier clicks build a multi-selection; the canvas owns that.
+            if (isMultiKey(event)) return;
+            editor.selectNode(node.id);
+          }}
+          onNodeDoubleClick={({ node }) => {
+            if (editable()) editor.openConfig(node.id);
+          }}
+          onPaneClick={() => editor.selectNode(null)}
+        >
+          <CanvasBridge onApi={props.onApi} />
+          <Background gap={20} size={1} />
+          <Controls showLock={false} />
+          <MiniMap pannable zoomable />
+        </SolidFlow>
+      </ContextMenuTrigger>
+      <ContextMenuContent class="w-56">
+        <Show when={target().kind === "node"}>
+          <ContextMenuItem
+            onClick={() => editor.openConfig((target() as { id: string }).id)}
+          >
+            <Pencil /> Open
+            <ContextMenuShortcut>Enter</ContextMenuShortcut>
+          </ContextMenuItem>
+          <ContextMenuItem
+            onClick={() =>
+              editor.duplicateNodes([(target() as { id: string }).id])
+            }
+          >
+            <Copy /> Duplicate
+            <ContextMenuShortcut>Ctrl+D</ContextMenuShortcut>
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            variant="destructive"
+            onClick={() => deleteNodes(editor, selectedNodeIds(target()))}
+          >
+            <Trash2 /> Delete
+            <ContextMenuShortcut>Del</ContextMenuShortcut>
+          </ContextMenuItem>
+        </Show>
+        <Show when={target().kind === "edge"}>
+          <ContextMenuItem
+            onClick={() =>
+              editor.requestInsertOn((target() as { id: string }).id)
+            }
+          >
+            <Plus /> Insert node
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            variant="destructive"
+            onClick={() =>
+              deleteEdges(editor, [(target() as { id: string }).id])
+            }
+          >
+            <Trash2 /> Delete connection
+            <ContextMenuShortcut>Del</ContextMenuShortcut>
+          </ContextMenuItem>
+        </Show>
+        <Show when={target().kind === "pane"}>
+          <ContextMenuItem onClick={() => props.onAddNode()}>
+            <Plus /> Add node
+            <ContextMenuShortcut>Ctrl+K</ContextMenuShortcut>
+          </ContextMenuItem>
+        </Show>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
