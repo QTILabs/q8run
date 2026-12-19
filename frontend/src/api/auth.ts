@@ -52,20 +52,6 @@ export const authService = {
   session: () =>
     authApi.get("session").json<unknown>().then(assertSessionResponse),
 
-  // Workspace switches reissue the session cookie; the browser adds Origin.
-  switchWorkspace: (workspaceId: string) =>
-    authApi
-      .post("workspace", { json: { workspace_id: workspaceId } })
-      .json<unknown>()
-      .then(assertAuthResponse),
-
-  /** Switches to the workspace owning `flowId`; 404 unless a member. */
-  switchForFlow: (flowId: string) =>
-    authApi
-      .post(`workspace/for-flow/${encodeURIComponent(flowId)}`)
-      .json<unknown>()
-      .then(assertAuthResponse),
-
   workspaces: () =>
     ky
       .get("/api/v1/workspaces", { credentials: "include", timeout: 10000 })

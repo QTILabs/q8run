@@ -99,7 +99,7 @@ async fn unsupported_scheme_returns_sanitized_502() {
     let (status, body) = send_json(
         &app,
         "POST",
-        "/api/v1/mcp/tools",
+        "/api/v1/w/u-mcpuser/mcp/tools",
         &token,
         Some(json!({
             "serverUrl": "ftp://127.0.0.1:1/private-path",
@@ -125,7 +125,7 @@ async fn vault_tokens_are_workspace_scoped_and_raw_tokens_are_not_persisted() {
         send_json(
             &app,
             "POST",
-            "/api/v1/vault",
+            "/api/v1/w/u-mcpb/vault",
             &bob,
             Some(json!({"key": "mcp-shared", "value": "mcp-vault-secret"})),
         )
@@ -137,7 +137,7 @@ async fn vault_tokens_are_workspace_scoped_and_raw_tokens_are_not_persisted() {
     let (status, body) = send_json(
         &app,
         "POST",
-        "/api/v1/mcp/tools",
+        "/api/v1/w/u-mcpa/mcp/tools",
         &alice,
         Some(json!({
             "serverUrl": "ftp://127.0.0.1:1/mcp",
@@ -152,7 +152,7 @@ async fn vault_tokens_are_workspace_scoped_and_raw_tokens_are_not_persisted() {
         send_json(
             &app,
             "POST",
-            "/api/v1/mcp/tools",
+            "/api/v1/w/u-mcpa/mcp/tools",
             &alice,
             Some(json!({
                 "serverUrl": "ftp://127.0.0.1:1/mcp",
@@ -167,7 +167,7 @@ async fn vault_tokens_are_workspace_scoped_and_raw_tokens_are_not_persisted() {
     let (status, flow) = send_json(
         &app,
         "POST",
-        "/api/v1/flows",
+        "/api/v1/w/u-mcpa/flows",
         &alice,
         Some(json!({"name": "MCP credentials"})),
     )
@@ -182,10 +182,10 @@ async fn vault_tokens_are_workspace_scoped_and_raw_tokens_are_not_persisted() {
         send_json(
             &app,
             "PUT",
-            &format!("/api/v1/flows/{flow_id}"),
+            &format!("/api/v1/w/u-mcpa/flows/{flow_id}"),
             &alice,
             Some(json!({
-                "expected_revision": 1,
+                "expected_version": 1,
                 "canvas_nodes": [raw_node],
                 "canvas_edges": []
             })),
@@ -198,7 +198,7 @@ async fn vault_tokens_are_workspace_scoped_and_raw_tokens_are_not_persisted() {
         send_json(
             &app,
             "POST",
-            "/api/v1/flows/import",
+            "/api/v1/w/u-mcpa/flows/import",
             &alice,
             Some(json!({
                 "flow": {

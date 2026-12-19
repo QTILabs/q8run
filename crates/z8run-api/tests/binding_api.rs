@@ -24,7 +24,7 @@ use z8run_storage::credential_vault::SqliteCredentialVault;
 use z8run_storage::sqlite::SqliteStorage;
 
 const JWT_SECRET: &str = "binding-api-test-jwt-secret";
-const BINDINGS: &str = "/api/v1/integrations/connectors/sample/bindings";
+const BINDINGS: &str = "/api/v1/w/u-alice/integrations/connectors/sample/bindings";
 
 async fn test_app() -> (Router, sqlx::SqlitePool, Arc<AppState>) {
     for var in [
@@ -178,16 +178,21 @@ fn hook_nodes() -> Vec<Value> {
 
 async fn create_flow(c: &Client, token: &str, nodes: Vec<Value>) -> String {
     let (status, body) = c
-        .send("POST", "/api/v1/flows", token, Some(json!({"name": "f"})))
+        .send(
+            "POST",
+            "/api/v1/w/u-alice/flows",
+            token,
+            Some(json!({"name": "f"})),
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let id = body["id"].as_str().unwrap().to_string();
     let (status, body) = c
         .send(
             "PUT",
-            &format!("/api/v1/flows/{id}"),
+            &format!("/api/v1/w/u-alice/flows/{id}"),
             token,
-            Some(json!({"expected_revision": 1, "canvas_nodes": nodes, "canvas_edges": []})),
+            Some(json!({"expected_version": 1, "canvas_nodes": nodes, "canvas_edges": []})),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -196,7 +201,12 @@ async fn create_flow(c: &Client, token: &str, nodes: Vec<Value>) -> String {
 
 async fn deploy(c: &Client, token: &str, flow: &str) -> String {
     let (status, body) = c
-        .send("POST", &format!("/api/v1/flows/{flow}/start"), token, None)
+        .send(
+            "POST",
+            &format!("/api/v1/w/u-alice/flows/{flow}/start"),
+            token,
+            None,
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "deployed");
@@ -306,7 +316,7 @@ async fn integration_binding_api() {
     let (status, _) = c
         .send(
             "POST",
-            "/api/v1/integrations/connectors/unknown/bindings",
+            "/api/v1/w/u-alice/integrations/connectors/unknown/bindings",
             &alice,
             Some(bind_body("t-unknown", "source-1", &flow, &r1)),
         )
@@ -678,7 +688,7 @@ async fn integration_binding_api() {
         "{completed:?}"
     );
     assert_eq!(completed.revision_id, Uuid::parse_str(&r1).unwrap());
-    let run_status_path = format!("/api/v1/integrations/runs/{run_id}");
+    let run_status_path = format!("/api/v1/w/u-alice/integrations/runs/{run_id}");
     let (status, body) = c.send("GET", &run_status_path, &alice, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["status"], "completed");
@@ -818,70 +828,29 @@ async fn integration_binding_api() {
     assert_eq!(again.as_deref(), Some("no-store"));
 
     // Owner-only: a developer member gets 403 on every provisioning route.
-    let (_, _, alice_session, _) = send_full(&app, "GET", "/auth/me", &alice, None).await;
-    let alice_ws = alice_session["active_workspace_id"].as_str().unwrap();
     let (status, _) = c
         .send(
             "POST",
-            &format!("/api/v1/workspaces/{alice_ws}/members"),
+            "/api/v1/w/u-alice/members",
             &alice,
             Some(json!({"email": "bob@example.com", "role": "developer"})),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    let req = Request::builder()
-        .method("POST")
-        .uri("/auth/workspace")
-        .header("content-type", "application/json")
-        .header("authorization", format!("Bearer {bob}"))
-        .body(Body::from(json!({"workspace_id": alice_ws}).to_string()))
-        .unwrap();
-    let res = app.clone().oneshot(req).await.unwrap();
-    let bob_developer = res
-        .headers()
-        .get("set-cookie")
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .split(';')
-        .next()
-        .unwrap()
-        .strip_prefix("z8_session=")
-        .unwrap()
-        .to_string();
+    let bob_developer = bob.clone();
     let (status, body) = c.send("GET", &run_status_path, &bob_developer, None).await;
     assert_eq!(status, StatusCode::OK, "workspace member status: {body}");
     assert_eq!(body["status"], "completed");
     let (status, _) = c
         .send(
             "POST",
-            &format!("/api/v1/workspaces/{alice_ws}/members"),
+            "/api/v1/w/u-alice/members",
             &alice,
             Some(json!({"email": "eve@example.com", "role": "viewer"})),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    let req = Request::builder()
-        .method("POST")
-        .uri("/auth/workspace")
-        .header("content-type", "application/json")
-        .header("authorization", format!("Bearer {eve}"))
-        .body(Body::from(json!({"workspace_id": alice_ws}).to_string()))
-        .unwrap();
-    let res = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    let eve_viewer = res
-        .headers()
-        .get("set-cookie")
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .split(';')
-        .next()
-        .unwrap()
-        .strip_prefix("z8_session=")
-        .unwrap()
-        .to_string();
+    let eve_viewer = eve.clone();
     let (status, body) = c.send("GET", &run_status_path, &eve_viewer, None).await;
     assert_eq!(status, StatusCode::OK, "viewer status: {body}");
     assert_eq!(body["status"], "completed");
@@ -904,14 +873,14 @@ async fn integration_binding_api() {
     let (status, ordinary) = c
         .send(
             "POST",
-            "/api/v1/vault",
+            "/api/v1/w/u-alice/vault",
             &alice,
             Some(json!({"key": "ordinary", "value": "plain"})),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{ordinary}");
     for token in [&alice, &bob_developer] {
-        let (status, list) = c.send("GET", "/api/v1/vault", token, None).await;
+        let (status, list) = c.send("GET", "/api/v1/w/u-alice/vault", token, None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(list["keys"], json!(["ordinary"]));
         for key in [format!(
@@ -919,11 +888,11 @@ async fn integration_binding_api() {
         )] {
             let encoded = key.replace('/', "%2F");
             for (method, uri, body) in [
-                ("GET", format!("/api/v1/vault/{encoded}"), None),
-                ("DELETE", format!("/api/v1/vault/{encoded}"), None),
+                ("GET", format!("/api/v1/w/u-alice/vault/{encoded}"), None),
+                ("DELETE", format!("/api/v1/w/u-alice/vault/{encoded}"), None),
                 (
                     "POST",
-                    "/api/v1/vault".to_string(),
+                    "/api/v1/w/u-alice/vault".to_string(),
                     Some(json!({"key": key, "value": "overwrite"})),
                 ),
             ] {
@@ -943,7 +912,7 @@ async fn integration_binding_api() {
     let (status, body) = c
         .send(
             "POST",
-            &format!("/api/v1/flows/{leaky}/start"),
+            &format!("/api/v1/w/u-alice/flows/{leaky}/start"),
             &alice,
             None,
         )
@@ -953,7 +922,12 @@ async fn integration_binding_api() {
 
     // An active bound flow cannot be deleted; r1 survives the attempt.
     let (status, _) = c
-        .send("DELETE", &format!("/api/v1/flows/{flow}"), &alice, None)
+        .send(
+            "DELETE",
+            &format!("/api/v1/w/u-alice/flows/{flow}"),
+            &alice,
+            None,
+        )
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (revisions,): (i64,) =

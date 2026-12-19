@@ -3,7 +3,7 @@
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        State,
+        Query, State,
     },
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
@@ -23,6 +23,12 @@ use z8run_core::engine::EngineEvent;
 
 /// WebSocket subprotocol used to carry the auth token.
 pub const AUTH_PROTOCOL: &str = "z8.jwt";
+
+/// Query of the engine socket: the workspace to bind the connection to.
+#[derive(serde::Deserialize)]
+struct WsQuery {
+    workspace: Option<String>,
+}
 
 /// Mounts the WebSocket routes.
 pub fn ws_routes() -> Router<Arc<AppState>> {
@@ -50,10 +56,13 @@ fn token_from_protocols(headers: &HeaderMap) -> Option<String> {
 /// JWT is taken from the HttpOnly `z8_session` cookie (browsers, sent
 /// automatically on a same-origin handshake) or, as a fallback, the
 /// `Sec-WebSocket-Protocol` header (non-browser clients using a bearer token).
-/// Unauthenticated clients get `401` instead of the engine event stream.
+/// Unauthenticated clients get `401` instead of the engine event stream. The
+/// workspace is named by the required `?workspace={slug}`: `400` when absent,
+/// `404` when unknown or the user is not a member.
 async fn ws_handler(
     ws: WebSocketUpgrade,
     headers: HeaderMap,
+    Query(query): Query<WsQuery>,
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
     let subprotocol_token = token_from_protocols(&headers);
@@ -79,7 +88,7 @@ async fn ws_handler(
     };
 
     // Same checks as the REST middlewares: the user must still exist and be a
-    // live member of the token's workspace.
+    // live member of the named workspace.
     let user = match state.user_storage.get_user_by_id(claims.sub).await {
         Ok(user) => user,
         Err(z8run_storage::StorageError::UserNotFound(_)) => {
@@ -87,23 +96,15 @@ async fn ws_handler(
         }
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
-    match state
-        .workspaces
-        .get_workspace_role(claims.workspace_id, claims.sub)
-        .await
-    {
-        Ok(Some(_)) => {}
-        Ok(None) => {
-            return (
-                StatusCode::FORBIDDEN,
-                "Not a member of the active workspace",
-            )
-                .into_response();
-        }
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
+    let Some(slug) = query.workspace.as_deref() else {
+        return (StatusCode::BAD_REQUEST, "Missing workspace query parameter").into_response();
+    };
+    let workspace_id = match crate::workspace::resolve_member(&state, slug, claims.sub).await {
+        Ok(ctx) => ctx.workspace_id,
+        Err(error) => return error.into_response(),
+    };
 
-    let (user_id, workspace_id, username) = (claims.sub, claims.workspace_id, user.username);
+    let (user_id, username) = (claims.sub, user.username);
     // When the client authenticated via subprotocol, echo it back so the
     // handshake completes; cookie-authenticated clients need no subprotocol.
     if subprotocol_token.is_some() {

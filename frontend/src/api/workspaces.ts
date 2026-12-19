@@ -1,4 +1,4 @@
-import { api } from "@/api/client";
+import { api, workspacePath } from "@/api/client";
 import {
   type CreatedInvite,
   CreatedInviteSchema,
@@ -33,60 +33,60 @@ export interface CreateInviteInput {
 }
 
 export const workspacesApi = {
-  listGroupMappings: (workspaceId: string): Promise<GroupMapping[]> =>
+  listGroupMappings: (slug: string): Promise<GroupMapping[]> =>
     api
-      .get(`workspaces/${workspaceId}/group-mappings`)
+      .get(workspacePath(slug, "group-mappings"))
       .json<unknown>()
       .then((v) => GroupMappingListSchema.parse(v).mappings),
 
   createGroupMapping: (
-    workspaceId: string,
+    slug: string,
     oidcGroup: string,
     role: GrantableRole,
   ): Promise<GroupMapping> =>
     api
-      .post(`workspaces/${workspaceId}/group-mappings`, {
+      .post(workspacePath(slug, "group-mappings"), {
         json: { oidc_group: oidcGroup, role },
       })
       .json<unknown>()
       .then((v) => GroupMappingSchema.parse(v)),
 
-  deleteGroupMapping: (workspaceId: string, mappingId: string) =>
+  deleteGroupMapping: (slug: string, mappingId: string) =>
     api
-      .delete(`workspaces/${workspaceId}/group-mappings/${mappingId}`)
+      .delete(workspacePath(slug, `group-mappings/${mappingId}`))
       .json<unknown>(),
 
-  listMembers: (workspaceId: string): Promise<WorkspaceMember[]> =>
+  listMembers: (slug: string): Promise<WorkspaceMember[]> =>
     api
-      .get(`workspaces/${workspaceId}/members`)
+      .get(workspacePath(slug, "members"))
       .json<unknown>()
       .then((v) => WorkspaceMemberListSchema.parse(v).members),
 
-  addMember: (workspaceId: string, email: string, role: GrantableRole) =>
+  addMember: (slug: string, email: string, role: GrantableRole) =>
     api
-      .post(`workspaces/${workspaceId}/members`, { json: { email, role } })
+      .post(workspacePath(slug, "members"), { json: { email, role } })
       .json<unknown>(),
 
-  removeMember: (workspaceId: string, userId: string) =>
-    api.delete(`workspaces/${workspaceId}/members/${userId}`).json<unknown>(),
+  removeMember: (slug: string, userId: string) =>
+    api.delete(workspacePath(slug, `members/${userId}`)).json<unknown>(),
 
-  listInvites: (workspaceId: string): Promise<Invite[]> =>
+  listInvites: (slug: string): Promise<Invite[]> =>
     api
-      .get(`workspaces/${workspaceId}/invites`)
+      .get(workspacePath(slug, "invites"))
       .json<unknown>()
       .then((v) => InviteListSchema.parse(v).invites),
 
   createInvite: (
-    workspaceId: string,
+    slug: string,
     input: CreateInviteInput,
   ): Promise<CreatedInvite> =>
     api
-      .post(`workspaces/${workspaceId}/invites`, { json: input })
+      .post(workspacePath(slug, "invites"), { json: input })
       .json<unknown>()
       .then((v) => CreatedInviteSchema.parse(v)),
 
-  revokeInvite: (workspaceId: string, inviteId: string) =>
-    api.delete(`workspaces/${workspaceId}/invites/${inviteId}`).json<unknown>(),
+  revokeInvite: (slug: string, inviteId: string) =>
+    api.delete(workspacePath(slug, `invites/${inviteId}`)).json<unknown>(),
 
   previewInvite: (token: string): Promise<InvitePreview> =>
     api

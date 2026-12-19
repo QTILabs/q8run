@@ -1,8 +1,6 @@
 import { type UserInfo, type Workspace, authService } from "@/api/auth";
-import {
-  setActiveWorkspaceHeader,
-  setWorkspaceMismatchHandler,
-} from "@/api/client";
+import { setActiveWorkspaceSlug } from "@/api/client";
+import { flowsApi } from "@/api/flows";
 import { reconnectEngineSocket } from "@/hooks/useEngineSocket";
 import { extractErrorMessage } from "@/lib/extractError";
 import { useFlowListStore } from "@/stores/flowListStore";
@@ -12,11 +10,13 @@ import { create } from "zustand";
 interface AuthState {
   user: UserInfo | null;
   workspaces: Workspace[];
+  /** Workspace the UI works in. Client-side only: every request names it in
+   *  its URL and the server re-checks membership each time. */
+  activeWorkspaceSlug: string | null;
   loading: boolean;
   error: string | null;
-  /** True once the initial session check (/auth/me) has completed. */
+  /** True once the initial session check (/auth/session) has completed. */
   initialized: boolean;
-  switching: boolean;
 
   login: (email: string, password: string) => Promise<void>;
   register: (
@@ -26,44 +26,89 @@ interface AuthState {
   ) => Promise<void>;
   logout: () => Promise<void>;
   checkAuth: () => Promise<void>;
-  resync: () => Promise<void>;
   clearError: () => void;
   loadWorkspaces: () => Promise<void>;
-  /** Switch the session's workspace, then drop all workspace-bound state. */
-  switchWorkspace: (workspaceId: string) => Promise<void>;
-  /** Switch to the workspace owning `flowId`. Resolves true if the active
-   *  workspace changed; rejects (404) when the user is not a member. */
+  /** Work in another workspace, then drop all workspace-bound state. */
+  switchWorkspace: (slug: string) => void;
+  /** Switch to the member workspace that holds `flowId`. Resolves true when
+   *  the active workspace changed, false when no other workspace has it. */
   switchForFlow: (flowId: string) => Promise<boolean>;
 }
 
+export const selectActiveWorkspace = (
+  s: Pick<AuthState, "workspaces" | "activeWorkspaceSlug">,
+): Workspace | undefined =>
+  s.workspaces.find((w) => w.slug === s.activeWorkspaceSlug);
+
+/** Live role in the active workspace; null when there is none. */
+export const selectActiveRole = (
+  s: Pick<AuthState, "workspaces" | "activeWorkspaceSlug">,
+) => selectActiveWorkspace(s)?.role ?? null;
+
+const STORED_SLUG_KEY = "z8.activeWorkspace";
+
+/** Per-tab memory of the chosen workspace, so a reload stays in it. */
+function storedSlug(): string | null {
+  try {
+    return sessionStorage.getItem(STORED_SLUG_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function rememberSlug(slug: string | null) {
+  try {
+    if (slug) sessionStorage.setItem(STORED_SLUG_KEY, slug);
+    else sessionStorage.removeItem(STORED_SLUG_KEY);
+  } catch {
+    // Storage may be unavailable (private mode); the default still works.
+  }
+}
+
 /** Flow/vault/socket state belongs to one workspace: clear it so pages
- *  refetch under the new session. */
+ *  refetch under the new one. */
 function resetWorkspaceState() {
   useFlowStore.getState().clear();
   useFlowListStore.getState().reset();
   reconnectEngineSocket();
 }
 
+/** Workspace to start in: the remembered one while still a member, else the
+ *  server's default (the personal workspace). */
+function initialSlug(user: UserInfo | null): string | null {
+  const remembered = storedSlug();
+  if (remembered && user?.workspaces.some((w) => w.slug === remembered)) {
+    return remembered;
+  }
+  return user?.default_workspace_slug ?? null;
+}
+
 function applyUser(user: UserInfo | null) {
-  setActiveWorkspaceHeader(user?.active_workspace_id ?? null);
+  const slug = initialSlug(user);
+  setActiveWorkspaceSlug(slug);
+  rememberSlug(slug);
+  return {
+    user,
+    workspaces: user?.workspaces ?? [],
+    activeWorkspaceSlug: slug,
+  };
 }
 
 // The session lives in an HttpOnly cookie set by the server (SEC-009); the
-// token is never stored in JS. Auth state is derived from /auth/me instead.
+// token is never stored in JS. Auth state is derived from /auth/session.
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   workspaces: [],
+  activeWorkspaceSlug: null,
   loading: false,
   error: null,
   initialized: false,
-  switching: false,
 
   login: async (email, password) => {
     set({ loading: true, error: null });
     try {
       const res = await authService.login(email, password);
-      applyUser(res.user);
-      set({ user: res.user, loading: false, initialized: true });
+      set({ ...applyUser(res.user), loading: false, initialized: true });
     } catch (err: unknown) {
       const msg = await extractErrorMessage(err, "Login failed");
       set({ error: msg, loading: false });
@@ -74,8 +119,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ loading: true, error: null });
     try {
       const res = await authService.register(email, username, password);
-      applyUser(res.user);
-      set({ user: res.user, loading: false, initialized: true });
+      set({ ...applyUser(res.user), loading: false, initialized: true });
     } catch (err: unknown) {
       const msg = await extractErrorMessage(err, "Registration failed");
       set({ error: msg, loading: false });
@@ -88,27 +132,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } catch {
       // Clear local state even if the network call fails.
     }
-    applyUser(null);
-    set({ user: null, workspaces: [] });
+    set(applyUser(null));
   },
 
   checkAuth: async () => {
     try {
       // Missing/invalid sessions return { user: null }; deleted users return 401.
       const { user } = await authService.session();
-      applyUser(user);
-      set({ user, initialized: true });
+      set({ ...applyUser(user), initialized: true });
     } catch {
       // A deleted user or failed session probe clears local auth state.
-      applyUser(null);
-      set({ user: null, initialized: true });
+      set({ ...applyUser(null), initialized: true });
     }
-  },
-
-  resync: async () => {
-    resetWorkspaceState();
-    await get().checkAuth();
-    await get().loadWorkspaces();
   },
 
   clearError: () => set({ error: null }),
@@ -116,44 +151,40 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   loadWorkspaces: async () => {
     try {
       const { workspaces } = await authService.workspaces();
-      set({ workspaces });
+      const active = get().activeWorkspaceSlug;
+      set({
+        workspaces,
+        // A removed membership must not leave the UI pointing at it.
+        activeWorkspaceSlug: workspaces.some((w) => w.slug === active)
+          ? active
+          : (workspaces[0]?.slug ?? null),
+      });
+      const next = get().activeWorkspaceSlug;
+      setActiveWorkspaceSlug(next);
+      rememberSlug(next);
     } catch {
       set({ workspaces: [] });
     }
   },
 
-  switchWorkspace: async (workspaceId) => {
-    if (get().switching) return;
-    set({ switching: true });
-    try {
-      const res = await authService.switchWorkspace(workspaceId);
-      resetWorkspaceState();
-      set({ user: res.user });
-      applyUser(res.user);
-      channel?.postMessage("session-changed");
-      await get().loadWorkspaces();
-    } finally {
-      set({ switching: false });
-    }
+  switchWorkspace: (slug) => {
+    if (slug === get().activeWorkspaceSlug) return;
+    if (!get().workspaces.some((w) => w.slug === slug)) return;
+    setActiveWorkspaceSlug(slug);
+    rememberSlug(slug);
+    set({ activeWorkspaceSlug: slug });
+    resetWorkspaceState();
   },
 
   switchForFlow: async (flowId) => {
-    const before = get().user?.active_workspace_id;
-    const res = await authService.switchForFlow(flowId);
-    if (res.user.active_workspace_id === before) return false;
-    resetWorkspaceState();
-    set({ user: res.user });
-    applyUser(res.user);
-    channel?.postMessage("session-changed");
-    return true;
+    const { workspaces, activeWorkspaceSlug } = get();
+    for (const w of workspaces) {
+      if (w.slug === activeWorkspaceSlug) continue;
+      if (await flowsApi.existsIn(w.slug, flowId)) {
+        get().switchWorkspace(w.slug);
+        return true;
+      }
+    }
+    return false;
   },
 }));
-
-const channel =
-  typeof BroadcastChannel === "undefined"
-    ? null
-    : new BroadcastChannel("z8-auth");
-if (channel) {
-  channel.onmessage = () => void useAuthStore.getState().resync();
-}
-setWorkspaceMismatchHandler(() => void useAuthStore.getState().resync());

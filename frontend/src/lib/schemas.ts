@@ -18,15 +18,24 @@ export const WorkspaceRoleSchema = z.enum([
 ]);
 export type WorkspaceRole = z.infer<typeof WorkspaceRoleSchema>;
 
+export const WorkspaceSchema = z.looseObject({
+  id: z.string(),
+  name: z.string(),
+  /** URL label: `/api/v1/w/{slug}/...`. */
+  slug: z.string(),
+  role: WorkspaceRoleSchema,
+});
+export type Workspace = z.infer<typeof WorkspaceSchema>;
+
 export const UserInfoSchema = z.looseObject({
   id: z.string(),
   email: z.string(),
   username: z.string(),
   roles: z.array(z.string()),
-  /** Signed workspace of the session. */
-  active_workspace_id: z.string(),
-  /** Live role in the active workspace; null once membership was removed. */
-  workspace_role: WorkspaceRoleSchema.nullable(),
+  /** Workspaces the user belongs to. The session selects none of them. */
+  workspaces: z.array(WorkspaceSchema),
+  /** Slug the UI opens first (the personal workspace); null with no membership. */
+  default_workspace_slug: z.string().nullable(),
 });
 export type UserInfo = z.infer<typeof UserInfoSchema>;
 
@@ -48,13 +57,6 @@ export const SessionResponseSchema = z.looseObject({
   user: UserInfoSchema.nullable(),
 });
 export type SessionResponse = z.infer<typeof SessionResponseSchema>;
-
-export const WorkspaceSchema = z.looseObject({
-  id: z.string(),
-  name: z.string(),
-  role: WorkspaceRoleSchema,
-});
-export type Workspace = z.infer<typeof WorkspaceSchema>;
 
 export const WorkspaceListResponseSchema = z.looseObject({
   workspaces: z.array(WorkspaceSchema),
@@ -123,6 +125,7 @@ export type InvitePreview = z.infer<typeof InvitePreviewSchema>;
 
 export const InviteAcceptSchema = z.looseObject({
   workspace_id: z.string(),
+  workspace_slug: z.string(),
   role: GrantableRoleSchema,
 });
 

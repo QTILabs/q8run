@@ -193,7 +193,7 @@ async fn receive_event(
 async fn get_run_status(
     State(state): State<Arc<AppState>>,
     axum::Extension(context): axum::Extension<WorkspaceContext>,
-    Path(run_id): Path<Uuid>,
+    Path((_, run_id)): Path<(String, Uuid)>,
 ) -> Result<Json<IntegrationRunStatus>, ApiError> {
     let status = state
         .storage

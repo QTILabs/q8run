@@ -2280,7 +2280,7 @@ function SmartConfigField({
           className={`${inputClass} font-mono`}
         />
         <div className="text-[9px] text-slate-500">
-          Sub-path after /hook/&#123;flow_id&#125;/
+          Sub-path after /hook/&#123;workspace_slug&#125;/&#123;flow_id&#125;/
         </div>
       </div>
     );

@@ -426,11 +426,22 @@ async fn register(app: &Router, username: &str) -> (String, Uuid) {
     (token, user_id)
 }
 
+/// The session user's personal workspace slug.
+async fn slug_of(app: &Router, token: &str) -> String {
+    let (status, body) = send(app, "GET", "/auth/session", Some(token), None).await;
+    assert_eq!(status, StatusCode::OK, "session: {body}");
+    body["user"]["default_workspace_slug"]
+        .as_str()
+        .expect("default workspace slug")
+        .to_string()
+}
+
 async fn create_empty_flow(app: &Router, token: &str, name: &str) -> String {
+    let slug = slug_of(app, token).await;
     let (status, body) = send(
         app,
         "POST",
-        "/api/v1/flows",
+        &format!("/api/v1/w/{slug}/flows"),
         Some(token),
         Some(json!({"name": name})),
     )
@@ -440,10 +451,11 @@ async fn create_empty_flow(app: &Router, token: &str, name: &str) -> String {
 }
 
 async fn save_flow(app: &Router, token: &str, flow_id: &str, nodes: Vec<Value>, edges: Vec<Value>) {
+    let slug = slug_of(app, token).await;
     let (status, current) = send(
         app,
         "GET",
-        &format!("/api/v1/flows/{flow_id}"),
+        &format!("/api/v1/w/{slug}/flows/{flow_id}"),
         Some(token),
         None,
     )
@@ -452,10 +464,10 @@ async fn save_flow(app: &Router, token: &str, flow_id: &str, nodes: Vec<Value>, 
     let (status, saved) = send(
         app,
         "PUT",
-        &format!("/api/v1/flows/{flow_id}"),
+        &format!("/api/v1/w/{slug}/flows/{flow_id}"),
         Some(token),
         Some(json!({
-            "expected_revision": current["revision"],
+            "expected_version": current["revision"],
             "canvas_nodes": nodes,
             "canvas_edges": edges
         })),
@@ -658,7 +670,7 @@ async fn post_hook(
     let signature = hook_signature(secret, timestamp, nonce, body);
     let request = Request::builder()
         .method("POST")
-        .uri(format!("/hook/{flow_id}{path}"))
+        .uri(format!("/hook/u-blueprint-owner/{flow_id}{path}"))
         .header(header::CONTENT_TYPE, "application/json")
         .header("x-z8-timestamp", timestamp)
         .header("x-z8-nonce", nonce)
@@ -928,7 +940,7 @@ async fn blueprint_pipeline_deduplicates_restarts_and_resolves_signed_approval()
     let (status, deployment) = send(
         &app_a,
         "POST",
-        &format!("/api/v1/flows/{flow_id}/start"),
+        &format!("/api/v1/w/u-blueprint-owner/flows/{flow_id}/start"),
         Some(&owner_token),
         None,
     )
@@ -941,7 +953,7 @@ async fn blueprint_pipeline_deduplicates_restarts_and_resolves_signed_approval()
     let (status, binding) = send(
         &app_a,
         "POST",
-        "/api/v1/integrations/connectors/blueprint/bindings",
+        "/api/v1/w/u-blueprint-owner/integrations/connectors/blueprint/bindings",
         Some(&owner_token),
         Some(json!({
             "external_account_id":"blueprint-account",
@@ -1058,7 +1070,7 @@ async fn blueprint_pipeline_deduplicates_restarts_and_resolves_signed_approval()
             let (status, run) = send(
                 &app_a,
                 "GET",
-                &format!("/api/v1/integrations/runs/{integration_run_id}"),
+                &format!("/api/v1/w/u-blueprint-owner/integrations/runs/{integration_run_id}"),
                 Some(&owner_token),
                 None,
             )
@@ -1272,7 +1284,7 @@ async fn blueprint_pipeline_deduplicates_restarts_and_resolves_signed_approval()
     let (status, _) = send(
         &app_c,
         "POST",
-        &format!("/api/v1/flows/{reviewer_flow}/start"),
+        &format!("/api/v1/w/u-blueprint-reviewer/flows/{reviewer_flow}/start"),
         Some(&reviewer_token),
         None,
     )
@@ -1306,7 +1318,7 @@ async fn blueprint_pipeline_deduplicates_restarts_and_resolves_signed_approval()
         send(
             &app_c,
             "GET",
-            &format!("/api/v1/flows/{flow_id}"),
+            &format!("/api/v1/w/u-blueprint-reviewer/flows/{flow_id}"),
             Some(&reviewer_token),
             None,
         )

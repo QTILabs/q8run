@@ -123,7 +123,7 @@ async fn openapi_spec_library() {
     let (bob, _) = register(&app, "bob").await;
 
     // Alice's team workspace: bob is a viewer.
-    let (_, team, _) = send(
+    send(
         &app,
         "POST",
         "/api/v1/workspaces",
@@ -131,41 +131,23 @@ async fn openapi_spec_library() {
         Some(json!({"name": "team"})),
     )
     .await;
-    let team_id = team["id"].as_str().unwrap().to_string();
     let (status, ..) = send(
         &app,
         "POST",
-        &format!("/api/v1/workspaces/{team_id}/members"),
+        "/api/v1/w/team/members",
         &alice,
         Some(json!({"email": "bob@example.com", "role": "viewer"})),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (_, _, cookie) = send(
-        &app,
-        "POST",
-        "/auth/workspace",
-        &alice,
-        Some(json!({"workspace_id": team_id})),
-    )
-    .await;
-    let alice_t = cookie.unwrap();
-    let (_, _, cookie) = send(
-        &app,
-        "POST",
-        "/auth/workspace",
-        &bob,
-        Some(json!({"workspace_id": team_id})),
-    )
-    .await;
-    let bob_t = cookie.unwrap();
+    let (alice_t, bob_t) = (alice.clone(), bob.clone());
 
     // Viewer cannot create; developer/owner can.
     let body = json!({"name": "  pets  ", "spec": spec()});
     let (status, ..) = send(
         &app,
         "POST",
-        "/api/v1/openapi-specs",
+        "/api/v1/w/team/openapi-specs",
         &bob_t,
         Some(body.clone()),
     )
@@ -174,7 +156,7 @@ async fn openapi_spec_library() {
     let (status, created, _) = send(
         &app,
         "POST",
-        "/api/v1/openapi-specs",
+        "/api/v1/w/team/openapi-specs",
         &alice_t,
         Some(body.clone()),
     )
@@ -186,12 +168,19 @@ async fn openapi_spec_library() {
     let id = created["id"].as_str().unwrap().to_string();
 
     // Duplicate name, bad name, bad spec.
-    let (status, ..) = send(&app, "POST", "/api/v1/openapi-specs", &alice_t, Some(body)).await;
+    let (status, ..) = send(
+        &app,
+        "POST",
+        "/api/v1/w/team/openapi-specs",
+        &alice_t,
+        Some(body),
+    )
+    .await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (status, ..) = send(
         &app,
         "POST",
-        "/api/v1/openapi-specs",
+        "/api/v1/w/team/openapi-specs",
         &alice_t,
         Some(json!({"name": " ", "spec": spec()})),
     )
@@ -200,7 +189,7 @@ async fn openapi_spec_library() {
     let (status, ..) = send(
         &app,
         "POST",
-        "/api/v1/openapi-specs",
+        "/api/v1/w/team/openapi-specs",
         &alice_t,
         Some(json!({"name": "old", "spec": {"swagger": "2.0"}})),
     )
@@ -208,13 +197,13 @@ async fn openapi_spec_library() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     // Viewer reads; operations carry camelCase fields.
-    let (status, list, _) = send(&app, "GET", "/api/v1/openapi-specs", &bob_t, None).await;
+    let (status, list, _) = send(&app, "GET", "/api/v1/w/team/openapi-specs", &bob_t, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list["specs"].as_array().unwrap().len(), 1);
     let (status, ops, _) = send(
         &app,
         "GET",
-        &format!("/api/v1/openapi-specs/{id}/operations"),
+        &format!("/api/v1/w/team/openapi-specs/{id}/operations"),
         &bob_t,
         None,
     )
@@ -228,7 +217,7 @@ async fn openapi_spec_library() {
     let (status, ..) = send(
         &app,
         "GET",
-        &format!("/api/v1/openapi-specs/{id}/operations"),
+        &format!("/api/v1/w/u-bob/openapi-specs/{id}/operations"),
         &bob,
         None,
     )
@@ -237,7 +226,7 @@ async fn openapi_spec_library() {
     let (status, ..) = send(
         &app,
         "DELETE",
-        &format!("/api/v1/openapi-specs/{id}"),
+        &format!("/api/v1/w/u-bob/openapi-specs/{id}"),
         &bob,
         None,
     )
@@ -248,7 +237,7 @@ async fn openapi_spec_library() {
     let (status, ..) = send(
         &app,
         "DELETE",
-        &format!("/api/v1/openapi-specs/{id}"),
+        &format!("/api/v1/w/team/openapi-specs/{id}"),
         &bob_t,
         None,
     )
@@ -257,13 +246,13 @@ async fn openapi_spec_library() {
     let (status, ..) = send(
         &app,
         "DELETE",
-        &format!("/api/v1/openapi-specs/{id}"),
+        &format!("/api/v1/w/team/openapi-specs/{id}"),
         &alice_t,
         None,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (_, list, _) = send(&app, "GET", "/api/v1/openapi-specs", &alice_t, None).await;
+    let (_, list, _) = send(&app, "GET", "/api/v1/w/team/openapi-specs", &alice_t, None).await;
     assert!(list["specs"].as_array().unwrap().is_empty());
 }
 
@@ -274,14 +263,14 @@ async fn openapi_node_rejects_raw_auth_token() {
     let (_, flow, _) = send(
         &app,
         "POST",
-        "/api/v1/flows",
+        "/api/v1/w/u-alice/flows",
         &alice,
         Some(json!({"name": "f"})),
     )
     .await;
-    let uri = format!("/api/v1/flows/{}", flow["id"].as_str().unwrap());
+    let uri = format!("/api/v1/w/u-alice/flows/{}", flow["id"].as_str().unwrap());
     let save = |token: &str| {
-        json!({"expected_revision": 1, "canvas_nodes": [{"id": "n", "data": {
+        json!({"expected_version": 1, "canvas_nodes": [{"id": "n", "data": {
             "type": "openapi", "config": {"auth": {"type": "bearer", "token": token}}}}],
             "canvas_edges": []})
     };
@@ -302,7 +291,7 @@ async fn openapi_spec_over_2_mib_is_rejected() {
     let (status, ..) = send(
         &app,
         "POST",
-        "/api/v1/openapi-specs",
+        "/api/v1/w/u-alice/openapi-specs",
         &alice,
         Some(json!({"name": "big", "spec": spec})),
     )

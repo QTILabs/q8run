@@ -547,7 +547,7 @@ async fn workspace_repository_scopes_flows_hooks_vault_and_members() {
     assert_eq!(history.iter().map(|h| h.id).collect::<Vec<_>>(), vec![run]);
 
     // A shared-workspace hook resolves to its actual workspace.
-    let team = pg.create_workspace(alice, "team").await.unwrap();
+    let team = pg.create_workspace(alice, "team", None).await.unwrap();
     let shared = Flow::new("shared");
     pg.save_flow_in_workspace(team.id, &shared, Some(alice))
         .await
@@ -726,11 +726,55 @@ async fn workspace_repository_registration_and_oidc_are_atomic() {
     ));
 }
 #[tokio::test]
+async fn workspace_slugs_are_derived_unique_and_resolvable() {
+    let pg = pg_or_skip!();
+    let alice = owner(&pg).await;
+    let personal = personal_workspace_id(alice);
+    let slug = pg.workspace_slug(personal).await.unwrap().unwrap();
+    assert!(slug.starts_with("u-u"), "{slug}");
+    assert_eq!(
+        pg.workspace_id_by_slug(&slug).await.unwrap(),
+        Some(personal)
+    );
+    assert_eq!(
+        pg.workspace_id_by_slug("no-such-workspace-slug")
+            .await
+            .unwrap(),
+        None
+    );
+
+    let name = format!("Slug Team {}", Uuid::now_v7().simple());
+    let team = pg.create_workspace(alice, &name, None).await.unwrap();
+    assert_eq!(
+        pg.workspace_id_by_slug(&team.slug).await.unwrap(),
+        Some(team.id)
+    );
+    let twin = pg.create_workspace(alice, &name, None).await.unwrap();
+    assert_ne!(twin.slug, team.slug);
+    assert!(twin.slug.starts_with(&team.slug));
+    let custom = format!("custom-{}", Uuid::now_v7().simple());
+    pg.create_workspace(alice, "x", Some(&custom))
+        .await
+        .unwrap();
+    assert!(matches!(
+        pg.create_workspace(alice, "y", Some(&custom)).await,
+        Err(StorageError::Conflict(_))
+    ));
+    let slugs: Vec<_> = pg
+        .list_workspaces_for_user(alice)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|m| m.slug)
+        .collect();
+    assert!(slugs.contains(&team.slug) && slugs.contains(&custom));
+}
+#[tokio::test]
 async fn workspace_repository_concurrent_owner_removal() {
     let pg = pg_or_skip!();
     let (alice, bob) = (owner(&pg).await, owner(&pg).await);
     let team = pg
-        .create_workspace(alice, &format!("team-{}", Uuid::now_v7()))
+        .create_workspace(alice, &format!("team-{}", Uuid::now_v7()), None)
         .await
         .unwrap();
     pg.add_workspace_member(team.id, bob, WorkspaceRole::Owner)
@@ -1080,6 +1124,16 @@ async fn migration_v21_maps_editor_to_developer_under_forced_rls() {
              CREATE POLICY p ON {table} USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on');"
         ));
     }
+    let (user_id, team_id) = (Uuid::now_v7(), Uuid::now_v7());
+    setup.push_str(&format!(
+        "CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL);\
+         CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());\
+         ALTER TABLE workspaces ENABLE ROW LEVEL SECURITY; ALTER TABLE workspaces FORCE ROW LEVEL SECURITY;\
+         CREATE POLICY p ON workspaces USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on');\
+         INSERT INTO users (id, username) VALUES ('{user_id}', 'Zed User');\
+         INSERT INTO workspaces (id, name) VALUES ('{team_id}', 'Team'), ('{}', 'Personal');",
+        personal_workspace_id(user_id)
+    ));
     setup.push_str(
         "INSERT INTO workspace_members (id, workspace_id, user_id, role) VALUES ('1','w','a','owner'), ('2','w','b','editor'), ('3','w','c','viewer');\
          INSERT INTO workspace_group_mappings (id, workspace_id, oidc_group, role) VALUES ('1','w','eng','editor');\
@@ -1119,6 +1173,27 @@ async fn migration_v21_maps_editor_to_developer_under_forced_rls() {
         .execute(&mut *conn)
         .await;
     assert!(admin_ok.is_ok(), "members allow admin");
+    // V22 ran right after V21 under the same forced RLS: every workspace has a slug.
+    let slugs: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, slug FROM workspaces ORDER BY id")
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap();
+    assert!(
+        slugs.contains(&(team_id.to_string(), "team".to_owned())),
+        "{slugs:?}"
+    );
+    assert!(
+        slugs.contains(&(
+            personal_workspace_id(user_id).to_string(),
+            "u-zed-user".to_owned()
+        )),
+        "{slugs:?}"
+    );
+    assert!(sqlx::query("UPDATE workspaces SET slug = 'Bad Slug'")
+        .execute(&mut *conn)
+        .await
+        .is_err());
 
     drop(conn);
     sqlx::raw_sql("DROP SCHEMA v21_roles CASCADE")

@@ -750,7 +750,7 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     type: "text",
     placeholder: "/my-webhook",
     mono: true,
-    hint: "Sub-path after /hook/{flow_id}/",
+    hint: "Sub-path after /hook/{workspace_slug}/{flow_id}/",
   },
   "webhook-trigger:authType": {
     type: "select",

@@ -4,20 +4,20 @@ import {
   workspacesApi,
 } from "@/api/workspaces";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { useAuthStore } from "@/stores/authStore";
+import { selectActiveRole, useAuthStore } from "@/stores/authStore";
 import { HTTPError } from "ky";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 export function MembersSection({
-  workspaceId,
+  slug,
   canManage,
 }: {
-  workspaceId: string;
+  slug: string;
   canManage: boolean;
 }) {
   const selfId = useAuthStore((s) => s.user?.id);
-  const selfRole = useAuthStore((s) => s.user?.workspace_role);
+  const selfRole = useAuthStore(selectActiveRole);
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,20 +44,20 @@ export function MembersSection({
   useEffect(() => {
     let cancelled = false;
     setMembers([]);
-    load(workspaceId, () => cancelled);
+    load(slug, () => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [load, workspaceId]);
+  }, [load, slug]);
 
   const add = async () => {
     if (!email.trim()) return;
     setSaving(true);
     setError(null);
     try {
-      await workspacesApi.addMember(workspaceId, email.trim(), role);
+      await workspacesApi.addMember(slug, email.trim(), role);
       setEmail("");
-      await load(workspaceId, () => false);
+      await load(slug, () => false);
     } catch (e) {
       const status = e instanceof HTTPError ? e.response.status : 0;
       setError(
@@ -76,7 +76,7 @@ export function MembersSection({
     if (!removeTarget) return;
     setSaving(true);
     try {
-      await workspacesApi.removeMember(workspaceId, removeTarget.user_id);
+      await workspacesApi.removeMember(slug, removeTarget.user_id);
       setMembers((prev) =>
         prev.filter((m) => m.user_id !== removeTarget.user_id),
       );

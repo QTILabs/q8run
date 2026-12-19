@@ -5,39 +5,39 @@ import ky from "ky";
 // localStorage token is needed. Both /api and /auth are same-origin (the dev
 // server proxies them), so the SameSite=Lax cookie is sent.
 
-let activeWorkspaceId: string | null = null;
-let workspaceMismatchHandler: (() => void) | null = null;
+let activeWorkspaceSlug: string | null = null;
 
-export function setActiveWorkspaceHeader(id: string | null) {
-  activeWorkspaceId = id;
+/** The workspace workspace-scoped requests are sent to (client-side state). */
+export function setActiveWorkspaceSlug(slug: string | null) {
+  activeWorkspaceSlug = slug;
 }
 
-export function setWorkspaceMismatchHandler(fn: () => void) {
-  workspaceMismatchHandler = fn;
+export function getActiveWorkspaceSlug(): string | null {
+  return activeWorkspaceSlug;
 }
+
+/** `w/{slug}/{path}` for an explicit workspace. The slug is only a label: the
+ *  server still checks the caller's live membership on every request. */
+export function workspacePath(slug: string, path: string): string {
+  return `w/${encodeURIComponent(slug)}/${path}`;
+}
+
+/** `w/{slug}/{path}` for the active workspace. */
+export function inWorkspace(path: string): string {
+  if (!activeWorkspaceSlug) throw new Error("No active workspace");
+  return workspacePath(activeWorkspaceSlug, path);
+}
+
 export const api = ky.create({
   prefixUrl: "/api/v1",
   timeout: 10000,
   retry: 2,
   credentials: "include",
   hooks: {
-    beforeRequest: [
-      (request) => {
-        if (activeWorkspaceId) {
-          request.headers.set("X-Z8-Workspace", activeWorkspaceId);
-        }
-      },
-    ],
     afterResponse: [
       (_request, _options, response) => {
         if (response.status === 401) {
           window.location.href = "/login";
-        }
-        if (
-          response.status === 409 &&
-          response.headers.get("x-z8-workspace-mismatch") === "1"
-        ) {
-          workspaceMismatchHandler?.();
         }
       },
     ],

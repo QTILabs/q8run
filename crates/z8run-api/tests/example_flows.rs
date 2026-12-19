@@ -95,7 +95,7 @@ async fn example_flows_import_with_the_blueprint_node_chain() {
             &app,
             Request::builder()
                 .method("POST")
-                .uri("/api/v1/flows/import")
+                .uri("/api/v1/w/u-examples/flows/import")
                 .header("content-type", "application/json")
                 .header("authorization", format!("Bearer {token}"))
                 .body(Body::from(content))
@@ -108,7 +108,7 @@ async fn example_flows_import_with_the_blueprint_node_chain() {
         let (status, flow, _) = call(
             &app,
             Request::builder()
-                .uri(format!("/api/v1/flows/{id}"))
+                .uri(format!("/api/v1/w/u-examples/flows/{id}"))
                 .header("authorization", format!("Bearer {token}"))
                 .body(Body::empty())
                 .unwrap(),

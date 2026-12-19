@@ -461,7 +461,7 @@ async fn stopping_a_flow_aborts_its_active_flyte_runs_best_effort() {
             app.clone(),
             axum::http::Request::builder()
                 .method("POST")
-                .uri(format!("/api/v1/flows/{}/stop", flow.id))
+                .uri(format!("/api/v1/w/u-stopper/flows/{}/stop", flow.id))
                 .header("authorization", format!("Bearer {token}"))
                 .body(axum::body::Body::empty())
                 .unwrap(),

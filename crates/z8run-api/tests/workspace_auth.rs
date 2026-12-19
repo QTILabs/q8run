@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::{to_bytes, Body};
-use axum::http::{HeaderMap, Request, StatusCode};
+use axum::http::{Request, StatusCode};
 use axum::Router;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
@@ -28,7 +28,6 @@ const JWT_SECRET: &str = "workspace-auth-test-jwt-secret";
 struct Resp {
     status: StatusCode,
     body: Value,
-    headers: HeaderMap,
     body_text: String,
     cookie_token: Option<String>,
 }
@@ -78,7 +77,6 @@ async fn test_app() -> (Router, Arc<AppState>, sqlx::SqlitePool) {
 async fn call(app: &Router, req: Request<Body>) -> Resp {
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
-    let headers = res.headers().clone();
     let cookie_token = res
         .headers()
         .get("set-cookie")
@@ -91,7 +89,6 @@ async fn call(app: &Router, req: Request<Body>) -> Resp {
     let body_text = String::from_utf8_lossy(&bytes).into_owned();
     Resp {
         status,
-        headers,
         body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         body_text,
         cookie_token,
@@ -146,16 +143,6 @@ async fn send_cookie(
     .await
 }
 
-async fn flows_with_workspace(app: &Router, token: &str, workspace: &str) -> Resp {
-    let req = json_request("GET", "/api/v1/flows", None)
-        .header("cookie", format!("z8_session={token}"))
-        .header("host", "localhost:7700")
-        .header("x-z8-workspace", workspace)
-        .body(Body::empty())
-        .unwrap();
-    call(app, req).await
-}
-
 /// Registers a user; returns `(session token, user id)`.
 async fn register(app: &Router, name: &str) -> (String, String) {
     let req = json_request(
@@ -176,24 +163,6 @@ async fn register(app: &Router, name: &str) -> (String, String) {
     )
 }
 
-/// Switches the session workspace; returns the response (new token in `cookie_token`).
-async fn switch(app: &Router, token: &str, workspace_id: &str) -> Resp {
-    let body = json!({ "workspace_id": workspace_id });
-    let req = json_request("POST", "/auth/workspace", Some(body.clone()))
-        .header("authorization", format!("Bearer {token}"))
-        .body(Body::from(body.to_string()))
-        .unwrap();
-    call(app, req).await
-}
-
-async fn switch_for_flow(app: &Router, token: &str, flow_id: &str) -> Resp {
-    let req = json_request("POST", &format!("/auth/workspace/for-flow/{flow_id}"), None)
-        .header("authorization", format!("Bearer {token}"))
-        .body(Body::empty())
-        .unwrap();
-    call(app, req).await
-}
-
 fn hook_trigger(auth: Value) -> Value {
     let mut config = json!({"method": "POST", "path": "/"});
     config
@@ -211,12 +180,18 @@ fn debug_node() -> Value {
     json!({"id": "d", "data": {"type": "debug", "label": "d", "config": {}}})
 }
 
-/// Creates a flow with `canvas_nodes` through the API; returns its id.
-async fn create_flow(app: &Router, token: &str, nodes: Vec<Value>, edges: Vec<Value>) -> String {
+/// Creates a flow with `canvas_nodes` in workspace `slug` through the API; returns its id.
+async fn create_flow(
+    app: &Router,
+    slug: &str,
+    token: &str,
+    nodes: Vec<Value>,
+    edges: Vec<Value>,
+) -> String {
     let (status, body) = send(
         app,
         "POST",
-        "/api/v1/flows",
+        &format!("/api/v1/w/{slug}/flows"),
         token,
         Some(json!({"name": "f"})),
     )
@@ -226,9 +201,9 @@ async fn create_flow(app: &Router, token: &str, nodes: Vec<Value>, edges: Vec<Va
     let (status, body) = send(
         app,
         "PUT",
-        &format!("/api/v1/flows/{id}"),
+        &format!("/api/v1/w/{slug}/flows/{id}"),
         token,
-        Some(json!({"expected_revision": 1, "canvas_nodes": nodes, "canvas_edges": edges})),
+        Some(json!({"expected_version": 1, "canvas_nodes": nodes, "canvas_edges": edges})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "save canvas: {body}");
@@ -247,9 +222,10 @@ enum WsEvent {
 async fn ws_connect_with_origin(
     addr: std::net::SocketAddr,
     token: &str,
+    slug: &str,
     origin: Option<&str>,
 ) -> Result<Ws, tokio_tungstenite::tungstenite::Error> {
-    let mut req = format!("ws://{addr}/ws/engine")
+    let mut req = format!("ws://{addr}/ws/engine?workspace={slug}")
         .into_client_request()
         .unwrap();
     req.headers_mut()
@@ -265,16 +241,18 @@ async fn ws_connect_with_origin(
 async fn ws_connect(
     addr: std::net::SocketAddr,
     token: &str,
+    slug: &str,
 ) -> Result<Ws, tokio_tungstenite::tungstenite::Error> {
     let origin = format!("http://{addr}");
-    ws_connect_with_origin(addr, token, Some(&origin)).await
+    ws_connect_with_origin(addr, token, slug, Some(&origin)).await
 }
 
 async fn ws_connect_subprotocol(
     addr: std::net::SocketAddr,
     token: &str,
+    slug: &str,
 ) -> Result<Ws, tokio_tungstenite::tungstenite::Error> {
-    let mut req = format!("ws://{addr}/ws/engine")
+    let mut req = format!("ws://{addr}/ws/engine?workspace={slug}")
         .into_client_request()
         .unwrap();
     req.headers_mut().insert(
@@ -324,36 +302,23 @@ async fn workspace_authorization() {
     let (eve_p, _eve_id) = register(&app, "eve").await;
     let (dave_p, dave_id) = register(&app, "dave").await;
     let alice_ws = personal_workspace_id(alice_id.parse().unwrap()).to_string();
-    let bob_ws = personal_workspace_id(bob_id.parse().unwrap()).to_string();
 
-    // ── Sessions carry the workspace; /auth/session and /auth/me expose it.
+    // ── /auth/session and /auth/me list the user's workspaces with their
+    // slugs; the session itself selects no workspace.
     let (status, body) = send(&app, "GET", "/auth/me", &alice_p, None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["active_workspace_id"], alice_ws.as_str());
-    assert_eq!(body["workspace_role"], "owner");
+    assert_eq!(body["default_workspace_slug"], "u-alice");
+    assert_eq!(body["workspaces"][0]["id"], alice_ws.as_str());
+    assert_eq!(body["workspaces"][0]["slug"], "u-alice");
+    assert_eq!(body["workspaces"][0]["role"], "owner");
     let (_, body) = send(&app, "GET", "/auth/session", &alice_p, None).await;
-    assert_eq!(body["user"]["active_workspace_id"], alice_ws.as_str());
-    assert_eq!(body["user"]["workspace_role"], "owner");
-
-    // ── A token without the signed workspace claim (pre-workspace) is 401.
-    let now = chrono::Utc::now().timestamp();
-    let legacy = jsonwebtoken::encode(
-        &jsonwebtoken::Header::default(),
-        &json!({"sub": alice_id, "name": "alice", "email": "alice@example.com",
-                "roles": ["user"], "exp": now + 3600, "iat": now}),
-        &jsonwebtoken::EncodingKey::from_secret(JWT_SECRET.as_bytes()),
-    )
-    .unwrap();
+    assert_eq!(body["user"]["default_workspace_slug"], "u-alice");
+    assert_eq!(body["user"]["workspaces"][0]["role"], "owner");
     assert_eq!(
-        send(&app, "GET", "/api/v1/flows", &legacy, None).await.0,
-        StatusCode::UNAUTHORIZED
+        send(&app, "GET", "/api/v1/flows", &alice_p, None).await.0,
+        StatusCode::NOT_FOUND,
+        "workspace routes only exist under /api/v1/w/<slug>"
     );
-    assert_eq!(
-        send(&app, "GET", "/auth/me", &legacy, None).await.0,
-        StatusCode::UNAUTHORIZED
-    );
-    let (_, body) = send(&app, "GET", "/auth/session", &legacy, None).await;
-    assert!(body["user"].is_null());
 
     // ── Workspace creation, listing and owner-only member management.
     let (status, team) = send(
@@ -366,7 +331,7 @@ async fn workspace_authorization() {
     .await;
     assert_eq!(status, StatusCode::OK, "{team}");
     assert_eq!(team["role"], "owner");
-    let team_ws = team["id"].as_str().unwrap().to_string();
+    assert_eq!(team["slug"], "team", "slug is derived from the name");
     assert_eq!(
         send(
             &app,
@@ -379,6 +344,34 @@ async fn workspace_authorization() {
         .0,
         StatusCode::BAD_REQUEST
     );
+    // An explicit slug must be valid (422) and free (409).
+    for bad in ["Team", "-x", "a b", "", &"a".repeat(64)] {
+        assert_eq!(
+            send(
+                &app,
+                "POST",
+                "/api/v1/workspaces",
+                &alice_p,
+                Some(json!({"name": "x", "slug": bad}))
+            )
+            .await
+            .0,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "slug {bad:?}"
+        );
+    }
+    assert_eq!(
+        send(
+            &app,
+            "POST",
+            "/api/v1/workspaces",
+            &alice_p,
+            Some(json!({"name": "other", "slug": "team"}))
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
     let (_, list) = send(&app, "GET", "/api/v1/workspaces", &alice_p, None).await;
     let names: Vec<&str> = list["workspaces"]
         .as_array()
@@ -389,7 +382,7 @@ async fn workspace_authorization() {
     assert_eq!(names.len(), 2);
     assert!(names.contains(&"team"));
 
-    let members = format!("/api/v1/workspaces/{team_ws}/members");
+    let members = "/api/v1/w/team/members".to_string();
     let add = |email: &str, role: &str| Some(json!({"email": email, "role": role}));
     assert_eq!(
         send(
@@ -452,9 +445,7 @@ async fn workspace_authorization() {
         StatusCode::BAD_REQUEST
     );
     // Only owners administer; a non-member can't even tell the workspace exists.
-    let (carol_team_probe, _) = (switch(&app, &carol_p, &team_ws).await, ());
-    assert_eq!(carol_team_probe.status, StatusCode::OK);
-    let carol_t = carol_team_probe.cookie_token.unwrap();
+    let carol_t = carol_p.clone();
     assert_eq!(
         send(
             &app,
@@ -492,57 +483,45 @@ async fn workspace_authorization() {
         StatusCode::FORBIDDEN
     );
 
-    // ── Switching: membership-checked, reissues the signed workspace.
-    let r = switch(&app, &alice_p, &team_ws).await;
-    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert_eq!(r.body["user"]["active_workspace_id"], team_ws.as_str());
-    assert_eq!(r.body["user"]["workspace_role"], "owner");
-    let cookie = r.headers.get("set-cookie").unwrap().to_str().unwrap();
-    assert!(
-        cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax") && cookie.contains("Path=/"),
-        "{cookie}"
-    );
-    let alice_t = r.cookie_token.unwrap();
+    // ── The URL selects the workspace; membership is checked live on every request.
+    let alice_t = alice_p.clone();
+    let bob_t = bob_p.clone();
+    let foreign = send(&app, "GET", "/api/v1/w/u-alice/flows", &bob_p, None).await;
+    let unknown = send(
+        &app,
+        "GET",
+        "/api/v1/w/no-such-workspace/flows",
+        &bob_p,
+        None,
+    )
+    .await;
     assert_eq!(
-        switch(&app, &bob_p, &alice_ws).await.status,
+        foreign.0,
         StatusCode::NOT_FOUND,
         "bob is not in alice's personal workspace"
     );
+    assert_eq!(unknown.0, StatusCode::NOT_FOUND);
+    assert_eq!(foreign.1, unknown.1, "slugs cannot be enumerated");
     assert_eq!(
-        switch(&app, &bob_p, &uuid::Uuid::now_v7().to_string())
+        send(&app, "GET", "/api/v1/w/Not%20A%20Slug/flows", &bob_p, None)
             .await
-            .status,
+            .0,
         StatusCode::NOT_FOUND
     );
-    let r = switch(&app, &bob_p, &team_ws).await;
-    assert_eq!(r.body["user"]["workspace_role"], "viewer");
-    let bob_t = r.cookie_token.unwrap();
-
-    let mismatch = flows_with_workspace(&app, &alice_t, &alice_ws).await;
-    assert_eq!(mismatch.status, StatusCode::CONFLICT);
-    assert_eq!(
-        mismatch
-            .headers
-            .get("x-z8-workspace-mismatch")
-            .and_then(|value| value.to_str().ok()),
-        Some("1")
-    );
-    assert_eq!(
-        flows_with_workspace(&app, &alice_t, &team_ws).await.status,
-        StatusCode::OK
-    );
-    assert_eq!(
-        flows_with_workspace(&app, &alice_t, "not-a-uuid")
-            .await
-            .status,
-        StatusCode::BAD_REQUEST
-    );
+    let (status, team_flows) = send(&app, "GET", "/api/v1/w/team/flows", &bob_p, None).await;
+    assert_eq!(status, StatusCode::OK, "{team_flows}");
+    let (_, list) = send(&app, "GET", "/api/v1/workspaces", &bob_p, None).await;
+    assert!(list["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|w| w["slug"] == "team" && w["role"] == "viewer"));
 
     // Optimistic saves expose the current revision to both editors.
     let (status, created) = send(
         &app,
         "POST",
-        "/api/v1/flows",
+        "/api/v1/w/team/flows",
         &alice_t,
         Some(json!({"name": "revision check"})),
     )
@@ -552,7 +531,7 @@ async fn workspace_authorization() {
     let (_, alice_flow) = send(
         &app,
         "GET",
-        &format!("/api/v1/flows/{revision_flow}"),
+        &format!("/api/v1/w/team/flows/{revision_flow}"),
         &alice_t,
         None,
     )
@@ -560,7 +539,7 @@ async fn workspace_authorization() {
     let (_, carol_flow) = send(
         &app,
         "GET",
-        &format!("/api/v1/flows/{revision_flow}"),
+        &format!("/api/v1/w/team/flows/{revision_flow}"),
         &carol_t,
         None,
     )
@@ -572,9 +551,9 @@ async fn workspace_authorization() {
     let (status, saved) = send(
         &app,
         "PUT",
-        &format!("/api/v1/flows/{revision_flow}"),
+        &format!("/api/v1/w/team/flows/{revision_flow}"),
         &alice_t,
-        Some(json!({"expected_revision": 1, "name": "saved by alice"})),
+        Some(json!({"expected_version": 1, "name": "saved by alice"})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "save flow: {saved}");
@@ -583,9 +562,9 @@ async fn workspace_authorization() {
     let (status, conflict) = send(
         &app,
         "PUT",
-        &format!("/api/v1/flows/{revision_flow}"),
+        &format!("/api/v1/w/team/flows/{revision_flow}"),
         &carol_t,
-        Some(json!({"expected_revision": 1, "name": "stale save"})),
+        Some(json!({"expected_version": 1, "name": "stale save"})),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -596,7 +575,7 @@ async fn workspace_authorization() {
         send(
             &app,
             "PUT",
-            &format!("/api/v1/flows/{revision_flow}"),
+            &format!("/api/v1/w/team/flows/{revision_flow}"),
             &carol_t,
             Some(json!({"name": "missing revision"})),
         )
@@ -608,18 +587,19 @@ async fn workspace_authorization() {
         send(
             &app,
             "PUT",
-            &format!("/api/v1/flows/{revision_flow}"),
+            &format!("/api/v1/w/team/flows/{revision_flow}"),
             &carol_t,
-            Some(json!({"expected_revision": 0, "name": "zero revision"})),
+            Some(json!({"expected_version": 0, "name": "zero revision"})),
         )
         .await
         .0,
         StatusCode::BAD_REQUEST
     );
     // ── Flows: team flow (M manual, T hook) and alice's personal flow P.
-    let manual = create_flow(&app, &alice_t, vec![debug_node()], vec![]).await;
+    let manual = create_flow(&app, "team", &alice_t, vec![debug_node()], vec![]).await;
     let team_hook = create_flow(
         &app,
+        "team",
         &alice_t,
         vec![
             hook_trigger(json!({"authType": "bearer", "authToken": "vault:tok"})),
@@ -628,10 +608,10 @@ async fn workspace_authorization() {
         vec![json!({"source": "t", "target": "o"})],
     )
     .await;
-    let personal = create_flow(&app, &alice_p, vec![debug_node()], vec![]).await;
+    let personal = create_flow(&app, "u-alice", &alice_p, vec![debug_node()], vec![]).await;
 
     // Lists are per active workspace.
-    let (_, l) = send(&app, "GET", "/api/v1/flows", &alice_t, None).await;
+    let (_, l) = send(&app, "GET", "/api/v1/w/team/flows", &alice_t, None).await;
     assert_eq!(l["total"], 3);
     let revision_summary = l["flows"]
         .as_array()
@@ -644,16 +624,16 @@ async fn workspace_authorization() {
         revision_summary["updated_by"].as_str(),
         Some(alice_id.as_str())
     );
-    let (_, l) = send(&app, "GET", "/api/v1/flows", &alice_p, None).await;
+    let (_, l) = send(&app, "GET", "/api/v1/w/u-alice/flows", &alice_p, None).await;
     assert_eq!(l["total"], 1);
     assert_eq!(l["flows"][0]["id"], personal.as_str());
 
     // ── Viewer: reads flow + history, mutates nothing, no vault.
     for uri in [
-        format!("/api/v1/flows/{manual}"),
-        format!("/api/v1/flows/{manual}/export"),
-        format!("/api/v1/flows/{manual}/executions"),
-        "/api/v1/flows".to_string(),
+        format!("/api/v1/w/team/flows/{manual}"),
+        format!("/api/v1/w/team/flows/{manual}/export"),
+        format!("/api/v1/w/team/flows/{manual}/executions"),
+        "/api/v1/w/team/flows".to_string(),
     ] {
         assert_eq!(
             send(&app, "GET", &uri, &bob_t, None).await.0,
@@ -661,37 +641,45 @@ async fn workspace_authorization() {
             "viewer GET {uri}"
         );
     }
-    let canvas = Some(json!({"expected_revision": 1, "canvas_nodes": [], "canvas_edges": []}));
+    let canvas = Some(json!({"expected_version": 1, "canvas_nodes": [], "canvas_edges": []}));
     let viewer_denied = [
         (
             "POST",
-            "/api/v1/flows".to_string(),
+            "/api/v1/w/team/flows".to_string(),
             Some(json!({"name": "x"})),
         ),
-        ("PUT", format!("/api/v1/flows/{manual}"), canvas.clone()),
-        ("DELETE", format!("/api/v1/flows/{manual}"), None),
-        ("POST", format!("/api/v1/flows/{manual}/start"), None),
-        ("POST", format!("/api/v1/flows/{manual}/stop"), None),
+        (
+            "PUT",
+            format!("/api/v1/w/team/flows/{manual}"),
+            canvas.clone(),
+        ),
+        ("DELETE", format!("/api/v1/w/team/flows/{manual}"), None),
+        ("POST", format!("/api/v1/w/team/flows/{manual}/start"), None),
+        ("POST", format!("/api/v1/w/team/flows/{manual}/stop"), None),
         (
             "POST",
-            "/api/v1/flows/import".to_string(),
+            "/api/v1/w/team/flows/import".to_string(),
             Some(json!({"flow": {"name": "x"}})),
         ),
         (
             "POST",
-            "/api/v1/mcp/tools".to_string(),
+            "/api/v1/w/team/mcp/tools".to_string(),
             Some(json!({"serverUrl": "http://127.0.0.1:1/mcp"})),
         ),
-        ("GET", "/api/v1/vault".to_string(), None),
+        ("GET", "/api/v1/w/team/vault".to_string(), None),
         (
             "POST",
-            "/api/v1/vault".to_string(),
+            "/api/v1/w/team/vault".to_string(),
             Some(json!({"key": "k", "value": "v"})),
         ),
-        ("GET", "/api/v1/vault/k".to_string(), None),
-        ("DELETE", "/api/v1/vault/k".to_string(), None),
+        ("GET", "/api/v1/w/team/vault/k".to_string(), None),
+        ("DELETE", "/api/v1/w/team/vault/k".to_string(), None),
         // Role is checked before the id, so a foreign id leaks nothing either.
-        ("PUT", format!("/api/v1/flows/{personal}"), canvas.clone()),
+        (
+            "PUT",
+            format!("/api/v1/w/team/flows/{personal}"),
+            canvas.clone(),
+        ),
     ];
     for (method, uri, body) in viewer_denied {
         assert_eq!(
@@ -706,7 +694,7 @@ async fn workspace_authorization() {
             send(
                 &app,
                 "GET",
-                &format!("/api/v1/flows/{personal}{suffix}"),
+                &format!("/api/v1/w/team/flows/{personal}{suffix}"),
                 &bob_t,
                 None
             )
@@ -718,12 +706,12 @@ async fn workspace_authorization() {
     }
 
     // ── Developer: mutates flows and the vault, cannot administer members.
-    let editor_flow = create_flow(&app, &carol_t, vec![debug_node()], vec![]).await;
+    let editor_flow = create_flow(&app, "team", &carol_t, vec![debug_node()], vec![]).await;
     assert_eq!(
         send(
             &app,
             "GET",
-            &format!("/api/v1/flows/{editor_flow}"),
+            &format!("/api/v1/w/team/flows/{editor_flow}"),
             &alice_t,
             None
         )
@@ -735,7 +723,7 @@ async fn workspace_authorization() {
         send(
             &app,
             "POST",
-            "/api/v1/vault",
+            "/api/v1/w/team/vault",
             &carol_t,
             Some(json!({"key": "shared", "value": "team-value"}))
         )
@@ -743,33 +731,53 @@ async fn workspace_authorization() {
         .0,
         StatusCode::OK
     );
-    let (_, v) = send(&app, "GET", "/api/v1/vault/shared", &alice_t, None).await;
+    let (_, v) = send(&app, "GET", "/api/v1/w/team/vault/shared", &alice_t, None).await;
     assert_eq!(
         v["value"], "team-value",
         "vault entries are shared inside the workspace"
     );
 
     // ── A developer of another workspace gets 404 on foreign ids and changes nothing.
-    let (eve_t, eve_ws) = {
-        let r = send(
+    let eve_t = eve_p.clone();
+    assert_eq!(
+        send(
             &app,
             "POST",
             "/api/v1/workspaces",
             &eve_p,
             Some(json!({"name": "eve-team"})),
         )
-        .await;
-        let id = r.1["id"].as_str().unwrap().to_string();
-        (switch(&app, &eve_p, &id).await.cookie_token.unwrap(), id)
-    };
-    let _ = eve_ws;
+        .await
+        .0,
+        StatusCode::OK
+    );
     for (method, uri, body) in [
-        ("GET", format!("/api/v1/flows/{personal}"), None),
-        ("PUT", format!("/api/v1/flows/{personal}"), canvas.clone()),
-        ("DELETE", format!("/api/v1/flows/{personal}"), None),
-        ("POST", format!("/api/v1/flows/{personal}/start"), None),
-        ("POST", format!("/api/v1/flows/{personal}/stop"), None),
-        ("GET", format!("/api/v1/flows/{personal}/executions"), None),
+        ("GET", format!("/api/v1/w/eve-team/flows/{personal}"), None),
+        (
+            "PUT",
+            format!("/api/v1/w/eve-team/flows/{personal}"),
+            canvas.clone(),
+        ),
+        (
+            "DELETE",
+            format!("/api/v1/w/eve-team/flows/{personal}"),
+            None,
+        ),
+        (
+            "POST",
+            format!("/api/v1/w/eve-team/flows/{personal}/start"),
+            None,
+        ),
+        (
+            "POST",
+            format!("/api/v1/w/eve-team/flows/{personal}/stop"),
+            None,
+        ),
+        (
+            "GET",
+            format!("/api/v1/w/eve-team/flows/{personal}/executions"),
+            None,
+        ),
     ] {
         assert_eq!(
             send(&app, method, &uri, &eve_t, body).await.0,
@@ -781,7 +789,7 @@ async fn workspace_authorization() {
         send(
             &app,
             "GET",
-            &format!("/api/v1/flows/{personal}"),
+            &format!("/api/v1/w/u-alice/flows/{personal}"),
             &alice_p,
             None
         )
@@ -795,7 +803,7 @@ async fn workspace_authorization() {
         send(
             &app,
             "POST",
-            "/api/v1/vault",
+            "/api/v1/w/team/vault",
             &alice_p,
             Some(json!({"key": "tok", "value": "personal-wrong"}))
         )
@@ -807,7 +815,7 @@ async fn workspace_authorization() {
         send(
             &app,
             "POST",
-            "/api/v1/vault",
+            "/api/v1/w/team/vault",
             &alice_t,
             Some(json!({"key": "tok", "value": "team-s3cret"}))
         )
@@ -815,12 +823,12 @@ async fn workspace_authorization() {
         .0,
         StatusCode::OK
     );
-    let (_, keys) = send(&app, "GET", "/api/v1/vault", &alice_t, None).await;
+    let (_, keys) = send(&app, "GET", "/api/v1/w/team/vault", &alice_t, None).await;
     assert_eq!(keys["keys"], json!(["shared", "tok"]));
     let (status, body) = send(
         &app,
         "POST",
-        &format!("/api/v1/flows/{team_hook}/start"),
+        &format!("/api/v1/w/team/flows/{team_hook}/start"),
         &alice_t,
         None,
     )
@@ -829,7 +837,7 @@ async fn workspace_authorization() {
     assert_eq!(body["status"], "deployed");
     let hook = |bearer: &'static str| {
         let app = app.clone();
-        let uri = format!("/hook/{team_hook}");
+        let uri = format!("/hook/team/{team_hook}");
         async move {
             call(
                 &app,
@@ -851,42 +859,49 @@ async fn workspace_authorization() {
         "the deployer's personal vault must not be consulted"
     );
 
-    // ── for-flow: deep link switches to the flow's workspace for members only.
-    let r = switch_for_flow(&app, &bob_p, &team_hook).await;
-    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert_eq!(r.body["user"]["active_workspace_id"], team_ws.as_str());
-    assert_eq!(r.body["user"]["workspace_role"], "viewer");
-    let foreign = switch_for_flow(&app, &bob_p, &personal).await;
-    let missing = switch_for_flow(&app, &bob_p, &uuid::Uuid::now_v7().to_string()).await;
-    assert_eq!(foreign.status, StatusCode::NOT_FOUND);
-    assert_eq!(missing.status, StatusCode::NOT_FOUND);
-    assert_eq!(foreign.body_text, missing.body_text);
-
     // ── WebSocket: workspace filter, then live revocation.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(axum::serve(listener, app.clone()).into_future());
-    let mut bob_ws_conn = ws_connect(addr, &bob_t).await.expect("member connects");
-    let mut eve_ws_conn = ws_connect(addr, &eve_t)
+    let mut bob_ws_conn = ws_connect(addr, &bob_t, "team")
+        .await
+        .expect("member connects");
+    let mut eve_ws_conn = ws_connect(addr, &eve_t, "eve-team")
         .await
         .expect("other workspace connects");
     assert!(
-        ws_connect_with_origin(addr, &alice_t, Some("http://evil.test"))
+        ws_connect_with_origin(addr, &alice_t, "team", Some("http://evil.test"))
             .await
             .is_err()
     );
-    assert!(ws_connect_with_origin(addr, &alice_t, None).await.is_err());
-    let bearer_ws = ws_connect_subprotocol(addr, &alice_t)
+    assert!(ws_connect_with_origin(addr, &alice_t, "team", None)
+        .await
+        .is_err());
+    let bearer_ws = ws_connect_subprotocol(addr, &alice_t, "team")
         .await
         .expect("subprotocol-authenticated client needs no cookie Origin");
     drop(bearer_ws);
-    // An old-style or foreign token never upgrades.
-    assert!(ws_connect(addr, &legacy).await.is_err());
+    // A foreign token never upgrades.
+    assert!(ws_connect(addr, "not-a-jwt", "team").await.is_err());
+    // The socket needs a workspace the caller belongs to: another user's
+    // slug, an unknown slug and a missing `workspace` parameter are all refused.
+    assert!(ws_connect(addr, &bob_t, "u-alice").await.is_err());
+    assert!(ws_connect(addr, &bob_t, "no-such-workspace").await.is_err());
+    {
+        let mut req = format!("ws://{addr}/ws/engine")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert("cookie", format!("z8_session={bob_t}").parse().unwrap());
+        req.headers_mut()
+            .insert("origin", format!("http://{addr}").parse().unwrap());
+        assert!(tokio_tungstenite::connect_async(req).await.is_err());
+    }
 
     let (status, _) = send(
         &app,
         "POST",
-        &format!("/api/v1/flows/{manual}/start"),
+        &format!("/api/v1/w/team/flows/{manual}/start"),
         &alice_t,
         None,
     )
@@ -905,7 +920,7 @@ async fn workspace_authorization() {
     );
     assert!(!ws_drain(&mut bob_ws_conn).await);
 
-    // ── Revoking bob: REST 403, session keeps identity, socket closes, can switch away.
+    // ── Revoking bob: REST 404, session keeps identity, socket closes.
     assert_eq!(
         send(
             &app,
@@ -919,45 +934,42 @@ async fn workspace_authorization() {
         StatusCode::OK
     );
     assert_eq!(
-        send(&app, "GET", "/api/v1/flows", &bob_t, None).await.0,
-        StatusCode::FORBIDDEN
+        send(&app, "GET", "/api/v1/w/team/flows", &bob_t, None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
     );
     assert_eq!(
         send(
             &app,
             "GET",
-            &format!("/api/v1/flows/{manual}"),
+            &format!("/api/v1/w/team/flows/{manual}"),
             &bob_t,
             None
         )
         .await
         .0,
-        StatusCode::FORBIDDEN
+        StatusCode::NOT_FOUND
     );
     let (_, s) = send(&app, "GET", "/auth/session", &bob_t, None).await;
     assert_eq!(s["user"]["username"], "bob");
-    assert_eq!(s["user"]["active_workspace_id"], team_ws.as_str());
     assert!(
-        s["user"]["workspace_role"].is_null(),
+        s["user"]["workspaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|w| w["slug"] != "team"),
         "removed membership grants nothing: {s}"
     );
-    assert_eq!(
-        switch(&app, &bob_t, &team_ws).await.status,
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        switch_for_flow(&app, &bob_t, &team_hook).await.status,
-        StatusCode::NOT_FOUND
-    );
     assert!(
-        ws_connect(addr, &bob_t).await.is_err(),
+        ws_connect(addr, &bob_t, "team").await.is_err(),
         "a revoked member can't open a socket"
     );
 
     let (status, _) = send(
         &app,
         "POST",
-        &format!("/api/v1/flows/{manual}/start"),
+        &format!("/api/v1/w/team/flows/{manual}/start"),
         &alice_t,
         None,
     )
@@ -968,11 +980,9 @@ async fn workspace_authorization() {
         WsEvent::Text(v) => panic!("revoked member received an event: {v}"),
         WsEvent::Quiet => panic!("revoked member's socket was not closed"),
     }
-    // Bob can still work in his own workspace with a re-issued session.
-    let r = switch(&app, &bob_t, &bob_ws).await;
-    assert_eq!(r.status, StatusCode::OK);
+    // Bob can still work in his own workspace.
     assert_eq!(
-        send(&app, "GET", "/api/v1/flows", &r.cookie_token.unwrap(), None)
+        send(&app, "GET", "/api/v1/w/u-bob/flows", &bob_t, None)
             .await
             .0,
         StatusCode::OK
@@ -1017,8 +1027,8 @@ async fn workspace_authorization() {
         StatusCode::OK
     );
 
-    // ── Cookie-authenticated auth/workspace mutations need an allowed Origin.
-    let body = Some(json!({"workspace_id": alice_ws}));
+    // ── Cookie-authenticated mutations need an allowed Origin.
+    let body = Some(json!({"name": "csrf origin"}));
     for origin in [
         None,
         Some("http://evil.test"),
@@ -1028,7 +1038,7 @@ async fn workspace_authorization() {
         let r = send_cookie(
             &app,
             "POST",
-            "/auth/workspace",
+            "/api/v1/workspaces",
             &alice_t,
             origin,
             body.clone(),
@@ -1040,14 +1050,13 @@ async fn workspace_authorization() {
         let r = send_cookie(
             &app,
             "POST",
-            "/auth/workspace",
+            "/api/v1/workspaces",
             &alice_t,
             Some(origin),
             body.clone(),
         )
         .await;
         assert_eq!(r.status, StatusCode::OK, "origin {origin}: {}", r.body);
-        assert!(r.cookie_token.is_some());
     }
     assert_eq!(
         send_cookie(
@@ -1078,7 +1087,7 @@ async fn workspace_authorization() {
     let (_, before_cookie_save) = send(
         &app,
         "GET",
-        &format!("/api/v1/flows/{manual}"),
+        &format!("/api/v1/w/team/flows/{manual}"),
         &alice_t,
         None,
     )
@@ -1089,10 +1098,12 @@ async fn workspace_authorization() {
         send_cookie(
             &app,
             "PUT",
-            &format!("/api/v1/flows/{manual}"),
+            &format!("/api/v1/w/team/flows/{manual}"),
             &alice_t,
             None,
-            Some(json!({"expected_revision": cookie_revision, "canvas_nodes": [], "canvas_edges": []}))
+            Some(
+                json!({"expected_version": cookie_revision, "canvas_nodes": [], "canvas_edges": []})
+            )
         )
         .await
         .status,
@@ -1102,7 +1113,7 @@ async fn workspace_authorization() {
         send_cookie(
             &app,
             "POST",
-            "/api/v1/vault",
+            "/api/v1/w/team/vault",
             &alice_t,
             Some("http://evil.test"),
             Some(json!({"key": "csrf-test", "value": "secret"}))
@@ -1115,10 +1126,12 @@ async fn workspace_authorization() {
         send_cookie(
             &app,
             "PUT",
-            &format!("/api/v1/flows/{manual}"),
+            &format!("/api/v1/w/team/flows/{manual}"),
             &alice_t,
             Some("http://allowed.test"),
-            Some(json!({"expected_revision": cookie_revision, "canvas_nodes": [], "canvas_edges": []}))
+            Some(
+                json!({"expected_version": cookie_revision, "canvas_nodes": [], "canvas_edges": []})
+            )
         )
         .await
         .status,
@@ -1128,7 +1141,7 @@ async fn workspace_authorization() {
         send_cookie(
             &app,
             "POST",
-            "/api/v1/vault",
+            "/api/v1/w/team/vault",
             &alice_t,
             Some("http://allowed.test"),
             Some(json!({"key": "csrf-test", "value": "secret"}))
@@ -1149,7 +1162,9 @@ async fn workspace_authorization() {
         .await
         .unwrap();
     assert_eq!(
-        send(&app, "GET", "/api/v1/flows", &dave_p, None).await.0,
+        send(&app, "GET", "/api/v1/w/u-dave/flows", &dave_p, None)
+            .await
+            .0,
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
@@ -1185,11 +1200,14 @@ async fn workspace_role_matrix(app: &Router) {
         Some(json!({"name": "team"})),
     )
     .await;
-    let team_ws = team["id"].as_str().unwrap().to_string();
-    let owen_t = switch(app, &owen_p, &team_ws).await.cookie_token.unwrap();
-    let members = format!("/api/v1/workspaces/{team_ws}/members");
-    let invites = format!("/api/v1/workspaces/{team_ws}/invites");
-    let mappings = format!("/api/v1/workspaces/{team_ws}/group-mappings");
+    // The name `team` is taken (by the first scenario), so the slug gets an id suffix.
+    let team_slug = team["slug"].as_str().unwrap().to_string();
+    assert!(team_slug.starts_with("team-"), "{team_slug}");
+    let owen_t = owen_p.clone();
+    let flows = format!("/api/v1/w/{team_slug}/flows");
+    let members = format!("/api/v1/w/{team_slug}/members");
+    let invites = format!("/api/v1/w/{team_slug}/invites");
+    let mappings = format!("/api/v1/w/{team_slug}/group-mappings");
     let add = |email: &str, role: &str| Some(json!({"email": email, "role": role}));
     for (email, role) in [
         ("dana@example.com", "admin"),
@@ -1203,9 +1221,7 @@ async fn workspace_role_matrix(app: &Router) {
             StatusCode::OK
         );
     }
-    let dana_t = switch(app, &dana_p, &team_ws).await.cookie_token.unwrap();
-    let cyd_t = switch(app, &cyd_p, &team_ws).await.cookie_token.unwrap();
-    let bea_t = switch(app, &bea_p, &team_ws).await.cookie_token.unwrap();
+    let (dana_t, cyd_t, bea_t) = (dana_p.clone(), cyd_p.clone(), bea_p.clone());
 
     // Admin: manages members, invites and mappings, and edits flows.
     let (status, _) = send(
@@ -1231,15 +1247,9 @@ async fn workspace_role_matrix(app: &Router) {
         StatusCode::OK
     );
     assert_eq!(
-        send(
-            app,
-            "POST",
-            "/api/v1/flows",
-            &dana_t,
-            Some(json!({"name": "f"}))
-        )
-        .await
-        .0,
+        send(app, "POST", &flows, &dana_t, Some(json!({"name": "f"})))
+            .await
+            .0,
         StatusCode::OK
     );
     // Admin cannot grant owner, remove an owner, or rewrite an owner's role.
@@ -1300,15 +1310,9 @@ async fn workspace_role_matrix(app: &Router) {
 
     // Deliloper: edits flows, cannot administer.
     assert_eq!(
-        send(
-            app,
-            "POST",
-            "/api/v1/flows",
-            &cyd_t,
-            Some(json!({"name": "f"}))
-        )
-        .await
-        .0,
+        send(app, "POST", &flows, &cyd_t, Some(json!({"name": "f"})))
+            .await
+            .0,
         StatusCode::OK
     );
     for (method, uri, body) in [
@@ -1326,19 +1330,13 @@ async fn workspace_role_matrix(app: &Router) {
 
     // Viewer: reads only.
     assert_eq!(
-        send(app, "GET", "/api/v1/flows", &bea_t, None).await.0,
+        send(app, "GET", &flows, &bea_t, None).await.0,
         StatusCode::OK
     );
     assert_eq!(
-        send(
-            app,
-            "POST",
-            "/api/v1/flows",
-            &bea_t,
-            Some(json!({"name": "f"}))
-        )
-        .await
-        .0,
+        send(app, "POST", &flows, &bea_t, Some(json!({"name": "f"})))
+            .await
+            .0,
         StatusCode::FORBIDDEN
     );
     assert_eq!(

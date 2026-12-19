@@ -183,7 +183,7 @@ export const useFlowStore = create<FlowState>((set, get) => ({
     set({ saving: true, saveError: null });
     try {
       const payload: SaveFlowRequest = {
-        expected_revision: revision,
+        expected_version: revision,
         name: flowName,
         canvas_nodes: nodes,
         canvas_edges: edges,

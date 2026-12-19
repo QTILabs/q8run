@@ -8,6 +8,7 @@ pub mod credential_vault;
 pub mod migration;
 pub mod postgres;
 pub mod repository;
+pub mod slug;
 pub mod sqlite;
 
 use thiserror::Error;

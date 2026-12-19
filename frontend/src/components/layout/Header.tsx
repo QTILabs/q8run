@@ -3,7 +3,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useEngineStore } from "@/hooks/useEngineSocket";
 import { canEdit } from "@/lib/returnTo";
 import type { EngineEvent, FlowPresenceUser } from "@/lib/schemas";
-import { useAuthStore } from "@/stores/authStore";
+import { selectActiveRole, useAuthStore } from "@/stores/authStore";
 import { useFlowStore } from "@/stores/flowStore";
 import { usePresenceStore } from "@/stores/presenceStore";
 import { useReactFlow } from "@xyflow/react";
@@ -89,7 +89,7 @@ export function Header() {
   const wsConnected = useEngineStore((s) => s.connected);
   const reactFlow = useReactFlow();
   // Viewers read only; the backend enforces this regardless.
-  const editable = canEdit(useAuthStore((s) => s.user?.workspace_role));
+  const editable = canEdit(useAuthStore(selectActiveRole));
   const currentUserId = useAuthStore((s) => s.user?.id);
   const presenceUsers = usePresenceStore(
     (s) => s.usersByFlow[flowId ?? ""] ?? EMPTY_PRESENCE_USERS,

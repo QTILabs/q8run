@@ -3,7 +3,7 @@ import { WorkspaceSelector } from "@/components/layout/WorkspaceSelector";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { generateRandomSecret } from "@/lib/crypto";
 import { canEdit } from "@/lib/returnTo";
-import { useAuthStore } from "@/stores/authStore";
+import { selectActiveRole, useAuthStore } from "@/stores/authStore";
 import {
   AlertTriangle,
   Copy,
@@ -23,9 +23,9 @@ export function VaultPage() {
   const navigate = useNavigate();
   const { logout, user } = useAuthStore();
 
-  const workspaceId = user?.active_workspace_id;
+  const workspaceSlug = useAuthStore((s) => s.activeWorkspaceSlug);
   // Vault access is developer, admin or owner only (enforced by the backend).
-  const editable = canEdit(user?.workspace_role);
+  const editable = canEdit(useAuthStore(selectActiveRole));
 
   const [keys, setKeys] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -60,7 +60,7 @@ export function VaultPage() {
   );
 
   // Drop everything from the previous workspace, then reload.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: workspaceId is the trigger
+  // biome-ignore lint/correctness/useExhaustiveDependencies: workspaceSlug is the trigger
   useEffect(() => {
     let cancelled = false;
     setKeys([]);
@@ -72,7 +72,7 @@ export function VaultPage() {
     return () => {
       cancelled = true;
     };
-  }, [loadKeys, workspaceId, editable]);
+  }, [loadKeys, workspaceSlug, editable]);
 
   const handleStore = async () => {
     if (!newKey.trim() || !newValue.trim()) {
@@ -121,7 +121,7 @@ export function VaultPage() {
   };
 
   const toggleReveal = async (key: string) => {
-    const ws = useAuthStore.getState().user?.active_workspace_id;
+    const ws = useAuthStore.getState().activeWorkspaceSlug;
     if (visibleKeys.has(key)) {
       setVisibleKeys((prev) => {
         const n = new Set(prev);
@@ -132,12 +132,12 @@ export function VaultPage() {
     }
     try {
       const res = await vaultApi.get(key);
-      if (useAuthStore.getState().user?.active_workspace_id !== ws) return;
+      if (useAuthStore.getState().activeWorkspaceSlug !== ws) return;
       setRevealedValues((prev) => ({ ...prev, [key]: res.value }));
       setVisibleKeys((prev) => new Set(prev).add(key));
     } catch (e) {
       console.error("Failed to retrieve credential", e);
-      if (useAuthStore.getState().user?.active_workspace_id !== ws) return;
+      if (useAuthStore.getState().activeWorkspaceSlug !== ws) return;
       setError("Failed to retrieve credential");
     }
   };

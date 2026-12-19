@@ -209,7 +209,7 @@ async fn create_flow(app: &Router, token: &str, nodes: Vec<Value>, edges: Vec<Va
     let (status, body) = send(
         app,
         "POST",
-        "/api/v1/flows",
+        "/api/v1/w/u-alice/flows",
         Some(token),
         Some(json!({"name": "hooks"})),
     )
@@ -224,7 +224,7 @@ async fn save_canvas(app: &Router, token: &str, id: &str, nodes: Vec<Value>, edg
     let (get_status, current) = send(
         app,
         "GET",
-        &format!("/api/v1/flows/{id}"),
+        &format!("/api/v1/w/u-alice/flows/{id}"),
         Some(token),
         None,
     )
@@ -234,13 +234,13 @@ async fn save_canvas(app: &Router, token: &str, id: &str, nodes: Vec<Value>, edg
         StatusCode::OK,
         "load flow before save: {current}"
     );
-    let expected_revision = current["revision"].as_i64().unwrap();
+    let expected_version = current["revision"].as_i64().unwrap();
     let (status, body) = send(
         app,
         "PUT",
-        &format!("/api/v1/flows/{id}"),
+        &format!("/api/v1/w/u-alice/flows/{id}"),
         Some(token),
-        Some(json!({"expected_revision": expected_revision, "canvas_nodes": nodes, "canvas_edges": edges})),
+        Some(json!({"expected_version": expected_version, "canvas_nodes": nodes, "canvas_edges": edges})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "save canvas: {body}");
@@ -250,7 +250,7 @@ async fn deploy(app: &Router, token: &str, id: &str) -> (StatusCode, Value) {
     send(
         app,
         "POST",
-        &format!("/api/v1/flows/{id}/start"),
+        &format!("/api/v1/w/u-alice/flows/{id}/start"),
         Some(token),
         None,
     )
@@ -261,7 +261,7 @@ async fn hook(app: &Router, id: &str, path: &str, bearer: Option<&str>) -> Statu
     send(
         app,
         "POST",
-        &format!("/hook/{id}{path}"),
+        &format!("/hook/u-alice/{id}{path}"),
         bearer,
         Some(json!({})),
     )
@@ -333,6 +333,20 @@ async fn hook_and_flow_ownership_security() {
         "unknown authType must fail closed, not let the request through"
     );
 
+    // ── The URL's slug must name the flow's workspace: another user's slug
+    // and an unknown slug are the same 404 as a missing route.
+    for wrong in ["u-bob", "no-such-workspace", "Not A Slug"] {
+        let (status, _) = send(
+            &app,
+            "POST",
+            &format!("/hook/{}/{flow}/open", wrong.replace(' ', "%20")),
+            None,
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "slug {wrong}");
+    }
+
     // ── A-05: editing the canvas does not change the deployed version.
     let (nodes, edges) = two_trigger_canvas(299);
     save_canvas(&app, &alice, &flow, nodes, edges).await;
@@ -354,7 +368,7 @@ async fn hook_and_flow_ownership_security() {
     let (status, _) = send(
         &app,
         "POST",
-        &format!("/hook/{flow}/open"),
+        &format!("/hook/u-alice/{flow}/open"),
         None,
         Some(json!({ "blob": big })),
     )
@@ -438,7 +452,7 @@ async fn hook_and_flow_ownership_security() {
     let (status, _) = send(
         &app,
         "POST",
-        &format!("/api/v1/flows/{flow}/stop"),
+        &format!("/api/v1/w/u-bob/flows/{flow}/stop"),
         Some(&bob),
         None,
     )
@@ -459,7 +473,7 @@ async fn hook_and_flow_ownership_security() {
     let (status, _) = send(
         &app,
         "POST",
-        &format!("/api/v1/flows/{flow}/stop"),
+        &format!("/api/v1/w/u-alice/flows/{flow}/stop"),
         Some(&alice),
         None,
     )

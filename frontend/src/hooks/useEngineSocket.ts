@@ -1,3 +1,4 @@
+import { getActiveWorkspaceSlug } from "@/api/client";
 import type { EngineEvent } from "@/lib/schemas";
 import { parseEngineEvent, parseFlowPresenceEvent } from "@/lib/validation";
 import { useFlowStore } from "@/stores/flowStore";
@@ -206,11 +207,12 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let connectTimer: ReturnType<typeof setTimeout> | null = null;
 let refCount = 0;
 
-function getWsUrl(): string {
+function getWsUrl(slug: string): string {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   // Always same-origin so the HttpOnly session cookie is sent on the handshake
-  // (SEC-009). In dev the vite server proxies /ws to the backend.
-  return `${protocol}//${window.location.host}/ws/engine`;
+  // (SEC-009). In dev the vite server proxies /ws to the backend. The server
+  // binds the socket to `workspace` after checking membership.
+  return `${protocol}//${window.location.host}/ws/engine?workspace=${encodeURIComponent(slug)}`;
 }
 
 function doConnect() {
@@ -225,9 +227,13 @@ function doConnect() {
   // Nobody wants the connection - don't connect
   if (refCount <= 0) return;
 
+  // The socket is bound to one workspace; without one there is nothing to watch.
+  const slug = getActiveWorkspaceSlug();
+  if (!slug) return;
+
   // The server authenticates the WS from the session cookie, which the browser
   // sends automatically on this same-origin handshake — no token in JS.
-  const socket = new WebSocket(getWsUrl());
+  const socket = new WebSocket(getWsUrl(slug));
   ws = socket;
 
   socket.onopen = () => {

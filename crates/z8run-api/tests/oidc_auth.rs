@@ -900,7 +900,7 @@ async fn oidc_sign_in_scenarios() {
         "/",
     );
     let workspaces = get(&app, "/api/v1/workspaces", &[session_cookie(&owner)]).await;
-    let ws = workspaces.body["workspaces"][0]["id"]
+    let slug = workspaces.body["workspaces"][0]["slug"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -908,7 +908,7 @@ async fn oidc_sign_in_scenarios() {
         &app,
         base_request(
             "POST",
-            &format!("/api/v1/workspaces/{ws}/invites"),
+            &format!("/api/v1/w/{slug}/invites"),
             &[session_cookie(&owner)],
         )
         .header("origin", BASE)
