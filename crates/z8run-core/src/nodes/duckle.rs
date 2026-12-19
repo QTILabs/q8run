@@ -7,12 +7,14 @@ use crate::error::{Z8Error, Z8Result};
 use crate::message::FlowMessage;
 use crate::node_factory;
 use crate::utils::node_helpers::{
-    error_output_with_context, require_non_empty, resolve_template_value,
+    error_output_with_context, require_non_empty, resolve_template_value, server_url_or_env,
 };
 use serde_json::{json, Value};
 use std::time::Duration;
 use url::Url;
 
+/// Server default for the Duckle URL when a node leaves `serverUrl` blank.
+pub const DUCKLE_URL_ENV: &str = "Z8_DUCKLE_URL";
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 const MAX_TIMEOUT_MS: u64 = 300_000;
 const RUN_PATH: &str = "/api/run";
@@ -27,7 +29,7 @@ pub fn validate_duckle_config(config: &Value) -> Result<(), String> {
         .get("serverUrl")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    validate_server_url(server_url)?;
+    validate_server_url(&server_url_or_env(server_url, DUCKLE_URL_ENV))?;
 
     let bearer_token = config
         .get("bearerToken")
@@ -180,7 +182,7 @@ impl NodeExecutor for DuckleNode {
             "params" => params: value,
             "timeoutMs" => timeout_ms: u64,
         );
-        self.server_url = self.server_url.trim().to_string();
+        self.server_url = server_url_or_env(&self.server_url, DUCKLE_URL_ENV);
         self.file = self.file.trim().to_string();
         if config
             .get("timeoutMs")

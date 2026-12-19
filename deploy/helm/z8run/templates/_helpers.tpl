@@ -35,6 +35,22 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- end }}
 
+{{- define "z8run.resonateUrl" -}}
+{{- if .Values.config.resonateUrl }}
+{{- .Values.config.resonateUrl }}
+{{- else if .Values.resonate.enabled }}
+{{- printf "http://%s-resonate:8001" (include "z8run.fullname" . | trunc 54 | trimSuffix "-") }}
+{{- end }}
+{{- end }}
+
+{{- define "z8run.egressAllow" -}}
+{{- $hosts := list }}
+{{- with .Values.config.egressAllow }}{{ $hosts = append $hosts . }}{{ end }}
+{{- with (include "z8run.resonateUrl" .) }}{{ $hosts = append $hosts (urlParse .).hostname }}{{ end }}
+{{- with .Values.config.duckleUrl }}{{ $hosts = append $hosts (urlParse .).hostname }}{{ end }}
+{{- join "," $hosts }}
+{{- end }}
+
 {{- define "z8run.claimName" -}}
 {{- default (include "z8run.fullname" .) .Values.persistence.existingClaim }}
 {{- end }}

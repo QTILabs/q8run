@@ -32,6 +32,7 @@ pub struct OidcConfig {
     extra_scopes: Vec<String>,
     groups_claim: String,
     only: bool,
+    auto_provision: bool,
     button_label: String,
 }
 
@@ -42,6 +43,8 @@ pub struct OidcOptions {
     pub scopes: Option<String>,
     pub groups_claim: Option<String>,
     pub only: Option<String>,
+    /// `Z8_OIDC_AUTO_PROVISION`: unset means true.
+    pub auto_provision: Option<String>,
     pub button_label: Option<String>,
 }
 
@@ -71,6 +74,7 @@ impl OidcConfig {
                 scopes: std::env::var("Z8_OIDC_SCOPES").ok(),
                 groups_claim: std::env::var("Z8_OIDC_GROUPS_CLAIM").ok(),
                 only: std::env::var("Z8_OIDC_ONLY").ok(),
+                auto_provision: std::env::var("Z8_OIDC_AUTO_PROVISION").ok(),
                 button_label: std::env::var("Z8_OIDC_BUTTON_LABEL").ok(),
             },
         )
@@ -90,6 +94,14 @@ impl OidcConfig {
                 "1" | "true" | "yes"
             )
         });
+        let auto_provision = match options.auto_provision.as_deref().map(str::trim) {
+            None => true,
+            Some(value) => match value.to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" => true,
+                "false" | "0" | "no" => false,
+                _ => bail!("Z8_OIDC_AUTO_PROVISION must be true or false"),
+            },
+        };
         if issuer.is_none()
             && client_id.is_none()
             && client_secret.is_none()
@@ -173,6 +185,7 @@ impl OidcConfig {
             extra_scopes,
             groups_claim,
             only,
+            auto_provision,
             button_label,
         }))
     }
@@ -323,6 +336,11 @@ pub struct OidcIdentity {
 }
 
 impl OidcProvider {
+    /// Whether a first-time identity may create a new account without an invite.
+    pub fn auto_provision(&self) -> bool {
+        self.config.auto_provision
+    }
+
     /// Login-page behaviour configured by the operator.
     pub fn login_mode(&self) -> LoginMode {
         LoginMode {

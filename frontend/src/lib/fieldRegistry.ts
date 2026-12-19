@@ -865,7 +865,7 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     type: "text",
     placeholder: "https://duckle.internal",
     mono: true,
-    hint: "Private or in-cluster servers require Z8_EGRESS_ALLOW.",
+    hint: "Private or in-cluster servers require Z8_EGRESS_ALLOW. Leave empty to use the server default (Z8_DUCKLE_URL).",
   },
   "duckle:bearerToken": {
     type: "vault",
@@ -954,6 +954,7 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     type: "text",
     placeholder: "http://resonate:8001",
     mono: true,
+    hint: "Leave empty to use the server default (Z8_RESONATE_URL).",
   },
   "resonate:bearerToken": {
     type: "vault",

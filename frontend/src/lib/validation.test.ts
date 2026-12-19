@@ -174,6 +174,7 @@ describe("auth providers", () => {
     const parsed = AuthProvidersSchema.parse({
       oidc_enabled: true,
       local_enabled: false,
+      oidc_only: true,
       oidc_button_label: "Sign in with Keycloak",
     });
     expect(parsed.local_enabled).toBe(false);
@@ -184,6 +185,7 @@ describe("auth providers", () => {
     expect(() =>
       AuthProvidersSchema.parse({
         oidc_enabled: false,
+        oidc_only: false,
         oidc_button_label: null,
       }),
     ).toThrow();

@@ -4,12 +4,16 @@ use crate::configure_fields;
 use crate::engine::{NodeExecutor, NodeExecutorFactory};
 use crate::message::FlowMessage;
 use crate::resonate::{ResonateGateway, ResonateInvokeRequest};
-use crate::utils::node_helpers::{error_output_with_context, resolve_template_value};
+use crate::utils::node_helpers::{
+    error_output_with_context, resolve_template_value, server_url_or_env,
+};
 use crate::Z8Result;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// Server default for the Resonate URL when a node leaves `serverUrl` blank.
+pub const RESONATE_URL_ENV: &str = "Z8_RESONATE_URL";
 const MAX_TIMEOUT_MS: u64 = 300_000;
 
 pub struct ResonateNode {
@@ -147,6 +151,7 @@ impl NodeExecutor for ResonateNode {
             "resolution" => resolution: str,
             "timeoutMs" => timeout_ms: u64,
         );
+        self.server_url = server_url_or_env(&self.server_url, RESONATE_URL_ENV);
         self.workspace_id = config_uuid(&config, "__z8_workspace");
         self.flow_id = config_uuid(&config, "__z8_flow");
         self.node_id = config_uuid(&config, "__z8_node");

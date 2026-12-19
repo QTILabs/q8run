@@ -8,6 +8,17 @@ use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
 
+/// Returns the configured server URL, or the environment default when blank.
+pub fn server_url_or_env(configured: &str, env_key: &str) -> String {
+    let configured = configured.trim();
+    if !configured.is_empty() {
+        return configured.to_string();
+    }
+    std::env::var(env_key)
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default()
+}
+
 /// Validate that a string field is not empty.
 ///
 /// Replaces the repeated pattern:
@@ -291,6 +302,17 @@ mod tests {
             serde_json::json!({"data": "test"}),
             Uuid::nil(),
         )
+    }
+
+    #[test]
+    fn server_url_or_env_prefers_the_configured_value() {
+        let key = "Z8_TEST_SERVER_URL_OR_ENV";
+        // SAFETY: the key is unique to this test, so no other thread reads it.
+        unsafe { std::env::set_var(key, " http://default:1 ") };
+        assert_eq!(server_url_or_env("  ", key), "http://default:1");
+        assert_eq!(server_url_or_env(" http://own:2 ", key), "http://own:2");
+        unsafe { std::env::remove_var(key) };
+        assert_eq!(server_url_or_env("", key), "");
     }
 
     #[test]
