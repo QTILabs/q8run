@@ -548,7 +548,11 @@ mod tests {
         use crate::repository::WorkspaceRepository;
         let (vault, storage) = memory_vault().await;
         let alice = register(&storage, "alice").await;
-        let team = storage.create_workspace(alice, "team").await.unwrap().id;
+        let team = storage
+            .create_workspace(alice, "team", None)
+            .await
+            .unwrap()
+            .id;
         let personal = personal_workspace_id(alice);
 
         // Same key name in two workspaces of one user stays independent.

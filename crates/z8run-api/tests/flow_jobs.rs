@@ -104,7 +104,7 @@ async fn create_flow(app: &Router, token: &str, name: &str, nodes: Vec<Value>) -
     let (status, body) = send(
         app,
         "POST",
-        "/api/v1/flows",
+        "/api/v1/w/u-flow-jobs/flows",
         Some(token),
         Some(json!({"name": name})),
     )
@@ -114,7 +114,7 @@ async fn create_flow(app: &Router, token: &str, name: &str, nodes: Vec<Value>) -
     let (status, current) = send(
         app,
         "GET",
-        &format!("/api/v1/flows/{id}"),
+        &format!("/api/v1/w/u-flow-jobs/flows/{id}"),
         Some(token),
         None,
     )
@@ -123,10 +123,10 @@ async fn create_flow(app: &Router, token: &str, name: &str, nodes: Vec<Value>) -
     let (status, body) = send(
         app,
         "PUT",
-        &format!("/api/v1/flows/{id}"),
+        &format!("/api/v1/w/u-flow-jobs/flows/{id}"),
         Some(token),
         Some(json!({
-            "expected_revision": current["revision"],
+            "expected_version": current["revision"],
             "canvas_nodes": nodes,
             "canvas_edges": []
         })),
@@ -155,7 +155,7 @@ async fn flow_jobs_queue_manual_runs_validate_schedules_and_stop_atomically() {
     let (status, body) = send(
         &app,
         "POST",
-        &format!("/api/v1/flows/{manual}/start"),
+        &format!("/api/v1/w/u-flow-jobs/flows/{manual}/start"),
         Some(&token),
         None,
     )
@@ -198,7 +198,7 @@ async fn flow_jobs_queue_manual_runs_validate_schedules_and_stop_atomically() {
         let (status, _) = send(
             &app,
             "POST",
-            &format!("/api/v1/flows/{id}/start"),
+            &format!("/api/v1/w/u-flow-jobs/flows/{id}/start"),
             Some(&token),
             None,
         )
@@ -220,7 +220,7 @@ async fn flow_jobs_queue_manual_runs_validate_schedules_and_stop_atomically() {
     let (status, body) = send(
         &app,
         "POST",
-        &format!("/api/v1/flows/{scheduled}/start"),
+        &format!("/api/v1/w/u-flow-jobs/flows/{scheduled}/start"),
         Some(&token),
         None,
     )
@@ -238,7 +238,7 @@ async fn flow_jobs_queue_manual_runs_validate_schedules_and_stop_atomically() {
     let (status, body) = send(
         &app,
         "POST",
-        &format!("/api/v1/flows/{scheduled}/stop"),
+        &format!("/api/v1/w/u-flow-jobs/flows/{scheduled}/stop"),
         Some(&token),
         None,
     )

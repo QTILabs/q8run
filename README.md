@@ -156,13 +156,15 @@ The server starts on `http://localhost:7700`.
 # Health check
 curl http://localhost:7700/api/v1/health
 
+# Workspace routes live under /api/v1/w/{slug}/...; a new account's personal
+# workspace is u-<username> (list yours with GET /api/v1/workspaces).
 # Create a flow
-curl -X POST http://localhost:7700/api/v1/flows \
+curl -X POST http://localhost:7700/api/v1/w/u-alice/flows \
   -H "Content-Type: application/json" \
   -d '{"name": "My First Flow"}'
 
 # List all flows
-curl http://localhost:7700/api/v1/flows
+curl http://localhost:7700/api/v1/w/u-alice/flows
 ```
 
 ## Architecture
@@ -273,20 +275,24 @@ outbound (egress) policy for flows, database node limits and webhook limits.
 |---|---|---|
 | `GET` | `/api/v1/health` | Health check |
 | `GET` | `/api/v1/info` | Server information |
-| `GET` | `/api/v1/flows` | List flows with revision and last-editor metadata |
-| `POST` | `/api/v1/flows` | Create a new flow |
-| `GET` | `/api/v1/flows/{id}` | Get flow by ID, including its revision |
-| `PUT` | `/api/v1/flows/{id}` | Update flow; requires `expected_revision`; stale saves return `409` |
-| `DELETE` | `/api/v1/flows/{id}` | Delete a flow |
-| `POST` | `/api/v1/flows/{id}/start` | Start flow execution |
-| `POST` | `/api/v1/flows/{id}/stop` | Stop flow execution |
-| `POST` | `/api/v1/mcp/tools` | Discover MCP tools for the active workspace; developer, admin or owner only; does not invoke tools |
-| `GET` | `/api/v1/openapi-specs` | List OpenAPI specs in the active workspace |
-| `POST` | `/api/v1/openapi-specs` | Import an OpenAPI JSON spec (2 MiB maximum; developer, admin or owner only) |
-| `GET` | `/api/v1/openapi-specs/{id}/operations` | Read a workspace spec's operations |
-| `DELETE` | `/api/v1/openapi-specs/{id}` | Delete a workspace spec (developer, admin or owner only) |
+| `GET` | `/api/v1/workspaces` | Workspaces you belong to, with their `slug` and your role |
+| `POST` | `/api/v1/workspaces` | Create a workspace; the slug is derived from the name unless you send a valid `slug` (`422`) that is free (`409`) |
+| `GET` | `/api/v1/w/{slug}/flows` | List flows with revision and last-editor metadata |
+| `POST` | `/api/v1/w/{slug}/flows` | Create a new flow |
+| `GET` | `/api/v1/w/{slug}/flows/{id}` | Get flow by ID, including its revision |
+| `PUT` | `/api/v1/w/{slug}/flows/{id}` | Update flow; requires `expected_version`; stale saves return `409` |
+| `DELETE` | `/api/v1/w/{slug}/flows/{id}` | Delete a flow |
+| `POST` | `/api/v1/w/{slug}/flows/{id}/start` | Start flow execution |
+| `POST` | `/api/v1/w/{slug}/flows/{id}/stop` | Stop flow execution |
+| `POST` | `/api/v1/w/{slug}/mcp/tools` | Discover MCP tools for the workspace; developer, admin or owner only; does not invoke tools |
+| `GET` | `/api/v1/w/{slug}/openapi-specs` | List OpenAPI specs in the workspace |
+| `POST` | `/api/v1/w/{slug}/openapi-specs` | Import an OpenAPI JSON spec (2 MiB maximum; developer, admin or owner only) |
+| `GET` | `/api/v1/w/{slug}/openapi-specs/{id}/operations` | Read a workspace spec's operations |
+| `DELETE` | `/api/v1/w/{slug}/openapi-specs/{id}` | Delete a workspace spec (developer, admin or owner only) |
 
-Flow updates must send the `expected_revision` returned by the latest list/detail response. A stale save returns `409` with `current_revision` and `updated_by`.
+Everything below `/api/v1/w/{slug}/` (flows, MCP discovery, OpenAPI specs, vault, connector bindings, members, invites and group mappings) is scoped to the workspace named by `{slug}`: `^[a-z0-9][a-z0-9-]{0,62}$`, `u-<username>` for personal workspaces. A slug is only a label: the server checks your live membership on every request, and an unknown slug and a workspace you are not in both return `404`.
+
+Flow updates must send the `expected_version` (the `revision` returned by the latest list/detail response). A stale save returns `409` with `current_revision` and `updated_by`.
 
 MCP discovery accepts `{ "serverUrl": "https://…", "bearerToken": "vault:<key>" }`; an optional bearer token may also be supplied directly by API clients. The editor stores credentials as workspace vault references; endpoint URLs with userinfo are rejected. Discovery is capped at 1,000 tools and 1 MiB of tool-list response data.
 
@@ -294,7 +300,7 @@ OpenAPI imports accept JSON only, with a 2 MiB upload limit and a 2,000-operatio
 
 ### WebSocket
 
-Connect to `ws://localhost:7700/ws/engine` to receive execution events as JSON messages (`flow_started`, `node_completed`, `flow_stopped`, ...). The connection is authenticated with the session cookie, and events are limited to the active workspace. In an editor, send `{"type":"presence.join","flow_id":"<uuid>"}` and `{"type":"presence.leave","flow_id":"<uuid>"}`; `flow_presence` updates include everyone currently connected to that flow, while the editor badges omit the current user. Each connection may join at most 16 flows. Presence is advisory and local to one server process.
+Connect to `ws://localhost:7700/ws/engine?workspace={slug}` (required, `400` without it; `404` when the slug is unknown or you are not a member) to receive execution events as JSON messages (`flow_started`, `node_completed`, `flow_stopped`, ...). The connection is authenticated with the session cookie, and events are limited to that workspace. In an editor, send `{"type":"presence.join","flow_id":"<uuid>"}` and `{"type":"presence.leave","flow_id":"<uuid>"}`; `flow_presence` updates include everyone currently connected to that flow, while the editor badges omit the current user. Each connection may join at most 16 flows. Presence is advisory and local to one server process.
 
 ## Built-in Nodes
 
@@ -322,7 +328,7 @@ z8run ships with 41 built-in nodes (the authoritative list is the `register_node
 - [x] Visual node editor (React Flow + Zustand + Tailwind)
 - [x] 41 built-in nodes (HTTP In/Out/Request, MCP Tool, OpenAPI Operation, Debug, Function, Switch, Filter, Delay, Timer, Webhook, JSON Transform, Database, MQTT, CSV, Aggregator, Batch, Mapper, Sanitize, If/Else, Loop, triggers + 12 AI nodes)
 - [x] Real-time WebSocket execution events
-- [x] Namespaced hook routes (`/hook/{flow_id}/{path}`)
+- [x] Namespaced hook routes (`/hook/{workspace_slug}/{flow_id}/{path}`)
 - [x] Smart config UI (dropdowns, password fields, code editors)
 - [x] Multi-database support (PostgreSQL, MySQL, SQLite)
 - [x] Flow management UI (list, create, delete from browser)

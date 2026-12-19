@@ -108,6 +108,7 @@ fn callback_signature(secret: &str, timestamp: &str, nonce: &str, body: &[u8]) -
 
 async fn post_callback(
     app: &Router,
+    slug: &str,
     flow_id: Uuid,
     body: &str,
     timestamp: &str,
@@ -116,7 +117,7 @@ async fn post_callback(
 ) -> StatusCode {
     let request = Request::builder()
         .method("POST")
-        .uri(format!("/hook/{flow_id}/resonate"))
+        .uri(format!("/hook/{slug}/{flow_id}/resonate"))
         .header(header::CONTENT_TYPE, "application/json")
         .header("x-z8-timestamp", timestamp)
         .header("x-z8-nonce", nonce)
@@ -141,6 +142,7 @@ async fn invoke_is_stable_and_child_settlement_is_workspace_scoped() {
     let vault = Arc::new(SqliteCredentialVault::new(pool, "resonate-test-vault-key"));
 
     let owner_id = Uuid::now_v7();
+    let owner_slug = z8run_storage::slug::personal_slug(&format!("owner-{}", owner_id.simple()));
     storage
         .create_user(&UserRecord {
             id: owner_id,
@@ -406,7 +408,16 @@ async fn invoke_is_stable_and_child_settlement_is_workspace_scoped() {
     let timestamp = chrono::Utc::now().timestamp().to_string();
     let nonce = "callback-nonce-0001";
     assert_eq!(
-        post_callback(&app, flow.id, &callback_body, &timestamp, nonce, "00").await,
+        post_callback(
+            &app,
+            &owner_slug,
+            flow.id,
+            &callback_body,
+            &timestamp,
+            nonce,
+            "00"
+        )
+        .await,
         StatusCode::UNAUTHORIZED
     );
     assert!(storage
@@ -429,6 +440,7 @@ async fn invoke_is_stable_and_child_settlement_is_workspace_scoped() {
     assert_eq!(
         post_callback(
             &app,
+            &owner_slug,
             flow.id,
             &callback_body,
             &expired_timestamp,
@@ -446,11 +458,29 @@ async fn invoke_is_stable_and_child_settlement_is_workspace_scoped() {
         callback_body.as_bytes(),
     );
     assert_eq!(
-        post_callback(&app, flow.id, &callback_body, &timestamp, nonce, &signature).await,
+        post_callback(
+            &app,
+            &owner_slug,
+            flow.id,
+            &callback_body,
+            &timestamp,
+            nonce,
+            &signature
+        )
+        .await,
         StatusCode::ACCEPTED
     );
     assert_eq!(
-        post_callback(&app, flow.id, &callback_body, &timestamp, nonce, &signature).await,
+        post_callback(
+            &app,
+            &owner_slug,
+            flow.id,
+            &callback_body,
+            &timestamp,
+            nonce,
+            &signature
+        )
+        .await,
         StatusCode::UNAUTHORIZED
     );
     let child = storage

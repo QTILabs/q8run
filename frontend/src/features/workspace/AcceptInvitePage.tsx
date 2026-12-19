@@ -8,6 +8,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 export function AcceptInvitePage() {
   const { token = "" } = useParams();
   const navigate = useNavigate();
+  const loadWorkspaces = useAuthStore((s) => s.loadWorkspaces);
   const switchWorkspace = useAuthStore((s) => s.switchWorkspace);
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -33,7 +34,9 @@ export function AcceptInvitePage() {
     setError(null);
     try {
       const res = await workspacesApi.acceptInvite(token);
-      await switchWorkspace(res.workspace_id);
+      // The new membership is not in the workspace list yet.
+      await loadWorkspaces();
+      switchWorkspace(res.workspace_slug);
       navigate("/", { replace: true });
     } catch (e) {
       const status = e instanceof HTTPError ? e.response.status : 0;

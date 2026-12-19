@@ -361,7 +361,7 @@ impl FlowRepository for PgStorage {
         &self,
         workspace_id: Uuid,
         flow: &Flow,
-        expected_revision: i64,
+        expected_version: i64,
         updated_by: Uuid,
     ) -> Result<i64, StorageError> {
         let mut conn = tenant_conn(&self.pool, workspace_id).await?;
@@ -385,7 +385,7 @@ impl FlowRepository for PgStorage {
         .bind(updated_by.to_string())
         .bind(flow.id.to_string())
         .bind(workspace_id.to_string())
-        .bind(expected_revision)
+        .bind(expected_version)
         .fetch_optional(&mut *conn)
         .await?;
 
@@ -2258,16 +2258,23 @@ impl WorkspaceRepository for PgStorage {
         &self,
         owner_id: Uuid,
         name: &str,
+        slug: Option<&str>,
     ) -> Result<Workspace, StorageError> {
         let id = Uuid::now_v7();
         let now = chrono::Utc::now();
         let mut tx = system_tx(&self.pool).await?;
-        sqlx::query("INSERT INTO workspaces (id, name, created_at) VALUES ($1, $2, $3)")
+        let slug = match slug {
+            Some(slug) => slug.to_owned(),
+            None => free_slug(&mut tx, crate::slug::workspace_slug(name, id), id).await?,
+        };
+        sqlx::query("INSERT INTO workspaces (id, name, slug, created_at) VALUES ($1, $2, $3, $4)")
             .bind(id.to_string())
             .bind(name)
+            .bind(&slug)
             .bind(now)
             .execute(&mut *tx)
-            .await?;
+            .await
+            .map_err(|e| conflict_or_db(e, "workspace slug already taken"))?;
         sqlx::query(
             "INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES ($1, $2, 'owner', $3)",
         )
@@ -2280,8 +2287,27 @@ impl WorkspaceRepository for PgStorage {
         Ok(Workspace {
             id,
             name: name.to_string(),
+            slug,
             created_at: now,
         })
+    }
+
+    async fn workspace_id_by_slug(&self, slug: &str) -> Result<Option<Uuid>, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
+        let row: Option<(String,)> = sqlx::query_as("SELECT id FROM workspaces WHERE slug = $1")
+            .bind(slug)
+            .fetch_optional(&mut *conn)
+            .await?;
+        row.map(|(id,)| parse_uuid(&id)).transpose()
+    }
+
+    async fn workspace_slug(&self, workspace_id: Uuid) -> Result<Option<String>, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
+        let row: Option<(String,)> = sqlx::query_as("SELECT slug FROM workspaces WHERE id = $1")
+            .bind(workspace_id.to_string())
+            .fetch_optional(&mut *conn)
+            .await?;
+        Ok(row.map(|(slug,)| slug))
     }
 
     async fn list_workspaces_for_user(
@@ -2289,8 +2315,8 @@ impl WorkspaceRepository for PgStorage {
         user_id: Uuid,
     ) -> Result<Vec<WorkspaceMembership>, StorageError> {
         let mut conn = system_conn(&self.pool).await?;
-        let rows: Vec<(String, String, String)> = sqlx::query_as(
-            r#"SELECT w.id, w.name, m.role FROM workspace_members m
+        let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+            r#"SELECT w.id, w.name, w.slug, m.role FROM workspace_members m
                JOIN workspaces w ON w.id = m.workspace_id
                WHERE m.user_id = $1 ORDER BY w.created_at, w.id"#,
         )
@@ -2299,10 +2325,11 @@ impl WorkspaceRepository for PgStorage {
         .await?;
 
         rows.into_iter()
-            .map(|(id, name, role)| {
+            .map(|(id, name, slug, role)| {
                 Ok(WorkspaceMembership {
                     id: parse_uuid(&id)?,
                     name,
+                    slug,
                     role: WorkspaceRole::parse(&role)?,
                 })
             })
@@ -3003,6 +3030,23 @@ fn user_record(row: UserRow) -> Result<UserRecord, StorageError> {
     })
 }
 
+/// `base`, or `base` with `id`'s suffix when another workspace already has it.
+async fn free_slug(
+    conn: &mut sqlx::PgConnection,
+    base: String,
+    id: Uuid,
+) -> Result<String, sqlx::Error> {
+    let taken: Option<(i32,)> = sqlx::query_as("SELECT 1 FROM workspaces WHERE slug = $1")
+        .bind(&base)
+        .fetch_optional(&mut *conn)
+        .await?;
+    Ok(if taken.is_some() {
+        crate::slug::with_id_suffix(&base, id)
+    } else {
+        base
+    })
+}
+
 /// Inserts a user, their personal workspace and owner membership.
 /// `password_hash` is `None` for OIDC-only users.
 async fn insert_user_with_workspace(
@@ -3024,11 +3068,20 @@ async fn insert_user_with_workspace(
     .bind(user.updated_at)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("INSERT INTO workspaces (id, name, created_at) VALUES ($1, 'Personal', $2)")
-        .bind(&workspace_id)
-        .bind(user.created_at)
-        .execute(&mut *tx)
-        .await?;
+    let slug = free_slug(
+        &mut *tx,
+        crate::slug::personal_slug(&user.username),
+        personal_workspace_id(user.id),
+    )
+    .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (id, name, slug, created_at) VALUES ($1, 'Personal', $2, $3)",
+    )
+    .bind(&workspace_id)
+    .bind(slug)
+    .bind(user.created_at)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES ($1, $2, 'owner', $3)",
     )

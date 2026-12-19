@@ -132,12 +132,16 @@ async fn invite_links_grant_membership() {
     let (carol, _) = register(&app, "inv_carol").await;
     let (_, ws_list) = send(&app, "GET", "/api/v1/workspaces", &owner, None).await;
     let ws = ws_list["workspaces"][0]["id"].as_str().unwrap().to_string();
+    let slug = ws_list["workspaces"][0]["slug"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     // Owner creates a single-use developer invite.
     let (st, inv) = send(
         &app,
         "POST",
-        &format!("/api/v1/workspaces/{ws}/invites"),
+        &format!("/api/v1/w/{slug}/invites"),
         &owner,
         Some(json!({"role": "developer"})),
     )
@@ -165,7 +169,7 @@ async fn invite_links_grant_membership() {
     let (st, members) = send(
         &app,
         "GET",
-        &format!("/api/v1/workspaces/{ws}/members"),
+        &format!("/api/v1/w/{slug}/members"),
         &bob,
         None,
     )
@@ -195,7 +199,7 @@ async fn invite_links_grant_membership() {
     let (_, listed) = send(
         &app,
         "GET",
-        &format!("/api/v1/workspaces/{ws}/invites"),
+        &format!("/api/v1/w/{slug}/invites"),
         &owner,
         None,
     )
@@ -207,7 +211,7 @@ async fn invite_links_grant_membership() {
     let (st, pinned) = send(
         &app,
         "POST",
-        &format!("/api/v1/workspaces/{ws}/invites"),
+        &format!("/api/v1/w/{slug}/invites"),
         &owner,
         Some(json!({"role": "viewer", "email": "inv_carol@example.com", "max_uses": null})),
     )
@@ -216,7 +220,7 @@ async fn invite_links_grant_membership() {
     let (_, pinned) = send(
         &app,
         "POST",
-        &format!("/api/v1/workspaces/{ws}/invites"),
+        &format!("/api/v1/w/{slug}/invites"),
         &owner,
         Some(json!({"role": "viewer", "email": "INV_Carol@example.com"})),
     )
@@ -246,7 +250,7 @@ async fn invite_links_grant_membership() {
     let (_, rev) = send(
         &app,
         "POST",
-        &format!("/api/v1/workspaces/{ws}/invites"),
+        &format!("/api/v1/w/{slug}/invites"),
         &owner,
         Some(json!({"role": "viewer"})),
     )
@@ -255,10 +259,7 @@ async fn invite_links_grant_membership() {
     let (st, _) = send(
         &app,
         "DELETE",
-        &format!(
-            "/api/v1/workspaces/{ws}/invites/{}",
-            rev["id"].as_str().unwrap()
-        ),
+        &format!("/api/v1/w/{slug}/invites/{}", rev["id"].as_str().unwrap()),
         &owner,
         None,
     )
@@ -276,7 +277,7 @@ async fn invite_links_grant_membership() {
     let (st, _) = send(
         &app,
         "POST",
-        &format!("/api/v1/workspaces/{ws}/invites"),
+        &format!("/api/v1/w/{slug}/invites"),
         &bob,
         Some(json!({"role": "viewer"})),
     )
@@ -300,7 +301,7 @@ async fn invite_links_grant_membership() {
     let (st, _) = send(
         &app,
         "GET",
-        &format!("/api/v1/workspaces/{ws}/members"),
+        &format!("/api/v1/w/{slug}/members"),
         &wrong,
         None,
     )

@@ -10,7 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 const inputClass =
   "bg-slate-800 border border-slate-700 rounded-md px-3 py-2 text-sm text-slate-200";
 
-export function InvitesSection({ workspaceId }: { workspaceId: string }) {
+export function InvitesSection({ slug }: { slug: string }) {
   const [invites, setInvites] = useState<Invite[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,17 +39,17 @@ export function InvitesSection({ workspaceId }: { workspaceId: string }) {
     let cancelled = false;
     setInvites([]);
     setCreated(null);
-    load(workspaceId, () => cancelled);
+    load(slug, () => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [load, workspaceId]);
+  }, [load, slug]);
 
   const create = async () => {
     setSaving(true);
     setError(null);
     try {
-      const invite = await workspacesApi.createInvite(workspaceId, {
+      const invite = await workspacesApi.createInvite(slug, {
         role,
         email: email.trim() || undefined,
         expires_in_hours: hours,
@@ -64,7 +64,7 @@ export function InvitesSection({ workspaceId }: { workspaceId: string }) {
       });
       setCopied(false);
       setEmail("");
-      await load(workspaceId, () => false);
+      await load(slug, () => false);
     } catch {
       setError("Failed to create invite");
     } finally {
@@ -74,8 +74,8 @@ export function InvitesSection({ workspaceId }: { workspaceId: string }) {
 
   const revoke = async (id: string) => {
     try {
-      await workspacesApi.revokeInvite(workspaceId, id);
-      await load(workspaceId, () => false);
+      await workspacesApi.revokeInvite(slug, id);
+      await load(slug, () => false);
     } catch {
       setError("Failed to revoke invite");
     }

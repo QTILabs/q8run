@@ -18,24 +18,24 @@ HTTP/WebSocket server for [z8run](https://github.com/z8run/z8run), built on [Axu
 |--------|------|-------------|
 | `GET` | `/api/v1/health` | Health check |
 | `GET` | `/api/v1/info` | Server information |
-| `GET` | `/api/v1/flows` | List all flows |
-| `POST` | `/api/v1/flows` | Create a new flow |
-| `GET` | `/api/v1/flows/{id}` | Get flow by ID |
-| `PUT` | `/api/v1/flows/{id}` | Update flow |
-| `DELETE` | `/api/v1/flows/{id}` | Delete flow |
-| `POST` | `/api/v1/flows/{id}/start` | Start flow execution |
-| `POST` | `/api/v1/flows/{id}/stop` | Stop flow execution |
-| `GET` | `/api/v1/flows/{id}/export` | Export flow as JSON |
-| `POST` | `/api/v1/flows/import` | Import flow from JSON |
-| `GET` | `/api/v1/vault` | List credential keys |
-| `POST` | `/api/v1/vault` | Store a credential |
-| `DELETE` | `/api/v1/vault/{key}` | Delete a credential |
-| `POST` | `/api/v1/auth/register` | Register user |
-| `POST` | `/api/v1/auth/login` | Login |
+| `GET` | `/api/v1/w/{slug}/flows` | List all flows |
+| `POST` | `/api/v1/w/{slug}/flows` | Create a new flow |
+| `GET` | `/api/v1/w/{slug}/flows/{id}` | Get flow by ID |
+| `PUT` | `/api/v1/w/{slug}/flows/{id}` | Update flow |
+| `DELETE` | `/api/v1/w/{slug}/flows/{id}` | Delete flow |
+| `POST` | `/api/v1/w/{slug}/flows/{id}/start` | Start flow execution |
+| `POST` | `/api/v1/w/{slug}/flows/{id}/stop` | Stop flow execution |
+| `GET` | `/api/v1/w/{slug}/flows/{id}/export` | Export flow as JSON |
+| `POST` | `/api/v1/w/{slug}/flows/import` | Import flow from JSON |
+| `GET` | `/api/v1/w/{slug}/vault` | List credential keys |
+| `POST` | `/api/v1/w/{slug}/vault` | Store a credential |
+| `DELETE` | `/api/v1/w/{slug}/vault/{key}` | Delete a credential |
+| `POST` | `/auth/register` | Register user |
+| `POST` | `/auth/login` | Login |
 
 ## WebSocket
 
-Connect to `ws://localhost:7700/ws/engine` to receive real-time execution events:
+Connect to `ws://localhost:7700/ws/engine?workspace={slug}` to receive real-time execution events:
 
 ```json
 {"event": "NodeCompleted", "node_id": "llm-1", "duration_ms": 1200}
@@ -46,7 +46,7 @@ Connect to `ws://localhost:7700/ws/engine` to receive real-time execution events
 Trigger flows via HTTP:
 
 ```bash
-curl -X POST http://localhost:7700/hook/{flow_id}/my-path \
+curl -X POST http://localhost:7700/hook/{workspace_slug}/{flow_id}/my-path \
   -H "Content-Type: application/json" \
   -d '{"message": "hello"}'
 ```

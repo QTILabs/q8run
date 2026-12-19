@@ -229,7 +229,7 @@ async fn group_mapping_grants_and_revokes_access() {
     .await;
     assert_eq!(s, StatusCode::OK, "{team}");
     let team_id = team["id"].as_str().unwrap().to_owned();
-    let maps = format!("/api/v1/workspaces/{team_id}/group-mappings");
+    let maps = "/api/v1/w/team/group-mappings".to_string();
 
     // Validation: owner role and empty group are rejected.
     for bad in [
@@ -285,39 +285,11 @@ async fn group_mapping_grants_and_revokes_access() {
         .find(|w| w["id"] == team_id.as_str())
         .expect("mapped workspace listed");
     assert_eq!(entry["role"], "developer");
+    let team_token = user.clone();
     let (s, b) = api(
         &app,
         "POST",
-        "/auth/workspace",
-        &user,
-        Some(json!({"workspace_id": team_id})),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK, "{b}");
-    let (_, headers, _) = call(
-        &app,
-        "POST",
-        "/auth/workspace",
-        Some(&user),
-        None,
-        Some(json!({"workspace_id": team_id})),
-    )
-    .await;
-    let team_token = headers
-        .get_all("set-cookie")
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .find_map(|c| {
-            c.strip_prefix("z8_session=")?
-                .split(';')
-                .next()
-                .map(str::to_owned)
-        })
-        .expect("switch issues a session");
-    let (s, b) = api(
-        &app,
-        "POST",
-        "/api/v1/flows",
+        "/api/v1/w/team/flows",
         &team_token,
         Some(json!({"name": "f"})),
     )
@@ -345,12 +317,8 @@ async fn group_mapping_grants_and_revokes_access() {
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{b}");
-    let (s, b) = api(&app, "GET", "/api/v1/flows", &team_token, None).await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(
-        b["error"]["message"],
-        "Not a member of the active workspace"
-    );
+    let (s, b) = api(&app, "GET", "/api/v1/w/team/flows", &team_token, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{b}");
     assert_eq!(
         api(
             &app,

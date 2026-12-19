@@ -1,4 +1,4 @@
-import { api } from "@/api/client";
+import { api, inWorkspace } from "@/api/client";
 import {
   type OpenApiOperationsResponse,
   OpenApiOperationsResponseSchema,
@@ -16,13 +16,13 @@ export type {
 export const openApiApi = {
   list: (): Promise<OpenApiSpecSummary[]> =>
     api
-      .get("openapi-specs")
+      .get(inWorkspace("openapi-specs"))
       .json<unknown>()
       .then((r) => OpenApiSpecListSchema.parse(r).specs),
 
   operations: (id: string): Promise<OpenApiOperationsResponse> =>
     api
-      .get(`openapi-specs/${encodeURIComponent(id)}/operations`)
+      .get(inWorkspace(`openapi-specs/${encodeURIComponent(id)}/operations`))
       .json<unknown>()
       .then((r) => OpenApiOperationsResponseSchema.parse(r)),
 
@@ -31,12 +31,14 @@ export const openApiApi = {
     spec: Record<string, unknown>,
   ): Promise<OpenApiSpecSummary> =>
     api
-      .post("openapi-specs", { json: { name, spec }, retry: 0 })
+      .post(inWorkspace("openapi-specs"), { json: { name, spec }, retry: 0 })
       .json<unknown>()
       .then((r) => OpenApiSpecSummarySchema.parse(r)),
 
   remove: (id: string): Promise<void> =>
     api
-      .delete(`openapi-specs/${encodeURIComponent(id)}`, { retry: 0 })
+      .delete(inWorkspace(`openapi-specs/${encodeURIComponent(id)}`), {
+        retry: 0,
+      })
       .then(() => undefined),
 };

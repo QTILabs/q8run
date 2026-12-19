@@ -3,7 +3,7 @@
 use argon2::password_hash::SaltString;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Query, State};
 use axum::http::header::{COOKIE, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, Method, Request};
 use axum::middleware::Next;
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use uuid::Uuid;
-use z8run_storage::repository::{personal_workspace_id, UserRecord, WorkspaceRole};
+use z8run_storage::repository::{personal_workspace_id, UserRecord, WorkspaceMembership};
 
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -33,10 +33,6 @@ pub struct Claims {
     /// Global user roles. Informational only: workspace access is decided by
     /// live workspace membership, never by this field.
     pub roles: Vec<String>,
-    /// Workspace this session is bound to. Signed, but only a selector: the
-    /// workspace middleware re-checks live membership on every request.
-    /// Tokens without it fail to decode, so pre-workspace sessions are 401.
-    pub workspace_id: Uuid,
     /// Expiration timestamp (epoch seconds).
     pub exp: i64,
     /// Issued at timestamp.
@@ -44,13 +40,12 @@ pub struct Claims {
 }
 
 impl Claims {
-    /// Creates claims for a user bound to a workspace.
+    /// Creates claims for a user.
     pub fn new(
         user_id: Uuid,
         name: String,
         email: String,
         roles: Vec<String>,
-        workspace_id: Uuid,
         ttl_hours: i64,
     ) -> Self {
         let now = chrono::Utc::now().timestamp();
@@ -59,7 +54,6 @@ impl Claims {
             name,
             email,
             roles,
-            workspace_id,
             exp: now + (ttl_hours * 3600),
             iat: now,
         }
@@ -193,79 +187,54 @@ pub struct UserInfo {
     pub email: String,
     pub username: String,
     pub roles: Vec<String>,
-    /// Workspace the session is bound to (the signed `workspace_id` claim).
-    pub active_workspace_id: String,
-    /// Live role in that workspace; `null` when the membership was removed
-    /// (the session keeps its identity but is authorized for nothing).
-    pub workspace_role: Option<WorkspaceRole>,
+    /// Workspaces the user belongs to, with slug and live role. The session
+    /// selects none of them: each request names its workspace in the URL.
+    pub workspaces: Vec<WorkspaceMembership>,
+    /// Slug the UI opens first: the personal workspace while the user is
+    /// still a member, else the first membership, `null` with none.
+    pub default_workspace_slug: Option<String>,
 }
 
 impl UserInfo {
-    fn new(user: &UserRecord, workspace_id: Uuid, role: Option<WorkspaceRole>) -> Self {
-        Self {
+    /// Loads the user's workspaces; the personal one is the default while
+    /// the user is still a member of it.
+    async fn load(state: &AppState, user: &UserRecord) -> Result<Self, ApiError> {
+        let workspaces = state.workspaces.list_workspaces_for_user(user.id).await?;
+        let personal = personal_workspace_id(user.id);
+        let default_workspace_slug = workspaces
+            .iter()
+            .find(|w| w.id == personal)
+            .or(workspaces.first())
+            .map(|w| w.slug.clone());
+        Ok(Self {
             id: user.id.to_string(),
             email: user.email.clone(),
             username: user.username.clone(),
             roles: user.roles.clone(),
-            active_workspace_id: workspace_id.to_string(),
-            workspace_role: role,
-        }
-    }
-
-    fn from_claims(claims: Claims, role: Option<WorkspaceRole>) -> Self {
-        Self {
-            id: claims.sub.to_string(),
-            email: claims.email,
-            username: claims.name,
-            roles: claims.roles,
-            active_workspace_id: claims.workspace_id.to_string(),
-            workspace_role: role,
-        }
+            workspaces,
+            default_workspace_slug,
+        })
     }
 }
 
-/// Signs a session bound to `workspace_id` and returns it as the auth response
-/// (token in `Set-Cookie` only).
-fn issue_session(
+/// Signs a session for the user and returns it as the auth response (token
+/// in `Set-Cookie` only). The session is not bound to a workspace.
+async fn issue_session(
     state: &AppState,
     user: &UserRecord,
-    workspace_id: Uuid,
-    role: Option<WorkspaceRole>,
 ) -> Result<(HeaderMap, Json<AuthResponse>), ApiError> {
     let claims = Claims::new(
         user.id,
         user.username.clone(),
         user.email.clone(),
         user.roles.clone(),
-        workspace_id,
         SESSION_TTL_HOURS,
     );
     let token = encode_jwt(&claims, &state.jwt_secret)?;
     auth_response_with_cookie(
         &token,
         AuthResponse {
-            user: UserInfo::new(user, workspace_id, role),
-        },
-    )
-}
-
-/// Workspace a fresh login starts in: the personal one while the user is
-/// still a member, else their first membership. A user with no membership
-/// at all gets the personal id with no role (authorized for nothing).
-async fn login_workspace(
-    state: &AppState,
-    user_id: Uuid,
-) -> Result<(Uuid, Option<WorkspaceRole>), ApiError> {
-    let memberships = state.workspaces.list_workspaces_for_user(user_id).await?;
-    let personal = personal_workspace_id(user_id);
-    Ok(
-        match memberships
-            .iter()
-            .find(|w| w.id == personal)
-            .or(memberships.first())
-        {
-            Some(w) => (w.id, Some(w.role)),
-            None => (personal, None),
+            user: UserInfo::load(state, user).await?,
         },
     )
 }
@@ -420,8 +389,7 @@ async fn register(
     })?;
 
     // New users start in their personal workspace, created with them.
-    let workspace_id = personal_workspace_id(user_id);
-    issue_session(&state, &user, workspace_id, Some(WorkspaceRole::Owner))
+    issue_session(&state, &user).await
 }
 
 /// Authenticates a user and returns a JWT token.
@@ -458,8 +426,7 @@ async fn login(
         .verify_password(payload.password.as_bytes(), &password_hash)
         .map_err(|_| ApiError::unauthorized("Invalid email or password"))?;
 
-    let (workspace_id, role) = login_workspace(&state, user.id).await?;
-    issue_session(&state, &user, workspace_id, role)
+    issue_session(&state, &user).await
 }
 
 /// Returns the authenticated user's information.
@@ -468,11 +435,8 @@ async fn me(
     State(state): State<Arc<AppState>>,
     axum::Extension(claims): axum::Extension<Claims>,
 ) -> Result<Json<UserInfo>, ApiError> {
-    let role = state
-        .workspaces
-        .get_workspace_role(claims.workspace_id, claims.sub)
-        .await?;
-    Ok(Json(UserInfo::from_claims(claims, role)))
+    let user = state.user_storage.get_user_by_id(claims.sub).await?;
+    Ok(Json(UserInfo::load(&state, &user).await?))
 }
 
 /// Public session probe used on app load.
@@ -480,7 +444,7 @@ async fn me(
 ///
 /// An absent, invalid, or expired token returns `200` with `{ "user": null }`.
 /// A valid token for a deleted user remains `401`, like every other JWT path;
-/// a removed workspace membership preserves identity with a null role.
+/// and the workspace list is live, so a removed membership just disappears from it.
 async fn session(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -493,20 +457,15 @@ async fn session(
         return Ok(Json(serde_json::json!({ "user": null })));
     };
 
-    match state.user_storage.get_user_by_id(claims.sub).await {
-        Ok(_) => {}
+    let user = match state.user_storage.get_user_by_id(claims.sub).await {
+        Ok(user) => user,
         Err(z8run_storage::StorageError::UserNotFound(_)) => {
             return Err(ApiError::unauthorized("Unknown user"));
         }
         Err(_) => return Err(ApiError::internal("Failed to load user")),
-    }
-    let role = state
-        .workspaces
-        .get_workspace_role(claims.workspace_id, claims.sub)
-        .await
-        .map_err(|_| ApiError::internal("Failed to load workspace membership"))?;
+    };
     Ok(Json(serde_json::json!({
-        "user": UserInfo::from_claims(claims, role)
+        "user": UserInfo::load(&state, &user).await?
     })))
 }
 
@@ -535,7 +494,6 @@ pub async fn jwt_middleware(
         .or_else(|| token_from_cookies(req.headers()))
         .ok_or_else(|| ApiError::unauthorized("Missing authentication"))?;
 
-    // Tokens without a `workspace_id` claim fail to decode: 401.
     let claims = decode_jwt(&token, &state.jwt_secret)?;
 
     // Check if token is expired
@@ -554,68 +512,6 @@ pub async fn jwt_middleware(
 
     req.extensions_mut().insert(claims);
     Ok(next.run(req).await)
-}
-
-/// Request payload for switching the session's workspace.
-#[derive(Debug, Deserialize)]
-struct SwitchWorkspaceRequest {
-    workspace_id: Uuid,
-}
-
-/// Re-signs the session for `workspace_id` after checking the caller's live
-/// membership there; a non-member gets 404, like a workspace that doesn't exist.
-async fn switch_session(
-    state: &AppState,
-    user_id: Uuid,
-    workspace_id: Uuid,
-) -> Result<(HeaderMap, Json<AuthResponse>), ApiError> {
-    let role = state
-        .workspaces
-        .get_workspace_role(workspace_id, user_id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Workspace not found"))?;
-    let user = state.user_storage.get_user_by_id(user_id).await?;
-    issue_session(state, &user, workspace_id, Some(role))
-}
-
-/// Switches the active workspace.
-/// POST /auth/workspace
-async fn switch_workspace(
-    State(state): State<Arc<AppState>>,
-    axum::Extension(claims): axum::Extension<Claims>,
-    Json(payload): Json<SwitchWorkspaceRequest>,
-) -> Result<(HeaderMap, Json<AuthResponse>), ApiError> {
-    switch_session(&state, claims.sub, payload.workspace_id).await
-}
-
-/// Switches to the workspace that owns a flow (deep links). 404 unless the
-/// caller is a member, so flow IDs of other workspaces are not probeable.
-/// POST /auth/workspace/for-flow/{flow_id}
-async fn switch_workspace_for_flow(
-    State(state): State<Arc<AppState>>,
-    axum::Extension(claims): axum::Extension<Claims>,
-    Path(flow_id): Path<Uuid>,
-) -> Result<(HeaderMap, Json<AuthResponse>), ApiError> {
-    let workspace_id =
-        state
-            .storage
-            .get_flow_workspace(flow_id)
-            .await
-            .map_err(|error| match error {
-                z8run_storage::StorageError::FlowNotFound(_) => {
-                    ApiError::not_found("Flow not found")
-                }
-                error => error.into(),
-            })?;
-    switch_session(&state, claims.sub, workspace_id)
-        .await
-        .map_err(|e| {
-            if e.status == axum::http::StatusCode::NOT_FOUND {
-                ApiError::not_found("Flow not found")
-            } else {
-                e
-            }
-        })
 }
 
 #[derive(Serialize)]
@@ -817,9 +713,7 @@ async fn oidc_callback_inner(
             .workspaces
             .reconcile_user_group_memberships(user.id, &identity.groups)
             .await?;
-        let (workspace_id, role) =
-            login_workspace_for_return(state, user.id, &attempt.return_to).await?;
-        let (session_headers, _) = issue_session(state, &user, workspace_id, role)?;
+        let (session_headers, _) = issue_session(state, &user).await?;
         let cookie = session_headers
             .get(SET_COOKIE)
             .cloned()
@@ -995,32 +889,6 @@ async fn link_oidc_identity(
     }
 }
 
-async fn login_workspace_for_return(
-    state: &AppState,
-    user_id: Uuid,
-    return_to: &str,
-) -> Result<(Uuid, Option<WorkspaceRole>), ApiError> {
-    if let Some(flow_id) = return_to
-        .strip_prefix("/flow/")
-        .and_then(|value| Uuid::parse_str(value).ok())
-    {
-        match state.storage.get_flow_workspace(flow_id).await {
-            Ok(workspace_id) => {
-                if let Some(role) = state
-                    .workspaces
-                    .get_workspace_role(workspace_id, user_id)
-                    .await?
-                {
-                    return Ok((workspace_id, Some(role)));
-                }
-            }
-            Err(z8run_storage::StorageError::FlowNotFound(_)) => {}
-            Err(error) => return Err(error.into()),
-        }
-    }
-    login_workspace(state, user_id).await
-}
-
 fn safe_oidc_return_to(value: Option<&str>) -> String {
     value
         .and_then(|value| {
@@ -1068,17 +936,10 @@ pub fn auth_routes() -> Router<Arc<AppState>> {
         .route("/oidc/callback", get(oidc_callback))
 }
 
-/// Mounts protected authentication routes (requires JWT). They do not require
-/// membership in the token's active workspace, so a member removed from it can
-/// still switch elsewhere.
+/// Mounts protected authentication routes (requires JWT).
 pub fn auth_protected_routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/me", get(me))
-        .route("/workspace", post(switch_workspace))
-        .route(
-            "/workspace/for-flow/{flow_id}",
-            post(switch_workspace_for_flow),
-        )
         .route("/oidc/link", post(oidc_link))
 }
 

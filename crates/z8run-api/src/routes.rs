@@ -91,18 +91,26 @@ pub fn public_routes() -> Router<Arc<AppState>> {
         .route("/info", get(server_info))
 }
 
-/// Mounts hook routes: /hook/{flow_id} and /hook/{flow_id}/{*path}
+/// Mounts hook routes: /hook/{workspace_slug}/{flow_id} and
+/// /hook/{workspace_slug}/{flow_id}/{*path}
 ///
-/// Every flow gets a unique namespace under /hook/{flow_id}.
+/// Every flow gets a unique namespace under /hook/{workspace_slug}/{flow_id}.
+/// The slug must belong to the flow's workspace, else the route is a 404.
 /// The http-in node's path becomes a sub-route within that namespace.
 /// Examples:
-///   POST /hook/{flow_id}           → triggers the flow directly
-///   POST /hook/{flow_id}/branch    → matches http-in with path="/branch"
-///   GET  /hook/{flow_id}/users/123 → matches http-in with path="/users/123"
+///   POST /hook/{slug}/{flow_id}           → triggers the flow directly
+///   POST /hook/{slug}/{flow_id}/branch    → matches http-in with path="/branch"
+///   GET  /hook/{slug}/{flow_id}/users/123 → matches http-in with path="/users/123"
 pub fn hook_routes() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/{flow_id}", axum::routing::any(hook_handler))
-        .route("/{flow_id}/{*path}", axum::routing::any(hook_handler))
+        .route(
+            "/{workspace_slug}/{flow_id}",
+            axum::routing::any(hook_handler),
+        )
+        .route(
+            "/{workspace_slug}/{flow_id}/{*path}",
+            axum::routing::any(hook_handler),
+        )
 }
 
 /// GET /api/v1/ready — 200 only while the database answers.
@@ -580,15 +588,15 @@ fn validate_resonate_callback_origins(payload: &serde_json::Value) -> Result<(),
 async fn update_flow(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
-    Path(id): Path<Uuid>,
+    Path((_, id)): Path<(String, Uuid)>,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<axum::response::Response, ApiError> {
     ctx.require_developer()?;
-    let expected_revision = payload
-        .get("expected_revision")
+    let expected_version = payload
+        .get("expected_version")
         .and_then(|value| value.as_i64())
         .filter(|revision| *revision >= 1)
-        .ok_or_else(|| ApiError::bad_request("expected_revision is required"))?;
+        .ok_or_else(|| ApiError::bad_request("expected_version is required"))?;
     // Reject structurally malformed canvas data with actionable errors (FUNC-009)
     validate_canvas(&payload)?;
 
@@ -632,7 +640,7 @@ async fn update_flow(
     flow.updated_at = chrono::Utc::now();
     let revision = match state
         .storage
-        .update_flow_in_workspace(ctx.workspace_id, &flow, expected_revision, ctx.user_id)
+        .update_flow_in_workspace(ctx.workspace_id, &flow, expected_version, ctx.user_id)
         .await
     {
         Ok(revision) => revision,
@@ -669,7 +677,7 @@ async fn update_flow(
 async fn get_flow(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
-    Path(id): Path<Uuid>,
+    Path((_, id)): Path<(String, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let z8run_storage::repository::FlowWithRevision {
         flow,
@@ -734,7 +742,7 @@ async fn get_flow(
 async fn delete_flow(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
-    Path(id): Path<Uuid>,
+    Path((_, id)): Path<(String, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     ctx.require_developer()?;
     state
@@ -753,7 +761,7 @@ async fn delete_flow(
 async fn start_flow(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
-    Path(id): Path<Uuid>,
+    Path((_, id)): Path<(String, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     ctx.require_developer()?;
     let stored_flow = state
@@ -813,7 +821,7 @@ async fn start_flow(
             )
             .await
             .map_err(ApiError::from)?;
-        let registered_routes = hook_route_urls(&hook_routes, id);
+        let registered_routes = hook_route_urls(&hook_routes, &ctx.slug, id);
         let status = if has_schedules {
             "scheduled"
         } else {
@@ -869,7 +877,7 @@ fn normalize_hook_path(path: &str) -> String {
 }
 
 /// Scans canvas_nodes for HTTP-trigger nodes and returns their exact routes.
-/// Each flow gets its own namespace: /hook/{flow_id}/{path}.
+/// Each flow gets its own namespace: /hook/{slug}/{flow_id}/{path}.
 ///
 /// Each route is bound to the canvas id of the trigger that declared it, so a
 /// request is later authorized and executed against that node only (A-01).
@@ -924,15 +932,15 @@ pub(crate) fn collect_hook_routes(stored: &Flow) -> Result<Vec<HookRoute>, ApiEr
     Ok(routes)
 }
 
-/// Builds the user-facing hook URLs (`/hook/{flow_id}{path}`) for display.
-fn hook_route_urls(routes: &[HookRoute], flow_id: Uuid) -> Vec<serde_json::Value> {
+/// Builds the user-facing hook URLs (`/hook/{slug}/{flow_id}{path}`) for display.
+fn hook_route_urls(routes: &[HookRoute], slug: &str, flow_id: Uuid) -> Vec<serde_json::Value> {
     routes
         .iter()
         .map(|r| {
             let hook_path = if r.path == "/" {
-                format!("/hook/{}", flow_id)
+                format!("/hook/{slug}/{flow_id}")
             } else {
-                format!("/hook/{}{}", flow_id, r.path)
+                format!("/hook/{slug}/{flow_id}{}", r.path)
             };
             serde_json::json!({ "method": r.method, "path": hook_path })
         })
@@ -1036,7 +1044,7 @@ async fn create_openapi_spec(
 async fn openapi_operations(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
-    Path(id): Path<Uuid>,
+    Path((_, id)): Path<(String, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let spec = state
         .workspaces
@@ -1068,7 +1076,7 @@ async fn openapi_operations(
 async fn delete_openapi_spec(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
-    Path(id): Path<Uuid>,
+    Path((_, id)): Path<(String, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     ctx.require_developer()?;
     if !state
@@ -1590,7 +1598,7 @@ async fn delete_integration_secret(
 async fn create_integration_binding(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
-    Path(connector): Path<String>,
+    Path((_, connector)): Path<(String, String)>,
     Json(body): Json<serde_json::Value>,
 ) -> Result<(StatusCode, HeaderMap, Json<serde_json::Value>), ApiError> {
     let spec = state
@@ -1677,7 +1685,7 @@ async fn create_integration_binding(
 async fn rotate_integration_binding_key(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
-    Path((connector, binding_id)): Path<(String, Uuid)>,
+    Path((_, connector, binding_id)): Path<(String, String, Uuid)>,
 ) -> Result<(StatusCode, HeaderMap, Json<serde_json::Value>), ApiError> {
     let spec = state
         .connector(&connector)
@@ -1714,7 +1722,7 @@ async fn rotate_integration_binding_key(
 async fn retire_integration_binding_key(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
-    Path((connector, binding_id, key_id)): Path<(String, Uuid, Uuid)>,
+    Path((_, connector, binding_id, key_id)): Path<(String, String, Uuid, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let spec = state
         .connector(&connector)
@@ -1737,7 +1745,7 @@ async fn retire_integration_binding_key(
 async fn disable_integration_binding(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
-    Path((connector, binding_id)): Path<(String, Uuid)>,
+    Path((_, connector, binding_id)): Path<(String, String, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let spec = state
         .connector(&connector)
@@ -1808,7 +1816,7 @@ async fn store_credential(
 async fn get_credential(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
-    Path(key): Path<String>,
+    Path((_, key)): Path<(String, String)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     if key.starts_with(crate::integrations::INTEGRATION_VAULT_PREFIX) {
         return Err(ApiError::not_found("Credential not found"));
@@ -1827,7 +1835,7 @@ async fn get_credential(
 async fn delete_credential(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
-    Path(key): Path<String>,
+    Path((_, key)): Path<(String, String)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     if key.starts_with(crate::integrations::INTEGRATION_VAULT_PREFIX) {
         return Err(ApiError::not_found("Credential not found"));
@@ -1846,7 +1854,7 @@ async fn delete_credential(
 async fn get_executions(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
-    Path(id): Path<Uuid>,
+    Path((_, id)): Path<(String, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     // Scoped to the active workspace: another workspace's flow id is a 404.
     let history = state
@@ -1908,7 +1916,7 @@ async fn abort_remote_flyte_runs(state: &AppState, workspace_id: Uuid, flow_id: 
 async fn stop_flow(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
-    Path(id): Path<Uuid>,
+    Path((_, id)): Path<(String, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     ctx.require_developer()?;
     state
@@ -2212,16 +2220,16 @@ pub(crate) fn restrict_to_trigger(flow: &mut Flow, trigger: Uuid) {
         .retain(|e| keep.contains(&e.from_node) && keep.contains(&e.to_node));
 }
 
-/// ANY /hook/{flow_id} or /hook/{flow_id}/{*path}
+/// ANY /hook/{workspace_slug}/{flow_id} or /hook/{workspace_slug}/{flow_id}/{*path}
 ///
 /// Unified hook handler for all input node types (http-in, webhook, etc.).
-/// Each flow gets its own namespace under /hook/{flow_id}, preventing
-/// route collisions between flows - ready for multi-tenant SaaS.
+/// Each flow gets its own namespace under /hook/{workspace_slug}/{flow_id},
+/// preventing route collisions between flows - ready for multi-tenant SaaS.
 ///
 /// Examples:
-///   POST /hook/{flow_id}              → triggers the flow (root path)
-///   POST /hook/{flow_id}/branch       → matches http-in with path="/branch"
-///   GET  /hook/{flow_id}/users?id=5   → matches http-in with path="/users"
+///   POST /hook/{slug}/{flow_id}              → triggers the flow (root path)
+///   POST /hook/{slug}/{flow_id}/branch       → matches http-in with path="/branch"
+///   GET  /hook/{slug}/{flow_id}/users?id=5   → matches http-in with path="/users"
 async fn hook_handler(
     State(state): State<Arc<AppState>>,
     Path(params): Path<HashMap<String, String>>,
@@ -2230,15 +2238,14 @@ async fn hook_handler(
     headers: HeaderMap,
     body: String,
 ) -> impl IntoResponse {
-    // Extract flow_id and optional sub-path
-    let flow_id_str = match params.get("flow_id") {
-        Some(id) => id,
-        None => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({"error": "Missing flow_id"})),
-            );
-        }
+    // Extract the workspace slug, flow_id and optional sub-path
+    let (Some(workspace_slug), Some(flow_id_str)) =
+        (params.get("workspace_slug"), params.get("flow_id"))
+    else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": "Missing workspace slug or flow_id"})),
+        );
     };
 
     let flow_id: Uuid = match flow_id_str.parse() {
@@ -2296,6 +2303,27 @@ async fn hook_handler(
         }
     };
     let workspace_id = hook.workspace_id;
+
+    // The URL's slug must name the flow's workspace; a mismatch is the same 404.
+    match state.workspaces.workspace_id_by_slug(workspace_slug).await {
+        Ok(Some(slug_workspace)) if slug_workspace == workspace_id => {}
+        Ok(_) => {
+            warn!(flow_id = %flow_id, "Hook rejected: slug does not match the flow's workspace");
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({
+                    "error": "No matching hook route for this flow, method, and path"
+                })),
+            );
+        }
+        Err(e) => {
+            error!(error = %e, "Failed to resolve workspace slug");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": "Internal error"})),
+            );
+        }
+    }
 
     // Run the deployed snapshot, never the live (editable) flow (A-05).
     let snapshot = match state
@@ -2745,7 +2773,7 @@ async fn await_flow_response(
 async fn export_flow(
     State(state): State<Arc<AppState>>,
     axum::Extension(ctx): axum::Extension<WorkspaceContext>,
-    Path(id): Path<Uuid>,
+    Path((_, id)): Path<(String, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let flow = state
         .storage

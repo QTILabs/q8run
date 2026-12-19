@@ -75,14 +75,13 @@ fn user(name: &str) -> UserRecord {
     }
 }
 
-fn token(user: &UserRecord, workspace_id: Uuid) -> String {
+fn token(user: &UserRecord) -> String {
     encode_jwt(
         &Claims::new(
             user.id,
             user.username.clone(),
             user.email.clone(),
             user.roles.clone(),
-            workspace_id,
             1,
         ),
         JWT_SECRET,
@@ -128,8 +127,8 @@ async fn serve_app(app: Router) -> (SocketAddr, JoinHandle<()>) {
     (addr, server)
 }
 
-async fn ws_connect(addr: SocketAddr, token: &str) -> Ws {
-    let mut request = format!("ws://{addr}/ws/engine")
+async fn ws_connect(addr: SocketAddr, token: &str, slug: &str) -> Ws {
+    let mut request = format!("ws://{addr}/ws/engine?workspace={slug}")
         .into_client_request()
         .unwrap();
     request.headers_mut().insert(
@@ -217,6 +216,7 @@ async fn replica_safety_shares_events_presence_and_remote_stop() {
     storage_a.create_user(&owner).await.unwrap();
     storage_a.create_user(&editor).await.unwrap();
     let workspace_id = personal_workspace_id(owner.id);
+    let slug = z8run_storage::slug::personal_slug(&owner.username);
     storage_a
         .add_workspace_member(workspace_id, editor.id, WorkspaceRole::Developer)
         .await
@@ -233,8 +233,8 @@ async fn replica_safety_shares_events_presence_and_remote_stop() {
     let state_b = app_state(Arc::clone(&storage_b), Uuid::now_v7());
     let (addr_a, server_a) = serve_app(build_router(Arc::clone(&state_a))).await;
     let (addr_b, server_b) = serve_app(build_router(Arc::clone(&state_b))).await;
-    let mut ws_a = ws_connect(addr_a, &token(&owner, workspace_id)).await;
-    let mut ws_b = ws_connect(addr_b, &token(&editor, workspace_id)).await;
+    let mut ws_a = ws_connect(addr_a, &token(&owner), &slug).await;
+    let mut ws_b = ws_connect(addr_b, &token(&editor), &slug).await;
 
     send_ws(
         &mut ws_b,
@@ -313,8 +313,11 @@ async fn replica_safety_shares_events_presence_and_remote_stop() {
     .await
     .unwrap();
     let response = local_api_client()
-        .post(format!("http://{addr_b}/api/v1/flows/{}/stop", flow.id))
-        .bearer_auth(token(&editor, workspace_id))
+        .post(format!(
+            "http://{addr_b}/api/v1/w/{slug}/flows/{}/stop",
+            flow.id
+        ))
+        .bearer_auth(token(&editor))
         .send()
         .await
         .unwrap();

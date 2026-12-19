@@ -1,33 +1,37 @@
-//! Workspace authorization: live-membership middleware and the workspace
-//! management routes.
+//! Workspace authorization: slug-resolving live-membership middleware and the
+//! workspace management routes.
 //!
-//! The JWT only selects a workspace (`Claims::workspace_id`); every request
-//! that touches workspace data re-reads the caller's membership, so removing a
-//! member takes effect immediately. Global `Claims::roles` and request-body
-//! ids never authorize anything here.
+//! The workspace is named by the `{slug}` of `/api/v1/w/{slug}/...`. A slug is
+//! only a label: every request re-reads the caller's membership, so removing a
+//! member takes effect immediately, and an unknown slug and a workspace the
+//! caller is not in are both 404. Global `Claims::roles` and request-body ids
+//! never authorize anything here.
 
 use axum::body::Body;
 use axum::extract::{Path, State};
+use axum::http::Request;
 use axum::http::StatusCode;
-use axum::http::{HeaderValue, Request};
 use axum::middleware::Next;
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 use z8run_storage::repository::{InviteAcceptOutcome, NewInvite, WorkspaceInvite, WorkspaceRole};
+use z8run_storage::slug::is_valid_slug;
 
 use crate::auth::Claims;
 use crate::error::ApiError;
 use crate::state::AppState;
 
-/// The caller's live membership in the active workspace.
-#[derive(Debug, Clone, Copy)]
+/// The caller's live membership in the workspace named by the URL slug.
+#[derive(Debug, Clone)]
 pub struct WorkspaceContext {
     pub user_id: Uuid,
     pub workspace_id: Uuid,
+    pub slug: String,
     pub role: WorkspaceRole,
 }
 
@@ -40,13 +44,51 @@ impl WorkspaceContext {
             Err(ApiError::forbidden("Developer role or higher required"))
         }
     }
+
+    /// Member, invite and group-mapping administration needs `admin` or `owner`.
+    pub fn require_admin(&self) -> Result<(), ApiError> {
+        if self.role.rank() >= WorkspaceRole::Admin.rank() {
+            Ok(())
+        } else {
+            Err(ApiError::forbidden("Admin or owner role required"))
+        }
+    }
 }
 
-/// Resolves the caller's current role in the token's workspace and inserts a
-/// [`WorkspaceContext`]. Must run after `jwt_middleware`. A revoked member
-/// gets 403 even though the token itself is still valid.
+/// Resolves `slug` to a workspace the user is a live member of. An unknown
+/// slug and a non-member get the same 404, so slugs cannot be enumerated.
+pub(crate) async fn resolve_member(
+    state: &AppState,
+    slug: &str,
+    user_id: Uuid,
+) -> Result<WorkspaceContext, ApiError> {
+    let not_found = || ApiError::not_found("Workspace not found");
+    if !is_valid_slug(slug) {
+        return Err(not_found());
+    }
+    let workspace_id = state
+        .workspaces
+        .workspace_id_by_slug(slug)
+        .await?
+        .ok_or_else(not_found)?;
+    let role = state
+        .workspaces
+        .get_workspace_role(workspace_id, user_id)
+        .await?
+        .ok_or_else(not_found)?;
+    Ok(WorkspaceContext {
+        user_id,
+        workspace_id,
+        slug: slug.to_owned(),
+        role,
+    })
+}
+
+/// Resolves the URL's workspace slug and inserts a [`WorkspaceContext`]. Must
+/// run after `jwt_middleware`.
 pub async fn workspace_middleware(
     State(state): State<Arc<AppState>>,
+    Path(params): Path<HashMap<String, String>>,
     mut req: Request<Body>,
     next: Next,
 ) -> Result<Response, ApiError> {
@@ -55,64 +97,36 @@ pub async fn workspace_middleware(
         .get::<Claims>()
         .cloned()
         .ok_or_else(|| ApiError::unauthorized("Missing authentication"))?;
-    let role = state
-        .workspaces
-        .get_workspace_role(claims.workspace_id, claims.sub)
-        .await?
-        .ok_or_else(|| ApiError::forbidden("Not a member of the active workspace"))?;
-    if let Some(header) = req.headers().get("x-z8-workspace") {
-        let requested_workspace = header
-            .to_str()
-            .ok()
-            .and_then(|value| Uuid::parse_str(value).ok())
-            .ok_or_else(|| ApiError::bad_request("Invalid X-Z8-Workspace header"))?;
-        if requested_workspace != claims.workspace_id {
-            let mut response =
-                ApiError::conflict("Active workspace changed in another tab; reload")
-                    .into_response();
-            response
-                .headers_mut()
-                .insert("x-z8-workspace-mismatch", HeaderValue::from_static("1"));
-            return Ok(response);
-        }
-    }
-    req.extensions_mut().insert(WorkspaceContext {
-        user_id: claims.sub,
-        workspace_id: claims.workspace_id,
-        role,
-    });
+    let slug = params
+        .get("slug")
+        .ok_or_else(|| ApiError::not_found("Workspace not found"))?;
+    let ctx = resolve_member(&state, slug, claims.sub).await?;
+    req.extensions_mut().insert(ctx);
     Ok(next.run(req).await)
 }
 
-/// Workspace management routes. They only need a valid user session, not
-/// membership in the active workspace; each handler checks the membership of
-/// the workspace named in the path.
-pub fn workspace_routes() -> Router<Arc<AppState>> {
+/// Routes that only need a user session: the workspace list, creation and the
+/// invite links (the invitee is not a member yet).
+pub fn user_routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/workspaces", get(list_workspaces).post(create_workspace))
-        .route(
-            "/workspaces/{id}/members",
-            get(list_members).post(add_member),
-        )
-        .route("/workspaces/{id}/members/{user_id}", delete(remove_member))
-        .route(
-            "/workspaces/{id}/invites",
-            get(list_invites).post(create_invite),
-        )
-        .route(
-            "/workspaces/{id}/invites/{invite_id}",
-            delete(revoke_invite),
-        )
         .route("/invites/{token}", get(invite_preview))
         .route("/invites/{token}/accept", post(accept_invite))
+}
+
+/// Workspace administration, mounted under `/w/{slug}` behind
+/// `workspace_middleware`.
+pub fn scoped_routes() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/members", get(list_members).post(add_member))
+        .route("/members/{user_id}", delete(remove_member))
+        .route("/invites", get(list_invites).post(create_invite))
+        .route("/invites/{invite_id}", delete(revoke_invite))
         .route(
-            "/workspaces/{id}/group-mappings",
+            "/group-mappings",
             get(list_group_mappings).post(create_group_mapping),
         )
-        .route(
-            "/workspaces/{id}/group-mappings/{mapping_id}",
-            delete(delete_group_mapping),
-        )
+        .route("/group-mappings/{mapping_id}", delete(delete_group_mapping))
 }
 
 /// GET /api/v1/workspaces
@@ -130,9 +144,13 @@ async fn list_workspaces(
 #[derive(Debug, Deserialize)]
 struct CreateWorkspaceRequest {
     name: String,
+    slug: Option<String>,
 }
 
 /// POST /api/v1/workspaces
+///
+/// Without `slug`, one is derived from the name; an explicit slug must match
+/// `^[a-z0-9][a-z0-9-]{0,62}$` (422) and be free (409).
 async fn create_workspace(
     State(state): State<Arc<AppState>>,
     axum::Extension(claims): axum::Extension<Claims>,
@@ -144,31 +162,21 @@ async fn create_workspace(
             "Workspace name must be 1-100 characters",
         ));
     }
-    let workspace = state.workspaces.create_workspace(claims.sub, name).await?;
+    if let Some(slug) = payload.slug.as_deref().filter(|s| !is_valid_slug(s)) {
+        return Err(ApiError::unprocessable(format!(
+            "Invalid slug '{slug}': use 1-63 lowercase letters, digits or '-', starting with a letter or digit"
+        )));
+    }
+    let workspace = state
+        .workspaces
+        .create_workspace(claims.sub, name, payload.slug.as_deref())
+        .await?;
     Ok(Json(serde_json::json!({
         "id": workspace.id,
         "name": workspace.name,
+        "slug": workspace.slug,
         "role": WorkspaceRole::Owner,
     })))
-}
-
-/// Member, invite and group-mapping administration needs `admin` or `owner`.
-/// A non-member gets 404, like a workspace that doesn't exist; a lower role
-/// gets 403. Returns the caller's role.
-async fn require_admin(
-    state: &AppState,
-    workspace_id: Uuid,
-    user_id: Uuid,
-) -> Result<WorkspaceRole, ApiError> {
-    match state
-        .workspaces
-        .get_workspace_role(workspace_id, user_id)
-        .await?
-    {
-        Some(role) if role.rank() >= WorkspaceRole::Admin.rank() => Ok(role),
-        Some(_) => Err(ApiError::forbidden("Admin or owner role required")),
-        None => Err(ApiError::not_found("Workspace not found")),
-    }
 }
 
 const GRANTABLE_ROLES: &str = "Role must be 'admin', 'developer' or 'viewer'";
@@ -184,11 +192,11 @@ struct AddMemberRequest {
 /// Adds an existing z8run user by email as `admin`, `developer` or `viewer`.
 async fn add_member(
     State(state): State<Arc<AppState>>,
-    axum::Extension(claims): axum::Extension<Claims>,
-    Path(workspace_id): Path<Uuid>,
+    axum::Extension(ctx): axum::Extension<WorkspaceContext>,
     Json(payload): Json<AddMemberRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let caller_role = require_admin(&state, workspace_id, claims.sub).await?;
+    ctx.require_admin()?;
+    let (workspace_id, caller_role) = (ctx.workspace_id, ctx.role);
     if payload.role == WorkspaceRole::Owner {
         return Err(ApiError::bad_request(GRANTABLE_ROLES));
     }
@@ -224,10 +232,11 @@ async fn add_member(
 /// DELETE /api/v1/workspaces/{id}/members/{user_id}
 async fn remove_member(
     State(state): State<Arc<AppState>>,
-    axum::Extension(claims): axum::Extension<Claims>,
-    Path((workspace_id, user_id)): Path<(Uuid, Uuid)>,
+    axum::Extension(ctx): axum::Extension<WorkspaceContext>,
+    Path((_, user_id)): Path<(String, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let caller_role = require_admin(&state, workspace_id, claims.sub).await?;
+    ctx.require_admin()?;
+    let (workspace_id, caller_role) = (ctx.workspace_id, ctx.role);
     if caller_role != WorkspaceRole::Owner
         && state
             .workspaces
@@ -247,10 +256,10 @@ async fn remove_member(
 /// GET /api/v1/workspaces/{id}/group-mappings
 async fn list_group_mappings(
     State(state): State<Arc<AppState>>,
-    axum::Extension(claims): axum::Extension<Claims>,
-    Path(workspace_id): Path<Uuid>,
+    axum::Extension(ctx): axum::Extension<WorkspaceContext>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    require_admin(&state, workspace_id, claims.sub).await?;
+    ctx.require_admin()?;
+    let workspace_id = ctx.workspace_id;
     let mappings: Vec<_> = state
         .workspaces
         .list_group_mappings(workspace_id)
@@ -277,11 +286,11 @@ struct CreateGroupMappingRequest {
 /// by a group.
 async fn create_group_mapping(
     State(state): State<Arc<AppState>>,
-    axum::Extension(claims): axum::Extension<Claims>,
-    Path(workspace_id): Path<Uuid>,
+    axum::Extension(ctx): axum::Extension<WorkspaceContext>,
     Json(payload): Json<CreateGroupMappingRequest>,
 ) -> Result<(axum::http::StatusCode, Json<serde_json::Value>), ApiError> {
-    require_admin(&state, workspace_id, claims.sub).await?;
+    ctx.require_admin()?;
+    let workspace_id = ctx.workspace_id;
     if payload.role == WorkspaceRole::Owner {
         return Err(ApiError::bad_request(GRANTABLE_ROLES));
     }
@@ -291,7 +300,7 @@ async fn create_group_mapping(
     }
     let mapping = state
         .workspaces
-        .create_group_mapping(workspace_id, group, payload.role, Some(claims.sub))
+        .create_group_mapping(workspace_id, group, payload.role, Some(ctx.user_id))
         .await?;
     state
         .workspaces
@@ -311,10 +320,11 @@ async fn create_group_mapping(
 /// DELETE /api/v1/workspaces/{id}/group-mappings/{mapping_id}
 async fn delete_group_mapping(
     State(state): State<Arc<AppState>>,
-    axum::Extension(claims): axum::Extension<Claims>,
-    Path((workspace_id, mapping_id)): Path<(Uuid, Uuid)>,
+    axum::Extension(ctx): axum::Extension<WorkspaceContext>,
+    Path((_, mapping_id)): Path<(String, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    require_admin(&state, workspace_id, claims.sub).await?;
+    ctx.require_admin()?;
+    let workspace_id = ctx.workspace_id;
     state
         .workspaces
         .delete_group_mapping(workspace_id, mapping_id)
@@ -372,14 +382,9 @@ fn invite_json(invite: &WorkspaceInvite) -> serde_json::Value {
 /// GET /api/v1/workspaces/{id}/members (any member)
 async fn list_members(
     State(state): State<Arc<AppState>>,
-    axum::Extension(claims): axum::Extension<Claims>,
-    Path(workspace_id): Path<Uuid>,
+    axum::Extension(ctx): axum::Extension<WorkspaceContext>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    state
-        .workspaces
-        .get_workspace_role(workspace_id, claims.sub)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Workspace not found"))?;
+    let workspace_id = ctx.workspace_id;
     let members = state
         .workspaces
         .list_workspace_members(workspace_id)
@@ -410,14 +415,14 @@ struct CreateInviteRequest {
 /// The token is returned once; only its SHA-256 is stored.
 async fn create_invite(
     State(state): State<Arc<AppState>>,
-    axum::Extension(claims): axum::Extension<Claims>,
-    Path(workspace_id): Path<Uuid>,
+    axum::Extension(ctx): axum::Extension<WorkspaceContext>,
     Json(payload): Json<CreateInviteRequest>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
     use base64::Engine;
     use rand::RngCore;
 
-    require_admin(&state, workspace_id, claims.sub).await?;
+    ctx.require_admin()?;
+    let workspace_id = ctx.workspace_id;
     if payload.role == WorkspaceRole::Owner {
         return Err(ApiError::bad_request(GRANTABLE_ROLES));
     }
@@ -458,7 +463,7 @@ async fn create_invite(
             token_hash: invite_token_hash(&token),
             invited_email: email,
             role: payload.role,
-            created_by: claims.sub,
+            created_by: ctx.user_id,
             max_uses,
             expires_at: chrono::Utc::now() + chrono::Duration::hours(hours),
         })
@@ -474,10 +479,10 @@ async fn create_invite(
 /// GET /api/v1/workspaces/{id}/invites (admin or owner)
 async fn list_invites(
     State(state): State<Arc<AppState>>,
-    axum::Extension(claims): axum::Extension<Claims>,
-    Path(workspace_id): Path<Uuid>,
+    axum::Extension(ctx): axum::Extension<WorkspaceContext>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    require_admin(&state, workspace_id, claims.sub).await?;
+    ctx.require_admin()?;
+    let workspace_id = ctx.workspace_id;
     let invites: Vec<_> = state
         .workspaces
         .list_workspace_invites(workspace_id)
@@ -491,10 +496,11 @@ async fn list_invites(
 /// DELETE /api/v1/workspaces/{id}/invites/{invite_id} (admin or owner)
 async fn revoke_invite(
     State(state): State<Arc<AppState>>,
-    axum::Extension(claims): axum::Extension<Claims>,
-    Path((workspace_id, invite_id)): Path<(Uuid, Uuid)>,
+    axum::Extension(ctx): axum::Extension<WorkspaceContext>,
+    Path((_, invite_id)): Path<(String, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    require_admin(&state, workspace_id, claims.sub).await?;
+    ctx.require_admin()?;
+    let workspace_id = ctx.workspace_id;
     if !state
         .workspaces
         .revoke_workspace_invite(workspace_id, invite_id, chrono::Utc::now())
@@ -541,9 +547,14 @@ async fn accept_invite(
         )
         .await?
     {
-        InviteAcceptOutcome::Accepted { workspace_id, role } => Ok(Json(
-            serde_json::json!({ "workspace_id": workspace_id, "role": role }),
-        )),
+        InviteAcceptOutcome::Accepted { workspace_id, role } => {
+            let workspace_slug = state.workspaces.workspace_slug(workspace_id).await?;
+            Ok(Json(serde_json::json!({
+                "workspace_id": workspace_id,
+                "workspace_slug": workspace_slug,
+                "role": role,
+            })))
+        }
         InviteAcceptOutcome::Invalid => Err(ApiError::not_found(INVALID_INVITE)),
         InviteAcceptOutcome::EmailMismatch => Err(ApiError::forbidden(
             "This invite is for a different email address",

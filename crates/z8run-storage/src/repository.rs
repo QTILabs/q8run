@@ -58,6 +58,8 @@ impl WorkspaceRole {
 pub struct Workspace {
     pub id: Uuid,
     pub name: String,
+    /// URL label, unique across workspaces (see `crate::slug`).
+    pub slug: String,
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -66,6 +68,7 @@ pub struct Workspace {
 pub struct WorkspaceMembership {
     pub id: Uuid,
     pub name: String,
+    pub slug: String,
     pub role: WorkspaceRole,
 }
 
@@ -244,9 +247,22 @@ pub struct NewOpenApiSpec {
 /// the `workspace_id` they are given.
 #[async_trait::async_trait]
 pub trait WorkspaceRepository: Send + Sync {
-    /// Creates a workspace and its owner membership atomically.
-    async fn create_workspace(&self, owner_id: Uuid, name: &str)
-        -> Result<Workspace, StorageError>;
+    /// Creates a workspace and its owner membership atomically. The slug is
+    /// `slug` when given (`Conflict` if taken), else derived from `name`
+    /// with an id suffix on collision. `slug` must already be valid.
+    async fn create_workspace(
+        &self,
+        owner_id: Uuid,
+        name: &str,
+        slug: Option<&str>,
+    ) -> Result<Workspace, StorageError>;
+
+    /// Resolves a slug to its workspace id. A label only: callers must still
+    /// check membership.
+    async fn workspace_id_by_slug(&self, slug: &str) -> Result<Option<Uuid>, StorageError>;
+
+    /// The slug of a workspace.
+    async fn workspace_slug(&self, workspace_id: Uuid) -> Result<Option<String>, StorageError>;
 
     /// Lists the workspaces `user_id` is a member of.
     async fn list_workspaces_for_user(
@@ -415,12 +431,12 @@ pub trait FlowRepository: Send + Sync {
         created_by: Option<Uuid>,
     ) -> Result<(), StorageError>;
 
-    /// Updates a flow only if its stored revision matches `expected_revision`.
+    /// Updates a flow only if its stored revision matches `expected_version`.
     async fn update_flow_in_workspace(
         &self,
         workspace_id: Uuid,
         flow: &Flow,
-        expected_revision: i64,
+        expected_version: i64,
         updated_by: Uuid,
     ) -> Result<i64, StorageError>;
 

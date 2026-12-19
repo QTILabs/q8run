@@ -2890,6 +2890,216 @@ async fn apply_sqlite_v20(pool: &sqlx::SqlitePool) -> Result<(), StorageError> {
     outcome
 }
 
+/// PostgreSQL V22 part 1: nullable slug column (ADR 0021). The runner then
+/// backfills slugs from Rust with the shared `slug` helper, so SQLite and
+/// PostgreSQL derive identical slugs, and applies `PG_MIGRATION_V22_FINALIZE`.
+pub const PG_MIGRATION_V22: &str = r#"
+ALTER TABLE workspaces ADD COLUMN slug TEXT;
+"#;
+
+/// PostgreSQL V22 part 2: every workspace has a unique, valid slug.
+pub const PG_MIGRATION_V22_FINALIZE: &str = r#"
+ALTER TABLE workspaces ALTER COLUMN slug SET NOT NULL;
+ALTER TABLE workspaces ADD CONSTRAINT workspaces_slug_check CHECK (slug ~ '^[a-z0-9][a-z0-9-]{0,62}$');
+CREATE UNIQUE INDEX idx_workspaces_slug ON workspaces(slug);
+"#;
+
+/// SQLite V21: `workspaces.slug TEXT NOT NULL UNIQUE` (ADR 0021). SQLite cannot
+/// add `NOT NULL` to a column, so the table is rebuilt with foreign keys off,
+/// like V6. The runner inserts the slugged rows between the two parts.
+pub const SQLITE_MIGRATION_V21: &str = r#"
+CREATE TABLE workspaces_v21 (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    slug TEXT NOT NULL
+);
+"#;
+
+pub const SQLITE_MIGRATION_V21_FINALIZE: &str = r#"
+DROP TABLE workspaces;
+ALTER TABLE workspaces_v21 RENAME TO workspaces;
+CREATE UNIQUE INDEX idx_workspaces_slug ON workspaces(slug);
+"#;
+
+/// Workspaces without a slug yet, personal ones tagged with their owner's username.
+fn slug_inputs(
+    workspaces: &[(String, String)],
+    users: Vec<(String, String)>,
+) -> Result<Vec<crate::slug::SlugInput>, StorageError> {
+    let mut personal = std::collections::HashMap::new();
+    for (user_id, username) in users {
+        personal.insert(personal_workspace_for(&user_id), username);
+    }
+    workspaces
+        .iter()
+        .map(|(id, name)| {
+            let id = uuid::Uuid::parse_str(id)
+                .map_err(|e| StorageError::Migration(format!("workspace id {id}: {e}")))?;
+            Ok(crate::slug::SlugInput {
+                id,
+                name: name.clone(),
+                username: personal.remove(&id),
+            })
+        })
+        .collect()
+}
+
+const PG_V22_LOCK: i64 = 0x7a38_7275_6e16;
+
+async fn apply_pg_v22(pool: &sqlx::PgPool) -> Result<(), StorageError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(PG_V22_LOCK)
+        .execute(&mut *tx)
+        .await?;
+    let applied: Option<(i32,)> =
+        sqlx::query_as("SELECT version FROM schema_migrations WHERE version = 22")
+            .fetch_optional(&mut *tx)
+            .await?;
+    if applied.is_some() {
+        tx.rollback().await?;
+        return Ok(());
+    }
+    // Row-level security is forced since V20; without the bypass the backfill sees no rows.
+    sqlx::query("SELECT set_config('z8run.rls_bypass', 'on', true)")
+        .execute(&mut *tx)
+        .await?;
+    let fail = |error: sqlx::Error| StorageError::Migration(format!("V22 failed: {error}"));
+    for stmt in &split_statements(PG_MIGRATION_V22) {
+        sqlx::query(migration_statement(stmt))
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
+    }
+    let workspaces: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, name FROM workspaces ORDER BY created_at, id")
+            .fetch_all(&mut *tx)
+            .await?;
+    let users: Vec<(String, String)> = sqlx::query_as("SELECT id, username FROM users")
+        .fetch_all(&mut *tx)
+        .await?;
+    for (id, slug) in crate::slug::backfill_slugs(slug_inputs(&workspaces, users)?) {
+        sqlx::query("UPDATE workspaces SET slug = $1 WHERE id = $2")
+            .bind(slug)
+            .bind(id.to_string())
+            .execute(&mut *tx)
+            .await?;
+    }
+    for stmt in &split_statements(PG_MIGRATION_V22_FINALIZE) {
+        sqlx::query(migration_statement(stmt))
+            .execute(&mut *tx)
+            .await
+            .map_err(fail)?;
+    }
+    sqlx::query("INSERT INTO schema_migrations (version, applied_at) VALUES (22, NOW())")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn apply_sqlite_v21(pool: &sqlx::SqlitePool) -> Result<(), StorageError> {
+    let mut conn = pool.acquire().await?;
+    let applied: Option<(i64,)> =
+        sqlx::query_as("SELECT version FROM schema_migrations WHERE version = 21")
+            .fetch_optional(&mut *conn)
+            .await?;
+    if applied.is_some() {
+        return Ok(());
+    }
+    // Dropping `workspaces` with foreign keys on would cascade-delete its children.
+    let (fk_was_on,): (i64,) = sqlx::query_as("PRAGMA foreign_keys")
+        .fetch_one(&mut *conn)
+        .await?;
+    sqlx::query("PRAGMA foreign_keys = OFF")
+        .execute(&mut *conn)
+        .await?;
+    let outcome = sqlite_v21_in_tx(&mut conn).await;
+    if outcome.is_err() && sqlx::query("ROLLBACK").execute(&mut *conn).await.is_err() {
+        conn.close_on_drop();
+    }
+    let restored = sqlx::query(if fk_was_on == 1 {
+        "PRAGMA foreign_keys = ON"
+    } else {
+        "PRAGMA foreign_keys = OFF"
+    })
+    .execute(&mut *conn)
+    .await;
+    outcome?;
+    restored?;
+    Ok(())
+}
+
+async fn sqlite_v21_in_tx(conn: &mut sqlx::SqliteConnection) -> Result<(), StorageError> {
+    let fail = |error: sqlx::Error| StorageError::Migration(format!("V21 failed: {error}"));
+    sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+    let applied: Option<(i64,)> =
+        sqlx::query_as("SELECT version FROM schema_migrations WHERE version = 21")
+            .fetch_optional(&mut *conn)
+            .await?;
+    if applied.is_some() {
+        sqlx::query("ROLLBACK").execute(&mut *conn).await?;
+        return Ok(());
+    }
+    for stmt in &split_statements(SQLITE_MIGRATION_V21) {
+        sqlx::query(migration_statement(stmt))
+            .execute(&mut *conn)
+            .await
+            .map_err(fail)?;
+    }
+    let workspaces: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT id, name, created_at FROM workspaces ORDER BY created_at, id")
+            .fetch_all(&mut *conn)
+            .await?;
+    let users: Vec<(String, String)> = sqlx::query_as("SELECT id, username FROM users")
+        .fetch_all(&mut *conn)
+        .await?;
+    let names: Vec<(String, String)> = workspaces
+        .iter()
+        .map(|(id, name, _)| (id.clone(), name.clone()))
+        .collect();
+    let slugs: std::collections::HashMap<uuid::Uuid, String> =
+        crate::slug::backfill_slugs(slug_inputs(&names, users)?)
+            .into_iter()
+            .collect();
+    for (id, name, created_at) in workspaces {
+        let slug = &slugs[&uuid::Uuid::parse_str(&id).expect("id was parsed by slug_inputs")];
+        sqlx::query(
+            "INSERT INTO workspaces_v21 (id, name, created_at, slug) VALUES (?1, ?2, ?3, ?4)",
+        )
+        .bind(id)
+        .bind(name)
+        .bind(created_at)
+        .bind(slug)
+        .execute(&mut *conn)
+        .await
+        .map_err(fail)?;
+    }
+    for stmt in &split_statements(SQLITE_MIGRATION_V21_FINALIZE) {
+        sqlx::query(migration_statement(stmt))
+            .execute(&mut *conn)
+            .await
+            .map_err(fail)?;
+    }
+    let violations: Vec<sqlx::sqlite::SqliteRow> = sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&mut *conn)
+        .await?;
+    if !violations.is_empty() {
+        return Err(StorageError::Migration(format!(
+            "V21 aborted: {} foreign-key violation(s)",
+            violations.len()
+        )));
+    }
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query("INSERT INTO schema_migrations (version, applied_at) VALUES (21, ?1)")
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("COMMIT").execute(&mut *conn).await?;
+    Ok(())
+}
+
 /// Each statement is split from a compile-time migration constant, not user input.
 fn migration_statement(statement: &str) -> sqlx::AssertSqlSafe<&str> {
     sqlx::AssertSqlSafe(statement)
@@ -3059,6 +3269,7 @@ pub async fn run_pg_migrations(pool: &sqlx::PgPool) -> Result<(), StorageError> 
     apply_pg_v19(pool).await?;
     apply_pg_v20(pool).await?;
     apply_pg_v21(pool).await?;
+    apply_pg_v22(pool).await?;
 
     Ok(())
 }
@@ -3225,6 +3436,7 @@ pub async fn run_sqlite_migrations(pool: &sqlx::SqlitePool) -> Result<(), Storag
     apply_sqlite_v18(pool).await?;
     apply_sqlite_v19(pool).await?;
     apply_sqlite_v20(pool).await?;
+    apply_sqlite_v21(pool).await?;
 
     Ok(())
 }
@@ -3246,7 +3458,7 @@ mod integration_schema_tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(version, 20);
+        assert_eq!(version, 21);
 
         for table in [
             "integration_accounts",
@@ -3272,5 +3484,124 @@ mod integration_schema_tests {
             .unwrap();
             assert_eq!(exists, 1, "missing {table}");
         }
+    }
+
+    /// V21 on a V20 database: usernames with spaces or upper case, names that
+    /// collide, and a name with no usable characters all get valid, unique slugs.
+    #[tokio::test]
+    async fn sqlite_v21_backfills_valid_unique_workspace_slugs() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        run_sqlite_migrations(&pool).await.unwrap();
+        // Rewind to the V20 shape.
+        for sql in [
+            "DROP INDEX idx_workspaces_slug",
+            "ALTER TABLE workspaces DROP COLUMN slug",
+            "DELETE FROM schema_migrations WHERE version = 21",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        let mut personal = Vec::new();
+        // Distinct creation times: the earliest workspace keeps the unsuffixed slug.
+        for (i, username) in ["Alice Smith", "bob-smith", "Bob  SMITH"]
+            .into_iter()
+            .enumerate()
+        {
+            let now = (chrono::Utc::now() + chrono::Duration::seconds(i as i64)).to_rfc3339();
+            let id = uuid::Uuid::now_v7().to_string();
+            sqlx::query(
+                "INSERT INTO users (id, email, username, roles, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, 'user', ?4, ?4)",
+            )
+            .bind(&id)
+            .bind(format!("{id}@example.test"))
+            .bind(username)
+            .bind(&now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            let ws = personal_workspace_for(&id).to_string();
+            sqlx::query(
+                "INSERT INTO workspaces (id, name, created_at) VALUES (?1, 'Personal', ?2)",
+            )
+            .bind(&ws)
+            .bind(&now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO workspace_members (workspace_id, user_id, role, created_at) \
+                 VALUES (?1, ?2, 'owner', ?3)",
+            )
+            .bind(&ws)
+            .bind(&id)
+            .bind(&now)
+            .execute(&pool)
+            .await
+            .unwrap();
+            personal.push(ws);
+        }
+        let mut named = Vec::new();
+        for name in ["Team", "team", "日本語"] {
+            let ws = uuid::Uuid::now_v7().to_string();
+            sqlx::query("INSERT INTO workspaces (id, name, created_at) VALUES (?1, ?2, ?3)")
+                .bind(&ws)
+                .bind(name)
+                .bind(&now)
+                .execute(&pool)
+                .await
+                .unwrap();
+            named.push(ws);
+        }
+
+        run_sqlite_migrations(&pool).await.unwrap();
+
+        let slug = |id: String| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, String>("SELECT slug FROM workspaces WHERE id = ?1")
+                    .bind(id)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        assert_eq!(slug(personal[0].clone()).await, "u-alice-smith");
+        assert_eq!(slug(personal[1].clone()).await, "u-bob-smith");
+        let collided = slug(personal[2].clone()).await;
+        assert!(collided.starts_with("u-bob-smith-"), "{collided}");
+        assert_eq!(slug(named[0].clone()).await, "team");
+        assert!(slug(named[1].clone()).await.starts_with("team-"));
+        assert!(slug(named[2].clone()).await.starts_with("w-"));
+
+        let all: Vec<String> = sqlx::query_scalar("SELECT slug FROM workspaces")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 6);
+        assert!(all.iter().all(|s| crate::slug::is_valid_slug(s)), "{all:?}");
+        let unique: std::collections::HashSet<_> = all.iter().collect();
+        assert_eq!(unique.len(), all.len());
+        // Members survived the table rebuild (foreign keys were off during the swap).
+        let members: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM workspace_members")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(members, 3);
+        let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM schema_migrations")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(version, 21);
+        assert!(sqlx::query(
+            "INSERT INTO workspaces (id, name, created_at, slug) VALUES ('x', 'x', 'x', NULL)"
+        )
+        .execute(&pool)
+        .await
+        .is_err());
     }
 }

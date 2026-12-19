@@ -34,7 +34,7 @@ describe("flow revision saves", () => {
 
     expect(flowsApi.update).toHaveBeenCalledWith(
       "flow-id",
-      expect.objectContaining({ expected_revision: 1 }),
+      expect.objectContaining({ expected_version: 1 }),
     );
     expect(useFlowStore.getState()).toMatchObject({
       revision: 2,

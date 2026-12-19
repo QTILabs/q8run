@@ -14,7 +14,7 @@ The roadmap targets future integrations with local-environment services through 
 
 ## Binding API
 
-Workspace owners (role `owner`) provision a binding through `POST /api/v1/integrations/connectors/{connector}/bindings` with `external_account_id`, `source: {kind, ref}`, `flow_id`, and `deployment_revision_id`:
+Workspace owners (role `owner`) provision a binding through `POST /api/v1/w/{slug}/integrations/connectors/{connector}/bindings` with `external_account_id`, `source: {kind, ref}`, `flow_id`, and `deployment_revision_id`:
 
 ```json
 {"external_account_id":"account-1","source":{"kind":"queue","ref":"source-1"},"flow_id":"<flow UUID>","deployment_revision_id":"<revision UUID>"}
@@ -22,9 +22,9 @@ Workspace owners (role `owner`) provision a binding through `POST /api/v1/integr
 
 The server validates the registered connector and source kind, workspace ownership, flow, and pinned revision. The response is `201` with `z8_binding_id`, `key_id`, and a generated `secret`; it is `no-store`, and the secret is shown only once. Provisioning requires the `owner` role (`admin` and `developer` are rejected with 403; ADR 0020 keeps bindings owner-only) and an allowed public base URL.
 
-- Rotate a key with `POST /api/v1/integrations/connectors/{connector}/bindings/{z8_binding_id}/rotate`.
-- Retire a key with `DELETE /api/v1/integrations/connectors/{connector}/bindings/{z8_binding_id}/keys/{key_id}`.
-- Disable a binding with `DELETE /api/v1/integrations/connectors/{connector}/bindings/{z8_binding_id}`.
+- Rotate a key with `POST /api/v1/w/{slug}/integrations/connectors/{connector}/bindings/{z8_binding_id}/rotate`.
+- Retire a key with `DELETE /api/v1/w/{slug}/integrations/connectors/{connector}/bindings/{z8_binding_id}/keys/{key_id}`.
+- Disable a binding with `DELETE /api/v1/w/{slug}/integrations/connectors/{connector}/bindings/{z8_binding_id}`.
 
 Rotation returns the new key secret once. An external account maps to one workspace per connector. A binding remains pinned to its deployment revision after redeployment; changing source or revision requires a new binding.
 
@@ -65,7 +65,7 @@ The workspace queue limit is 1,000 queued runs; `429` currently has no `Retry-Af
 
 ## Durable execution and plugin boundary
 
-The worker executes the pinned revision and exposes workspace-scoped run status. Expired in-flight leases become `indeterminate` rather than replaying an unknown side effect. The existing `/hook/{flow_id}` route remains synchronous and separate from durable connector ingress.
+The worker executes the pinned revision and exposes workspace-scoped run status. Expired in-flight leases become `indeterminate` rather than replaying an unknown side effect. The existing `/hook/{workspace_slug}/{flow_id}` route remains synchronous and separate from durable connector ingress.
 
 Receipts have no expiry column or cleanup path in the reviewed implementation; no event-ID retention duration is promised. Runs can execute concurrently and complete out of claim order.
 

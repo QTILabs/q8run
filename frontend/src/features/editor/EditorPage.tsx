@@ -2,7 +2,7 @@ import { flowsApi } from "@/api/flows";
 import { Header } from "@/components/layout/Header";
 import { useEngineSocket, useEngineStore } from "@/hooks/useEngineSocket";
 import { canEdit } from "@/lib/returnTo";
-import { useAuthStore } from "@/stores/authStore";
+import { selectActiveRole, useAuthStore } from "@/stores/authStore";
 import { useFlowStore } from "@/stores/flowStore";
 import { findNodeDefinition, usePluginStore } from "@/stores/pluginStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -26,9 +26,9 @@ function EditorInner() {
   const { id } = useParams<{ id: string }>();
   const setFlow = useFlowStore((s) => s.setFlow);
   const setLoadError = useFlowStore((s) => s.setLoadError);
-  const activeWorkspaceId = useAuthStore((s) => s.user?.active_workspace_id);
-  const editable = canEdit(useAuthStore((s) => s.user?.workspace_role));
-  const lastWorkspaceId = useRef(activeWorkspaceId);
+  const activeWorkspaceSlug = useAuthStore((s) => s.activeWorkspaceSlug);
+  const editable = canEdit(useAuthStore(selectActiveRole));
+  const lastWorkspaceSlug = useRef(activeWorkspaceSlug);
   const saveFlow = useFlowStore((s) => s.saveFlow);
   const sidebarOpen = useUIStore((s) => s.sidebarOpen);
   const reactFlow = useReactFlow();
@@ -40,8 +40,9 @@ function EditorInner() {
   // Enrich nodes with inputs/outputs from the node definitions if missing
   useEffect(() => {
     if (!id) return;
-    const allowDeepLinkSwitch = lastWorkspaceId.current === activeWorkspaceId;
-    lastWorkspaceId.current = activeWorkspaceId;
+    const allowDeepLinkSwitch =
+      lastWorkspaceSlug.current === activeWorkspaceSlug;
+    lastWorkspaceSlug.current = activeWorkspaceSlug;
     let cancelled = false;
     usePluginStore
       .getState()
@@ -86,10 +87,9 @@ function EditorInner() {
           err.response.status === 404
         ) {
           try {
-            if (await useAuthStore.getState().switchForFlow(id)) {
-              window.location.reload();
-              return;
-            }
+            // The switch changes the active workspace, which re-runs this
+            // effect and loads the flow from it.
+            if (await useAuthStore.getState().switchForFlow(id)) return;
           } catch {
             // not a member: keep the original 404
           }
@@ -105,7 +105,7 @@ function EditorInner() {
     return () => {
       cancelled = true;
     };
-  }, [activeWorkspaceId, id, setFlow, setLoadError]);
+  }, [activeWorkspaceSlug, id, setFlow, setLoadError]);
   useEffect(() => {
     if (!id || !wsConnected) return;
     sendPresence("join", id);
@@ -118,7 +118,7 @@ function EditorInner() {
       if ((e.metaKey || e.ctrlKey) && e.key === "s") {
         e.preventDefault();
         const { dirty } = useFlowStore.getState();
-        if (dirty && canEdit(useAuthStore.getState().user?.workspace_role)) {
+        if (dirty && canEdit(selectActiveRole(useAuthStore.getState()))) {
           saveFlow(reactFlow.getViewport());
         }
       }

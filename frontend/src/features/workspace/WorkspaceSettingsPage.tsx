@@ -6,7 +6,7 @@ import {
 import { WorkspaceSelector } from "@/components/layout/WorkspaceSelector";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { canManage } from "@/lib/returnTo";
-import { useAuthStore } from "@/stores/authStore";
+import { selectActiveRole, useAuthStore } from "@/stores/authStore";
 import { HTTPError } from "ky";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -15,9 +15,8 @@ import { InvitesSection } from "./InvitesSection";
 import { MembersSection } from "./MembersSection";
 
 export function WorkspaceSettingsPage() {
-  const user = useAuthStore((s) => s.user);
-  const workspaceId = user?.active_workspace_id;
-  const isManager = canManage(user?.workspace_role);
+  const workspaceSlug = useAuthStore((s) => s.activeWorkspaceSlug);
+  const isManager = canManage(useAuthStore(selectActiveRole));
 
   const [mappings, setMappings] = useState<GroupMapping[]>([]);
   const [loading, setLoading] = useState(false);
@@ -43,19 +42,19 @@ export function WorkspaceSettingsPage() {
   useEffect(() => {
     let cancelled = false;
     setMappings([]);
-    if (workspaceId && isManager) load(workspaceId, () => cancelled);
+    if (workspaceSlug && isManager) load(workspaceSlug, () => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [load, workspaceId, isManager]);
+  }, [load, workspaceSlug, isManager]);
 
   const add = async () => {
-    if (!workspaceId || !group.trim()) return;
+    if (!workspaceSlug || !group.trim()) return;
     setSaving(true);
     setError(null);
     try {
       const m = await workspacesApi.createGroupMapping(
-        workspaceId,
+        workspaceSlug,
         group.trim(),
         role,
       );
@@ -73,10 +72,10 @@ export function WorkspaceSettingsPage() {
   };
 
   const remove = async () => {
-    if (!workspaceId || !deleteTarget) return;
+    if (!workspaceSlug || !deleteTarget) return;
     setSaving(true);
     try {
-      await workspacesApi.deleteGroupMapping(workspaceId, deleteTarget.id);
+      await workspacesApi.deleteGroupMapping(workspaceSlug, deleteTarget.id);
       setMappings((prev) => prev.filter((m) => m.id !== deleteTarget.id));
       setDeleteTarget(null);
     } catch {
@@ -107,12 +106,10 @@ export function WorkspaceSettingsPage() {
       </div>
 
       <div className="max-w-5xl mx-auto px-6 py-8">
-        {workspaceId && (
-          <MembersSection workspaceId={workspaceId} canManage={isManager} />
+        {workspaceSlug && (
+          <MembersSection slug={workspaceSlug} canManage={isManager} />
         )}
-        {workspaceId && isManager && (
-          <InvitesSection workspaceId={workspaceId} />
-        )}
+        {workspaceSlug && isManager && <InvitesSection slug={workspaceSlug} />}
         <h2 className="text-base font-medium text-slate-100">
           SSO group mappings
         </h2>

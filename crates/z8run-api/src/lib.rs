@@ -24,7 +24,7 @@ pub mod ui;
 pub mod workspace;
 pub mod ws;
 
-use axum::http::{header, HeaderName, HeaderValue, Method};
+use axum::http::{header, HeaderValue, Method};
 use axum::Router;
 use std::sync::Arc;
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -72,12 +72,7 @@ fn build_cors_layer() -> CorsLayer {
             Method::DELETE,
             Method::OPTIONS,
         ])
-        .allow_headers([
-            header::AUTHORIZATION,
-            header::CONTENT_TYPE,
-            HeaderName::from_static("x-z8-workspace"),
-        ])
-        .expose_headers([HeaderName::from_static("x-z8-workspace-mismatch")])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
 }
 
 /// Builds the main application router.
@@ -85,27 +80,30 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     // Initialize rate limiters from env vars
     rate_limit::init_rate_limiters();
 
-    // Protected API routes: JWT (signed identity + live user) for all; flow and
-    // vault routes additionally need live workspace membership. Workspace
-    // management and the plugin palette only need the user session.
+    // Protected API routes: JWT (signed identity + live user) for all.
+    // Workspace routes live under /w/{slug} and additionally need live
+    // membership in that workspace. The workspace list, invite links and the
+    // plugin palette only need the user session.
     let workspace_api = routes::api_routes()
         .merge(integrations::workspace_routes())
+        .merge(workspace::scoped_routes())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             workspace::workspace_middleware,
         ))
         .layer(axum::middleware::from_fn(auth::origin_guard));
     let user_api = routes::user_routes()
-        .merge(workspace::workspace_routes())
+        .merge(workspace::user_routes())
         .layer(axum::middleware::from_fn(auth::origin_guard));
-    let protected_api = workspace_api
+    let protected_api = Router::new()
+        .nest("/w/{slug}", workspace_api)
         .merge(user_api)
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             auth::jwt_middleware,
         ));
 
-    // Auth routes: public (/register, /login) + protected (/me, /workspace).
+    // Auth routes: public (/register, /login) + protected (/me).
     // Cookie-authenticated mutations need an allowed Origin (CSRF); they get
     // stricter rate limiting too.
     let auth_router = auth::auth_routes()

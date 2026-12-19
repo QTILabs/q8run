@@ -1,6 +1,6 @@
 import { NODE_ICON_MAP } from "@/lib/nodeDefinitions";
 import { canEdit } from "@/lib/returnTo";
-import { useAuthStore } from "@/stores/authStore";
+import { selectActiveRole, useAuthStore } from "@/stores/authStore";
 import { useUIStore } from "@/stores/uiStore";
 import type { Z8NodeData } from "@/types/flow";
 import { CATEGORY_COLORS, PORT_COLORS } from "@/types/flow";
@@ -36,7 +36,7 @@ function Z8NodeComponent({ id, data, selected }: NodeProps) {
   try {
     const nodeData = data as unknown as Z8NodeData;
     const openConfigPanel = useUIStore((s) => s.openConfigPanel);
-    const editable = canEdit(useAuthStore((s) => s.user?.workspace_role));
+    const editable = canEdit(useAuthStore(selectActiveRole));
     const { deleteElements } = useReactFlow();
 
     const icon = nodeData?.icon ?? "Code";

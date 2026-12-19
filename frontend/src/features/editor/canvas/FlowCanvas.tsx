@@ -1,7 +1,7 @@
 import { Z8Node } from "@/features/editor/nodes/Z8Node";
 import { createNodeData } from "@/lib/nodeDefinitions";
 import { canEdit } from "@/lib/returnTo";
-import { useAuthStore } from "@/stores/authStore";
+import { selectActiveRole, useAuthStore } from "@/stores/authStore";
 import { useFlowStore } from "@/stores/flowStore";
 import { findNodeDefinition } from "@/stores/pluginStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -31,7 +31,7 @@ export function FlowCanvas() {
   const onEdgesChange = useFlowStore((s) => s.onEdgesChange);
   const onConnect = useFlowStore((s) => s.onConnect);
   const addNode = useFlowStore((s) => s.addNode);
-  const editable = canEdit(useAuthStore((s) => s.user?.workspace_role));
+  const editable = canEdit(useAuthStore(selectActiveRole));
   const openConfigPanel = useUIStore((s) => s.openConfigPanel);
 
   const onInit = useCallback(

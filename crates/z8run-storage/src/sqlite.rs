@@ -226,7 +226,7 @@ impl FlowRepository for SqliteStorage {
         &self,
         workspace_id: Uuid,
         flow: &Flow,
-        expected_revision: i64,
+        expected_version: i64,
         updated_by: Uuid,
     ) -> Result<i64, StorageError> {
         let data =
@@ -249,7 +249,7 @@ impl FlowRepository for SqliteStorage {
         .bind(updated_by.to_string())
         .bind(flow.id.to_string())
         .bind(workspace_id.to_string())
-        .bind(expected_revision)
+        .bind(expected_version)
         .fetch_optional(&self.pool)
         .await?;
 
@@ -2117,16 +2117,23 @@ impl WorkspaceRepository for SqliteStorage {
         &self,
         owner_id: Uuid,
         name: &str,
+        slug: Option<&str>,
     ) -> Result<Workspace, StorageError> {
         let id = Uuid::now_v7();
         let now = chrono::Utc::now();
         let mut tx = self.pool.begin().await?;
-        sqlx::query("INSERT INTO workspaces (id, name, created_at) VALUES (?1, ?2, ?3)")
+        let slug = match slug {
+            Some(slug) => slug.to_owned(),
+            None => free_slug(&mut tx, crate::slug::workspace_slug(name, id), id).await?,
+        };
+        sqlx::query("INSERT INTO workspaces (id, name, slug, created_at) VALUES (?1, ?2, ?3, ?4)")
             .bind(id.to_string())
             .bind(name)
+            .bind(&slug)
             .bind(now.to_rfc3339())
             .execute(&mut *tx)
-            .await?;
+            .await
+            .map_err(|e| conflict_or_db(e, "workspace slug already taken"))?;
         sqlx::query(
             "INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?1, ?2, 'owner', ?3)",
         )
@@ -2139,16 +2146,33 @@ impl WorkspaceRepository for SqliteStorage {
         Ok(Workspace {
             id,
             name: name.to_string(),
+            slug,
             created_at: now,
         })
+    }
+
+    async fn workspace_id_by_slug(&self, slug: &str) -> Result<Option<Uuid>, StorageError> {
+        let row: Option<(String,)> = sqlx::query_as("SELECT id FROM workspaces WHERE slug = ?1")
+            .bind(slug)
+            .fetch_optional(&self.pool)
+            .await?;
+        row.map(|(id,)| parse_uuid(&id)).transpose()
+    }
+
+    async fn workspace_slug(&self, workspace_id: Uuid) -> Result<Option<String>, StorageError> {
+        let row: Option<(String,)> = sqlx::query_as("SELECT slug FROM workspaces WHERE id = ?1")
+            .bind(workspace_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.map(|(slug,)| slug))
     }
 
     async fn list_workspaces_for_user(
         &self,
         user_id: Uuid,
     ) -> Result<Vec<WorkspaceMembership>, StorageError> {
-        let rows: Vec<(String, String, String)> = sqlx::query_as(
-            r#"SELECT w.id, w.name, m.role FROM workspace_members m
+        let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+            r#"SELECT w.id, w.name, w.slug, m.role FROM workspace_members m
                JOIN workspaces w ON w.id = m.workspace_id
                WHERE m.user_id = ?1 ORDER BY w.created_at, w.id"#,
         )
@@ -2157,10 +2181,11 @@ impl WorkspaceRepository for SqliteStorage {
         .await?;
 
         rows.into_iter()
-            .map(|(id, name, role)| {
+            .map(|(id, name, slug, role)| {
                 Ok(WorkspaceMembership {
                     id: parse_uuid(&id)?,
                     name,
+                    slug,
                     role: WorkspaceRole::parse(&role)?,
                 })
             })
@@ -2908,6 +2933,23 @@ fn user_record(row: UserRow) -> Result<UserRecord, StorageError> {
     })
 }
 
+/// `base`, or `base` with `id`'s suffix when another workspace already has it.
+async fn free_slug(
+    conn: &mut sqlx::SqliteConnection,
+    base: String,
+    id: Uuid,
+) -> Result<String, sqlx::Error> {
+    let taken: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM workspaces WHERE slug = ?1")
+        .bind(&base)
+        .fetch_optional(&mut *conn)
+        .await?;
+    Ok(if taken.is_some() {
+        crate::slug::with_id_suffix(&base, id)
+    } else {
+        base
+    })
+}
+
 /// Inserts a user, their personal workspace and owner membership.
 /// `password_hash` is `None` for OIDC-only users.
 async fn insert_user_with_workspace(
@@ -2930,11 +2972,20 @@ async fn insert_user_with_workspace(
     .bind(user.updated_at.to_rfc3339())
     .execute(&mut *tx)
     .await?;
-    sqlx::query("INSERT INTO workspaces (id, name, created_at) VALUES (?1, 'Personal', ?2)")
-        .bind(&workspace_id)
-        .bind(&created_at)
-        .execute(&mut *tx)
-        .await?;
+    let slug = free_slug(
+        &mut *tx,
+        crate::slug::personal_slug(&user.username),
+        personal_workspace_id(user.id),
+    )
+    .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (id, name, slug, created_at) VALUES (?1, 'Personal', ?2, ?3)",
+    )
+    .bind(&workspace_id)
+    .bind(slug)
+    .bind(&created_at)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?1, ?2, 'owner', ?3)",
     )
@@ -4809,7 +4860,7 @@ mod tests {
     async fn workspace_repository_shared_workspace_hooks_resolve_workspace() {
         let storage = memory_storage().await;
         let alice = user(&storage, "alice").await;
-        let team = storage.create_workspace(alice, "team").await.unwrap();
+        let team = storage.create_workspace(alice, "team", None).await.unwrap();
 
         let flow = Flow::new("team flow");
         storage
@@ -4842,12 +4893,78 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn workspace_slugs_are_derived_unique_and_resolvable() {
+        let storage = memory_storage().await;
+        let alice = user(&storage, "alice").await;
+        let personal = personal_workspace_id(alice);
+        assert_eq!(
+            storage.workspace_slug(personal).await.unwrap().as_deref(),
+            Some("u-alice")
+        );
+        assert_eq!(
+            storage.workspace_id_by_slug("u-alice").await.unwrap(),
+            Some(personal)
+        );
+
+        let team = storage
+            .create_workspace(alice, "My Team!", None)
+            .await
+            .unwrap();
+        assert_eq!(team.slug, "my-team");
+        assert_eq!(
+            storage.workspace_id_by_slug("my-team").await.unwrap(),
+            Some(team.id)
+        );
+        assert_eq!(storage.workspace_id_by_slug("nope").await.unwrap(), None);
+        // A colliding derived slug gets the id suffix; an explicit one is a conflict.
+        let twin = storage
+            .create_workspace(alice, "my team", None)
+            .await
+            .unwrap();
+        assert!(twin.slug.starts_with("my-team-"), "{}", twin.slug);
+        let custom = storage
+            .create_workspace(alice, "x", Some("custom"))
+            .await
+            .unwrap();
+        assert_eq!(custom.slug, "custom");
+        assert!(matches!(
+            storage.create_workspace(alice, "y", Some("custom")).await,
+            Err(StorageError::Conflict(_))
+        ));
+        let slugs: Vec<String> = storage
+            .list_workspaces_for_user(alice)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| m.slug)
+            .collect();
+        assert_eq!(slugs.len(), 4);
+        // Two usernames that slugify alike still get distinct personal slugs.
+        let a = user(&storage, "Bob Smith").await;
+        let b = user(&storage, "bob-smith").await;
+        let (sa, sb) = (
+            storage
+                .workspace_slug(personal_workspace_id(a))
+                .await
+                .unwrap()
+                .unwrap(),
+            storage
+                .workspace_slug(personal_workspace_id(b))
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        assert_eq!(sa, "u-bob-smith");
+        assert!(sb.starts_with("u-bob-smith-"), "{sb}");
+    }
+
+    #[tokio::test]
     async fn workspace_repository_membership_and_roles() {
         let storage = memory_storage().await;
         let alice = user(&storage, "alice").await;
         let bob = user(&storage, "bob").await;
 
-        let team = storage.create_workspace(alice, "team").await.unwrap();
+        let team = storage.create_workspace(alice, "team", None).await.unwrap();
         assert_eq!(
             storage.get_workspace_role(team.id, alice).await.unwrap(),
             Some(WorkspaceRole::Owner)
@@ -4907,7 +5024,7 @@ mod tests {
     async fn workspace_repository_concurrent_owner_removal() {
         let storage = memory_storage().await;
         let (alice, bob) = (user(&storage, "alice").await, user(&storage, "bob").await);
-        let team = storage.create_workspace(alice, "team").await.unwrap();
+        let team = storage.create_workspace(alice, "team", None).await.unwrap();
         storage
             .add_workspace_member(team.id, bob, WorkspaceRole::Owner)
             .await

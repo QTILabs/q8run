@@ -2,7 +2,7 @@ import { authService } from "@/api/auth";
 import { flowsApi } from "@/api/flows";
 import { WorkspaceSelector } from "@/components/layout/WorkspaceSelector";
 import { canEdit, ssoErrorMessage } from "@/lib/returnTo";
-import { useAuthStore } from "@/stores/authStore";
+import { selectActiveRole, useAuthStore } from "@/stores/authStore";
 import { useFlowListStore } from "@/stores/flowListStore";
 import {
   AlertTriangle,
@@ -45,17 +45,17 @@ export function FlowListPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [oidcEnabled, setOidcEnabled] = useState(false);
 
-  const workspaceId = user?.active_workspace_id;
-  const editable = canEdit(user?.workspace_role);
+  const workspaceSlug = useAuthStore((s) => s.activeWorkspaceSlug);
+  const editable = canEdit(useAuthStore(selectActiveRole));
   const ssoError = ssoErrorMessage(searchParams.get("sso_error"));
 
-  // Refetch whenever the session's workspace changes.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: workspaceId is the trigger
+  // Refetch whenever the active workspace changes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: workspaceSlug is the trigger
   useEffect(() => {
     setShowCreate(false);
     setDeleteTarget(null);
     fetchFlows();
-  }, [fetchFlows, workspaceId]);
+  }, [fetchFlows, workspaceSlug]);
 
   useEffect(() => {
     void authService
