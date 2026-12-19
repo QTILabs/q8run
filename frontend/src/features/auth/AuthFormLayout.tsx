@@ -20,7 +20,7 @@ export function AuthFormLayout(
       </div>
       <div class="w-full max-w-sm">
         <div class="mb-8 flex justify-center">
-          <Logo size="md" />
+          <Logo class="h-14" />
         </div>
         <Card>
           <CardHeader>

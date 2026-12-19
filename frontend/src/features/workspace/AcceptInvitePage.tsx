@@ -45,7 +45,7 @@ export function AcceptInvitePage() {
     <div class="flex min-h-screen items-center justify-center bg-background px-4 text-foreground">
       <div class="w-full max-w-sm">
         <div class="mb-8 flex justify-center">
-          <Logo size="md" />
+          <Logo class="h-14" />
         </div>
         <Card>
           <CardHeader>

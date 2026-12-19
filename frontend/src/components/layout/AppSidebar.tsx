@@ -69,7 +69,11 @@ export function AppSidebar() {
     <Sidebar collapsible="icon" aria-label="Main navigation">
       <SidebarHeader>
         <a href="/" aria-label="q8run home" class="px-1 py-1">
-          <Logo />
+          <Logo class="h-9 group-data-[collapsible=icon]:hidden" />
+          <Logo
+            variant="icon"
+            class="hidden h-8 group-data-[collapsible=icon]:inline-flex"
+          />
         </a>
         <WorkspaceSelector />
       </SidebarHeader>
