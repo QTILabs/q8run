@@ -236,7 +236,7 @@ export function OpenApiOperationPicker({
       {importing && (
         <fieldset className="space-y-2 border border-slate-700 rounded-md p-2">
           <legend className="text-[10px] font-medium text-slate-400 px-1">
-            Import OpenAPI 3.x JSON
+            Import Swagger 2.0 or OpenAPI 3.x JSON
           </legend>
           <input
             aria-label="Spec name"

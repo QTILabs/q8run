@@ -202,7 +202,7 @@ async fn openapi_spec_library() {
         "POST",
         "/api/v1/openapi-specs",
         &alice_t,
-        Some(json!({"name": "old", "spec": {"swagger": "2.0"}})),
+        Some(json!({"name": "old", "spec": {"swagger": "1.2"}})),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
