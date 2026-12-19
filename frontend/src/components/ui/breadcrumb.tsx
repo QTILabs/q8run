@@ -63,7 +63,7 @@ const BreadcrumbList = (props: BreadcrumbListProps) => (
     data-slot="breadcrumb-list"
     {...props}
     class={cn(
-      "gap-1.5 text-xs/relaxed text-muted-foreground flex flex-wrap items-center wrap-break-word",
+      "gap-1.5 text-sm text-muted-foreground sm:gap-2.5 flex flex-wrap items-center wrap-break-word",
       props.class
     )}
   />
@@ -75,7 +75,7 @@ const BreadcrumbItem = (props: BreadcrumbItemProps) => (
   <li
     data-slot="breadcrumb-item"
     {...props}
-    class={cn("gap-1 inline-flex items-center", props.class)}
+    class={cn("gap-1.5 inline-flex items-center", props.class)}
   />
 )
 
@@ -160,7 +160,7 @@ const BreadcrumbEllipsis = (props: BreadcrumbEllipsisProps) => (
     role="presentation"
     {...props}
     class={cn(
-      "size-4 [&>svg]:size-3.5 flex items-center justify-center",
+      "size-5 [&>svg]:size-4 flex items-center justify-center",
       props.class
     )}
   >
