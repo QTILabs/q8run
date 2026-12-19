@@ -217,7 +217,7 @@ async fn openapi_spec_library() {
     let (status, sw, _) = send(
         &app,
         "POST",
-        "/api/v1/openapi-specs",
+        "/api/v1/w/team/openapi-specs",
         &alice_t,
         Some(json!({"name": "legacy", "spec": {
             "swagger": "2.0", "info": {"title": "Legacy", "version": "1"},
@@ -231,7 +231,7 @@ async fn openapi_spec_library() {
     let (status, sw_ops, _) = send(
         &app,
         "GET",
-        &format!("/api/v1/openapi-specs/{sw_id}/operations"),
+        &format!("/api/v1/w/team/openapi-specs/{sw_id}/operations"),
         &alice_t,
         None,
     )
@@ -242,7 +242,7 @@ async fn openapi_spec_library() {
     let (status, ..) = send(
         &app,
         "DELETE",
-        &format!("/api/v1/openapi-specs/{sw_id}"),
+        &format!("/api/v1/w/team/openapi-specs/{sw_id}"),
         &alice_t,
         None,
     )
