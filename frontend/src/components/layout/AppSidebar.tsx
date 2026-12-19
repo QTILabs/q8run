@@ -16,6 +16,8 @@ import {
 import { canEdit } from "~/lib/returnTo";
 import { useAuth } from "~/state/auth";
 import { Logo } from "./Logo";
+import { UserMenu } from "./UserMenu";
+import { WorkspaceSelector } from "./WorkspaceSelector";
 
 interface NavItem {
   href: string;
@@ -55,6 +57,12 @@ export function AppSidebar() {
       icon: Settings,
       active: (p) => within(p, "/workspace"),
     },
+    {
+      href: "/account",
+      label: "Account",
+      icon: UserRound,
+      active: (p) => within(p, "/account"),
+    },
   ];
 
   return (
@@ -63,6 +71,7 @@ export function AppSidebar() {
         <a href="/" aria-label="q8run home" class="px-1 py-1">
           <Logo />
         </a>
+        <WorkspaceSelector />
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
@@ -93,19 +102,7 @@ export function AppSidebar() {
         </SidebarGroup>
       </SidebarContent>
       <SidebarFooter>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              as="a"
-              href="/account"
-              isActive={within(location.pathname, "/account")}
-              tooltip="Account"
-            >
-              <UserRound />
-              <span class="truncate">{auth.user()?.username ?? "Account"}</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
+        <UserMenu />
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>

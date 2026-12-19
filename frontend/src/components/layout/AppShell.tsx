@@ -23,8 +23,6 @@ import { setSidebarOpen, sidebarOpen } from "~/state/preferences";
 import { AppSidebar } from "./AppSidebar";
 import { GlobalSearch } from "./GlobalSearch";
 import { ThemeToggle } from "./ThemeToggle";
-import { UserMenu } from "./UserMenu";
-import { WorkspaceSelector } from "./WorkspaceSelector";
 
 const PAGE_TITLES: [prefix: string, title: string][] = [
   ["/vault", "Vault"],
@@ -107,9 +105,7 @@ export function PageShell(props: { children: JSX.Element }) {
           >
             <Search />
           </Button>
-          <WorkspaceSelector />
           <ThemeToggle />
-          <UserMenu />
         </header>
         <main class="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">
           {props.children}
