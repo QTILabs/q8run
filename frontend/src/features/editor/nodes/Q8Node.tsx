@@ -10,6 +10,7 @@ import {
 import { hoveredNode } from "~/features/editor/canvas/canvasHover";
 import { deleteNodes } from "~/features/editor/canvas/deleteActions";
 import { NODE_ICON_MAP } from "~/lib/nodeDefinitions";
+import { nodeSubtitle } from "~/lib/nodeSubtitle";
 import { canEdit } from "~/lib/returnTo";
 import { cn } from "~/lib/utils";
 import { useAuth } from "~/state/auth";
@@ -124,6 +125,9 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
   const Icon = () => NODE_ICON_MAP[props.data?.icon ?? "Code"];
   const status = (): NodeStatus => editor.meta.nodeStatus[props.id] ?? "idle";
   const badge = () => STATUS_BADGE[status()];
+  const subtitle = createMemo(() =>
+    nodeSubtitle(props.data?.type ?? "node", props.data?.config),
+  );
   const toolbarVisible = createMemo(
     () =>
       hoveredNode.id() === props.id || editor.meta.selectedNodeId === props.id,
@@ -215,8 +219,11 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
 
       <div style={{ "padding-bottom": `${PAD_BOTTOM}px` }}>
         <div class="flex items-center px-3" style={{ height: `${TYPE_H}px` }}>
-          <span class="font-mono text-[10px] text-muted-foreground">
-            {props.data?.type ?? "node"}
+          <span
+            class="truncate font-mono text-[10px] text-muted-foreground"
+            title={subtitle()}
+          >
+            {subtitle()}
           </span>
         </div>
         <For each={Array.from({ length: rows() }, (_, i) => i)}>
