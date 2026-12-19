@@ -1,7 +1,7 @@
 services:
   # ── q8run backend (API + WebSocket) ──────────────────────
   q8run:
-    image: ghcr.io/q8run/q8run-api:latest
+    image: ghcr.io/qtilabs/q8run-api:latest
     container_name: q8run
     restart: unless-stopped
     environment:
@@ -36,7 +36,7 @@ services:
 
   # ── Nginx (frontend + reverse proxy) ─────────────────────
   nginx:
-    image: ghcr.io/q8run/q8run-nginx:latest
+    image: ghcr.io/qtilabs/q8run-nginx:latest
     container_name: q8run-web
     restart: unless-stopped
     depends_on:

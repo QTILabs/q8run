@@ -134,8 +134,8 @@ docker compose up -d
 Pre-built images are available on [GHCR](https://github.com/QTILabs/q8run/pkgs/container/q8run-api):
 
 ```bash
-docker pull ghcr.io/q8run/q8run-api:latest
-docker pull ghcr.io/q8run/q8run-nginx:latest
+docker pull ghcr.io/qtilabs/q8run-api:latest
+docker pull ghcr.io/qtilabs/q8run-nginx:latest
 ```
 
 The server starts on `http://localhost:7700`.
