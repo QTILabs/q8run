@@ -33,7 +33,7 @@ If applicable, add screenshots to help explain your problem.
 
 - OS: [e.g. Ubuntu 22.04, macOS 14, Windows 11]
 - Java version: [e.g. 17, 21]
-- z8run version: [e.g. 1.0.0]
+- q8run version: [e.g. 1.0.0]
 
 ## Additional Context
 

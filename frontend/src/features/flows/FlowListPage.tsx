@@ -90,7 +90,7 @@ export function FlowListPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${flowName.replace(/[^a-zA-Z0-9_-]/g, "_")}.z8flow.json`;
+      a.download = `${flowName.replace(/[^a-zA-Z0-9_-]/g, "_")}.q8flow.json`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -105,7 +105,7 @@ export function FlowListPage() {
       const text = await file.text();
       const data = JSON.parse(text);
       if (!data.flow) {
-        alert("Invalid z8run export file");
+        alert("Invalid q8run export file");
         return;
       }
       const result = await flowsApi.import(data);
@@ -114,7 +114,7 @@ export function FlowListPage() {
     } catch (err) {
       console.error("Import failed:", err);
       alert(
-        "Failed to import flow. Make sure the file is a valid z8run export.",
+        "Failed to import flow. Make sure the file is a valid q8run export.",
       );
     }
     // Reset input so the same file can be re-imported
@@ -127,7 +127,7 @@ export function FlowListPage() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".json,.z8flow.json"
+        accept=".json,.q8flow.json"
         className="hidden"
         onChange={handleImport}
       />
@@ -136,11 +136,11 @@ export function FlowListPage() {
       <div className="border-b border-slate-800">
         <div className="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-z8-600 flex items-center justify-center">
-              <span className="text-xs font-bold text-white">z8</span>
+            <div className="w-8 h-8 rounded-lg bg-q8-600 flex items-center justify-center">
+              <span className="text-xs font-bold text-white">q8</span>
             </div>
             <div>
-              <h1 className="text-lg font-semibold text-slate-100">z8run</h1>
+              <h1 className="text-lg font-semibold text-slate-100">q8run</h1>
               <p className="text-xs text-slate-500">Flow Engine</p>
             </div>
           </div>
@@ -153,7 +153,7 @@ export function FlowListPage() {
               <form action="/api/v1/auth/oidc/link" method="post">
                 <button
                   type="submit"
-                  className="min-h-11 rounded-lg px-3 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-z8-500"
+                  className="min-h-11 rounded-lg px-3 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-q8-500"
                 >
                   Link SSO
                 </button>
@@ -192,7 +192,7 @@ export function FlowListPage() {
               type="button"
               onClick={() => setShowCreate(true)}
               disabled={!editable}
-              className="flex items-center gap-2 px-4 py-2 bg-z8-600 hover:bg-z8-700
+              className="flex items-center gap-2 px-4 py-2 bg-q8-600 hover:bg-q8-700
                 text-white text-sm font-medium rounded-lg transition-colors
                 disabled:opacity-50 disabled:cursor-not-allowed"
             >
@@ -228,12 +228,12 @@ export function FlowListPage() {
                 placeholder="Flow name..."
                 className="flex-1 bg-slate-800 border border-slate-700 rounded-md px-3 py-2
                   text-sm text-slate-200 placeholder-slate-500 focus:outline-none
-                  focus:border-z8-500"
+                  focus:border-q8-500"
               />
               <button
                 type="button"
                 onClick={handleCreate}
-                className="px-4 py-2 bg-z8-600 hover:bg-z8-700 text-white text-sm
+                className="px-4 py-2 bg-q8-600 hover:bg-q8-700 text-white text-sm
                   rounded-md transition-colors"
               >
                 Create
@@ -271,7 +271,7 @@ export function FlowListPage() {
                 type="button"
                 onClick={() => setShowCreate(true)}
                 disabled={!editable}
-                className="px-4 py-2 bg-z8-600 hover:bg-z8-700 text-white text-sm
+                className="px-4 py-2 bg-q8-600 hover:bg-q8-700 text-white text-sm
                   font-medium rounded-lg transition-colors
                   disabled:opacity-50 disabled:cursor-not-allowed"
               >

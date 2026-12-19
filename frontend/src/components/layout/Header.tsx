@@ -170,8 +170,8 @@ export function Header() {
           <ChevronLeft size={18} className="text-slate-400" />
         </Link>
         <div className="flex items-center gap-2">
-          <div className="w-5 h-5 rounded bg-z8-600 flex items-center justify-center">
-            <span className="text-[8px] font-bold text-white">z8</span>
+          <div className="w-5 h-5 rounded bg-q8-600 flex items-center justify-center">
+            <span className="text-[8px] font-bold text-white">q8</span>
           </div>
           {editing ? (
             <input
@@ -187,7 +187,7 @@ export function Header() {
                 }
               }}
               className="text-sm font-medium text-slate-200 bg-slate-800 border border-slate-600
-                rounded px-2 py-0.5 outline-none focus:border-z8-500 w-48"
+                rounded px-2 py-0.5 outline-none focus:border-q8-500 w-48"
             />
           ) : (
             <span
@@ -418,7 +418,7 @@ export function Header() {
           type="button"
           disabled={saving || overwriting}
           onClick={() => window.location.reload()}
-          className="mt-3 text-sm font-medium text-z8-400 underline underline-offset-2 hover:text-z8-300 disabled:opacity-50"
+          className="mt-3 text-sm font-medium text-q8-400 underline underline-offset-2 hover:text-q8-300 disabled:opacity-50"
         >
           Reload
         </button>

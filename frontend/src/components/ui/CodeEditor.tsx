@@ -77,7 +77,7 @@ export function detectLanguage(code: string): CodeLanguage {
     return "typescript";
   }
 
-  // Default: JavaScript (most common in z8run flows)
+  // Default: JavaScript (most common in q8run flows)
   return "javascript";
 }
 
@@ -104,8 +104,8 @@ function getLanguageExtension(lang: CodeLanguage) {
   }
 }
 
-/** Dark theme matching z8run's slate color palette */
-const z8Theme = EditorView.theme(
+/** Dark theme matching q8run's slate color palette */
+const q8Theme = EditorView.theme(
   {
     "&": {
       backgroundColor: "rgb(30 41 59)", // slate-800
@@ -161,7 +161,7 @@ const z8Theme = EditorView.theme(
 );
 
 /** Fullscreen theme - same palette but with larger font and no border-radius */
-const z8ThemeFullscreen = EditorView.theme(
+const q8ThemeFullscreen = EditorView.theme(
   {
     "&": {
       backgroundColor: "rgb(30 41 59)",
@@ -453,7 +453,7 @@ function FullscreenEditor({
           value={code}
           onChange={handleChange}
           extensions={extensions}
-          theme={z8ThemeFullscreen}
+          theme={q8ThemeFullscreen}
           placeholder={placeholder}
           height="100%"
           basicSetup={{
@@ -575,7 +575,7 @@ export function CodeEditor({
           value={code}
           onChange={handleChange}
           extensions={extensions}
-          theme={z8Theme}
+          theme={q8Theme}
           placeholder={placeholder}
           basicSetup={{
             lineNumbers: true,

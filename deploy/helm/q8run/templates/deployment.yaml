@@ -1,0 +1,195 @@
+{{- if gt (int .Values.replicaCount) 1 }}
+{{- if not .Values.cluster.postgres }}
+{{- fail "replicaCount > 1 requires cluster.postgres=true" }}
+{{- end }}
+{{- if .Values.persistence.enabled }}
+{{- fail "replicaCount > 1 requires persistence.enabled=false" }}
+{{- end }}
+{{- end }}
+{{- if .Values.oidc.enabled }}
+{{- if not (and .Values.config.publicBaseUrl .Values.oidc.issuerUrl .Values.oidc.clientId) }}
+{{- fail "oidc.enabled requires config.publicBaseUrl, oidc.issuerUrl and oidc.clientId" }}
+{{- end }}
+{{- end }}
+{{- if .Values.scripts.enabled }}
+{{- range $language := list "typescript" "python" "bash" }}
+{{- $image := index $.Values.scripts.images $language | default "" }}
+{{- if not (regexMatch "^.+@sha256:[a-f0-9]{64}$" $image) }}
+{{- fail (printf "scripts.enabled requires scripts.images.%s pinned to @sha256:<64 lowercase hex>" $language) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range .Values.extraEnv }}
+{{- if and (kindIs "map" .) (has (get . "name") (list "Q8_CLUSTER_MODE" "Q8_SCRIPTS_ENABLED" "Q8_SCRIPT_IMAGE_TS" "Q8_SCRIPT_IMAGE_PY" "Q8_SCRIPT_IMAGE_BASH")) }}
+{{- fail "Q8_CLUSTER_MODE and script-job settings are managed by the chart" }}
+{{- end }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "q8run.fullname" . }}
+  labels:
+    {{- include "q8run.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  # In-memory engine state requires PostgreSQL for multi-replica deployments.
+  strategy:
+    type: {{ if gt (int .Values.replicaCount) 1 }}RollingUpdate{{ else }}Recreate{{ end }}
+  selector:
+    matchLabels:
+      {{- include "q8run.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "q8run.selectorLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: {{ .Values.scripts.enabled }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "q8run.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: q8run
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 7700
+              protocol: TCP
+          envFrom:
+            - secretRef:
+                name: {{ required "existingSecret is required" .Values.existingSecret }}
+          env:
+            - name: Q8_PORT
+              value: "7700"
+            - name: Q8_BIND
+              value: "0.0.0.0"
+            - name: Q8_DATA_DIR
+              value: /data
+            {{- with .Values.config.logLevel }}
+            - name: Q8_LOG_LEVEL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.publicBaseUrl }}
+            - name: Q8_PUBLIC_BASE_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.corsOrigins }}
+            - name: Q8_CORS_ORIGINS
+              value: {{ . | quote }}
+            {{- end }}
+            - name: Q8_COOKIE_SECURE
+              value: {{ .Values.config.cookieSecure | quote }}
+            - name: Q8_TRUST_PROXY
+              value: {{ .Values.config.trustProxy | quote }}
+            {{- with .Values.config.trustedProxies }}
+            - name: Q8_TRUSTED_PROXIES
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.egressPolicy }}
+            - name: Q8_EGRESS_POLICY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with include "q8run.egressAllow" . }}
+            - name: Q8_EGRESS_ALLOW
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with include "q8run.resonateUrl" . }}
+            - name: Q8_RESONATE_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.duckleUrl }}
+            - name: Q8_DUCKLE_URL
+              value: {{ . | quote }}
+            {{- end }}
+            - name: Q8_SCRIPTS_ENABLED
+              value: {{ .Values.scripts.enabled | quote }}
+            {{- if .Values.scripts.enabled }}
+            - name: Q8_SCRIPT_IMAGE_TS
+              value: {{ required "scripts.images.typescript is required when scripts are enabled" .Values.scripts.images.typescript | quote }}
+            - name: Q8_SCRIPT_IMAGE_PY
+              value: {{ required "scripts.images.python is required when scripts are enabled" .Values.scripts.images.python | quote }}
+            - name: Q8_SCRIPT_IMAGE_BASH
+              value: {{ required "scripts.images.bash is required when scripts are enabled" .Values.scripts.images.bash | quote }}
+            {{- end }}
+            {{- if .Values.oidc.enabled }}
+            - name: Q8_OIDC_ISSUER
+              value: {{ .Values.oidc.issuerUrl | quote }}
+            - name: Q8_OIDC_CLIENT_ID
+              value: {{ .Values.oidc.clientId | quote }}
+            - name: Q8_OIDC_REDIRECT_URI
+              value: {{ printf "%s/api/v1/auth/oidc/callback" (trimSuffix "/" .Values.config.publicBaseUrl) | quote }}
+            - name: Q8_OIDC_AUTO_PROVISION
+              value: {{ .Values.oidc.autoProvision | quote }}
+            {{- if .Values.oidc.only }}
+            - name: Q8_OIDC_ONLY
+              value: "true"
+            {{- end }}
+            {{- with .Values.oidc.buttonLabel }}
+            - name: Q8_OIDC_BUTTON_LABEL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.oidc.scopes }}
+            - name: Q8_OIDC_SCOPES
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.oidc.groupsClaim }}
+            - name: Q8_OIDC_GROUPS_CLAIM
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            - name: Q8_CLUSTER_MODE
+              value: {{ if gt (int .Values.replicaCount) 1 }}"true"{{ else }}"false"{{ end }}
+          startupProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /api/v1/ready
+              port: http
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.persistence.enabled }}
+            - name: data
+              mountPath: /data
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.persistence.enabled }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "q8run.claimName" . }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

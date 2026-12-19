@@ -1,28 +1,28 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/z8run-core",
-    "crates/z8run-storage",
-    "crates/z8run-runtime",
-    "crates/z8run-api",
-    "bins/z8run-cli",
+    "crates/q8run-core",
+    "crates/q8run-storage",
+    "crates/q8run-runtime",
+    "crates/q8run-api",
+    "bins/q8run-cli",
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.1.0"
 edition = "2021"
 rust-version = "1.94"
 license = "Apache-2.0 OR MIT"
-repository = "https://github.com/z8run/z8run"
-homepage = "https://z8run.org"
-authors = ["z8run <hello@z8run.org>"]
+repository = "https://github.com/QTILabs/q8run"
+homepage = "https://github.com/QTILabs/q8run"
+authors = ["q8run <q8run@qti.co.id>"]
 
 [workspace.dependencies]
 # Internal crates (path for local dev, version for crates.io publish)
-z8run-core = { path = "crates/z8run-core", version = "0.2.0" }
-z8run-storage = { path = "crates/z8run-storage", version = "0.2.0" }
-z8run-runtime = { path = "crates/z8run-runtime", version = "0.2.0" }
-z8run-api = { path = "crates/z8run-api", version = "0.2.0" }
+q8run-core = { path = "crates/q8run-core", version = "0.1.0" }
+q8run-storage = { path = "crates/q8run-storage", version = "0.1.0" }
+q8run-runtime = { path = "crates/q8run-runtime", version = "0.1.0" }
+q8run-api = { path = "crates/q8run-api", version = "0.1.0" }
 
 # Async runtime
 tokio = { version = "1.50", features = ["full"] }

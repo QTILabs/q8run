@@ -78,7 +78,7 @@ export function AcceptInvitePage() {
                   type="button"
                   onClick={accept}
                   disabled={accepting}
-                  className="px-3 py-2 bg-z8-600 hover:bg-z8-500 disabled:opacity-50 text-white text-sm rounded-lg"
+                  className="px-3 py-2 bg-q8-600 hover:bg-q8-500 disabled:opacity-50 text-white text-sm rounded-lg"
                 >
                   {accepting ? "Joining..." : "Accept invitation"}
                 </button>

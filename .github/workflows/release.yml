@@ -29,7 +29,7 @@ permissions:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_Z8RUN: ghcr.io/${{ github.repository }}-api
+  IMAGE_Q8RUN: ghcr.io/${{ github.repository }}-api
   IMAGE_NGINX: ghcr.io/${{ github.repository }}-nginx
   TAG: ${{ inputs.tag }}
 
@@ -71,16 +71,16 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Build and push z8run API image
+      - name: Build and push q8run API image
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Dockerfile
           push: true
           tags: |
-            ${{ env.IMAGE_Z8RUN }}:latest
-            ${{ env.IMAGE_Z8RUN }}:${{ steps.version.outputs.VERSION }}
-            ${{ env.IMAGE_Z8RUN }}:${{ github.sha }}
+            ${{ env.IMAGE_Q8RUN }}:latest
+            ${{ env.IMAGE_Q8RUN }}:${{ steps.version.outputs.VERSION }}
+            ${{ env.IMAGE_Q8RUN }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -113,19 +113,19 @@ jobs:
           # supported LTS runner, even when the other jobs move on.
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-24.04
-            artifact: z8run-linux-x86_64
+            artifact: q8run-linux-x86_64
           - target: aarch64-apple-darwin
             os: macos-latest
-            artifact: z8run-macos-arm64
+            artifact: q8run-macos-arm64
           - target: x86_64-pc-windows-msvc
             os: windows-latest
-            artifact: z8run-windows-x86_64
+            artifact: q8run-windows-x86_64
             exe: .exe
     defaults:
       run:
         shell: bash
     env:
-      BIN: target/${{ matrix.target }}/release/z8run${{ matrix.exe }}
+      BIN: target/${{ matrix.target }}/release/q8run${{ matrix.exe }}
 
     steps:
       - name: Checkout code
@@ -157,17 +157,17 @@ jobs:
           key: ${{ matrix.target }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Build release binary
-        run: cargo build --release --bin z8run --features embed-ui --target ${{ matrix.target }}
+        run: cargo build --release --bin q8run --features embed-ui --target ${{ matrix.target }}
 
       # Start the real artifact with no configuration and check that both
       # the API and the embedded editor answer.
       - name: Smoke test
         env:
-          Z8_NO_BROWSER: "1"
+          Q8_NO_BROWSER: "1"
         run: |
           "$BIN" --version
           # Relative paths: the same for bash and the native binary on Windows.
-          "$BIN" --data-dir z8-smoke serve --port 7799 > z8-smoke.log 2>&1 &
+          "$BIN" --data-dir q8-smoke serve --port 7799 > q8-smoke.log 2>&1 &
           pid=$!
           for _ in $(seq 1 60); do
             curl -fsS http://127.0.0.1:7799/api/v1/health && break
@@ -176,19 +176,19 @@ jobs:
           curl -fsS http://127.0.0.1:7799/ | grep -q '<div id="root">'
           curl -fsS -o /dev/null http://127.0.0.1:7799/flows/smoke
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7799/api/v1/nope)" = 404
-          test -s z8-smoke/secrets/jwt.key
+          test -s q8-smoke/secrets/jwt.key
           kill "$pid" || true
 
       - name: Show server log
         if: failure()
-        run: cat z8-smoke.log || true
+        run: cat q8-smoke.log || true
 
       - name: Package
         run: |
           mkdir -p dist
           if [ "${{ runner.os }}" = "Windows" ]; then
-            cp "$BIN" dist/z8run.exe
-            (cd dist && 7z a -tzip ${{ matrix.artifact }}.zip z8run.exe > /dev/null && rm z8run.exe)
+            cp "$BIN" dist/q8run.exe
+            (cd dist && 7z a -tzip ${{ matrix.artifact }}.zip q8run.exe > /dev/null && rm q8run.exe)
             file=${{ matrix.artifact }}.zip
           else
             cp "$BIN" dist/${{ matrix.artifact }}
@@ -245,7 +245,7 @@ jobs:
             echo "⚠ $crate failed after 3 attempts, continuing..."
           }
 
-          for crate in z8run-core z8run-storage z8run-runtime z8run-api z8run-cli; do
+          for crate in q8run-core q8run-storage q8run-runtime q8run-api q8run-cli; do
             publish_crate "$crate"
             sleep 30
           done

@@ -1,0 +1,30 @@
+[package]
+name = "q8run-runtime"
+description = "Sandboxed WebAssembly plugin runtime for q8run - extend flows with custom WASM nodes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["wasm", "wasmtime", "plugin", "sandbox", "runtime"]
+categories = ["wasm", "development-tools"]
+
+[dependencies]
+q8run-core = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+wasmtime = { workspace = true }
+uuid = { workspace = true }
+tracing = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+toml = { workspace = true }
+async-trait = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+reqwest = { workspace = true }
+url = { workspace = true }

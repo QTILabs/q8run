@@ -15,9 +15,9 @@ interface McpToolPickerProps {
 }
 
 const inputClass = `w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5
-  text-xs text-slate-200 font-mono focus:outline-none focus:border-z8-500 transition-colors`;
+  text-xs text-slate-200 font-mono focus:outline-none focus:border-q8-500 transition-colors`;
 const selectClass = `w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5
-  text-xs text-slate-200 focus:outline-none focus:border-z8-500 transition-colors`;
+  text-xs text-slate-200 focus:outline-none focus:border-q8-500 transition-colors`;
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -236,7 +236,7 @@ export function McpToolPicker({
           onClick={() => void fetchTools()}
           disabled={loading}
           className="shrink-0 rounded-md border border-slate-600 px-2 py-1.5 text-xs text-slate-300
-            hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-z8-500
+            hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-q8-500
             disabled:cursor-not-allowed disabled:opacity-50"
         >
           {loading ? "Fetching…" : "Fetch tools"}
@@ -324,7 +324,7 @@ export function McpToolPicker({
                         onChange={(event) =>
                           updateArgument(field.name, event.target.checked)
                         }
-                        className="rounded border-slate-600 bg-slate-800 text-z8-500 focus:ring-z8-500"
+                        className="rounded border-slate-600 bg-slate-800 text-q8-500 focus:ring-q8-500"
                       />
                       {description}
                     </div>
@@ -461,7 +461,7 @@ export function McpToolPicker({
                 setJsonError(null);
               }}
               className="text-[10px] text-slate-400 underline underline-offset-2
-                hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-z8-500"
+                hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-q8-500"
             >
               {jsonMode ? "Use schema fields" : "Edit arguments as JSON"}
             </button>

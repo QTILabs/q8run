@@ -1,0 +1,43 @@
+[package]
+name = "q8run-cli"
+description = "CLI for q8run - visual flow engine for workflow automation, AI pipelines, and IoT. Install with: cargo install q8run-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+readme = "README.md"
+keywords = ["cli", "automation", "workflow", "flow-engine", "self-hosted"]
+categories = ["command-line-utilities", "development-tools"]
+
+[[bin]]
+name = "q8run"
+path = "src/main.rs"
+
+[features]
+# Serve the web editor from the binary (requires a built frontend/dist).
+embed-ui = ["q8run-api/embed-ui"]
+
+[dependencies]
+q8run-core = { workspace = true }
+q8run-api = { workspace = true }
+q8run-storage = { workspace = true }
+q8run-runtime = { workspace = true }
+tokio = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+anyhow = { workspace = true }
+axum = { workspace = true }
+dotenvy = { workspace = true }
+rand = { workspace = true }
+chrono = { workspace = true }
+sqlx = { workspace = true }
+uuid = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }

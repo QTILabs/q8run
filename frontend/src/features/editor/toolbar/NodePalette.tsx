@@ -15,7 +15,7 @@ function PaletteNode({ def }: { def: NodeDefinition }) {
 
   const onDragStart = useCallback(
     (e: React.DragEvent) => {
-      e.dataTransfer.setData("application/z8run-node", def.type);
+      e.dataTransfer.setData("application/q8run-node", def.type);
       e.dataTransfer.effectAllowed = "move";
     },
     [def.type],
@@ -69,8 +69,8 @@ export function NodePalette() {
       {/* Header */}
       <div className="p-3 border-b border-slate-700">
         <div className="flex items-center gap-2 mb-3">
-          <div className="w-6 h-6 rounded bg-z8-600 flex items-center justify-center">
-            <span className="text-[10px] font-bold text-white">z8</span>
+          <div className="w-6 h-6 rounded bg-q8-600 flex items-center justify-center">
+            <span className="text-[10px] font-bold text-white">q8</span>
           </div>
           <span className="text-sm font-semibold text-slate-200">Nodes</span>
         </div>
@@ -87,7 +87,7 @@ export function NodePalette() {
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search nodes..."
             className="w-full bg-slate-800 border border-slate-700 rounded-md pl-8 pr-3 py-1.5
-              text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-z8-500
+              text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-q8-500
               transition-colors"
           />
         </div>
@@ -124,7 +124,7 @@ export function NodePalette() {
             <button
               type="button"
               onClick={() => void retryPlugins()}
-              className="text-z8-400 hover:text-z8-300 underline"
+              className="text-q8-400 hover:text-q8-300 underline"
             >
               Retry
             </button>

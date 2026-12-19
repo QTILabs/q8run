@@ -1,0 +1,6 @@
+apiVersion: v2
+name: q8run
+description: q8run flow automation server (PostgreSQL-backed multi-replica opt-in)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

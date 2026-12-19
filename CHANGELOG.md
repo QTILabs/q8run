@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to z8run are documented in this file.
+All notable changes to q8run are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/) and this project adheres to [Semantic Versioning](https://semver.org/).
 
@@ -8,23 +8,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-19
+
 ### Added
 - Standalone binary with the web editor built in (`--features embed-ui`), released for Windows x86_64, macOS arm64 and Linux x86_64 (#78)
-- Desktop mode: running `z8run` with no subcommand serves on `127.0.0.1`, keeps data in the per-user folder and opens the browser
-- `z8run init` to choose SQLite or PostgreSQL and the port, checked before saving to `<data dir>/z8run.env`
-- Outbound (egress) policy for flow nodes: `Z8_EGRESS_POLICY`, `Z8_EGRESS_ALLOW`, `Z8_EGRESS_MAX_RESPONSE_BYTES`
-- Database node limits: `Z8_DB_SQLITE_DIR`, `Z8_DB_QUERY_TIMEOUT_SECS`, `Z8_DB_MAX_ROWS`
-- Webhook limits: `Z8_HOOK_MAX_BODY_BYTES`, `Z8_HOOK_MAX_CONCURRENCY`, `Z8_HOOK_TIMEOUT_SECS`
-- `Z8_TRUSTED_PROXIES` for client IP resolution behind reverse proxies
+- Desktop mode: running `q8run` with no subcommand serves on `127.0.0.1`, keeps data in the per-user folder and opens the browser
+- `q8run init` to choose SQLite or PostgreSQL and the port, checked before saving to `<data dir>/q8run.env`
+- Outbound (egress) policy for flow nodes: `Q8_EGRESS_POLICY`, `Q8_EGRESS_ALLOW`, `Q8_EGRESS_MAX_RESPONSE_BYTES`
+- Database node limits: `Q8_DB_SQLITE_DIR`, `Q8_DB_QUERY_TIMEOUT_SECS`, `Q8_DB_MAX_ROWS`
+- Webhook limits: `Q8_HOOK_MAX_BODY_BYTES`, `Q8_HOOK_MAX_CONCURRENCY`, `Q8_HOOK_TIMEOUT_SECS`
+- `Q8_TRUSTED_PROXIES` for client IP resolution behind reverse proxies
 - Release workflow takes a version tag and builds Windows; CI tests the CLI on Windows
 - CI runs the storage and webhook/deploy integration tests against PostgreSQL, `cargo audit` (reviewed exceptions in `.cargo/audit.toml`), `npm audit`, and frontend unit tests with Vitest (R-05)
 - Installed WASM plugins are registered with the engine at startup (#80) and listed in the editor's node palette under **Plugins** (`GET /api/v1/plugins`)
 - Plugin manifests can declare default node settings in a `[config]` table
 
 ### Changed
+- First q8run release: renamed from z8run 0.2.0 (crates, binary, Q8_* environment variables, cookies, plugin ABI q8_*, Helm chart, images).
 - CI, release and Docker builds use Node 24 LTS, read from `.node-version` (the app still supports Node 22+); CI jobs run on a fixed `ubuntu-24.04` instead of `ubuntu-latest`
 - The editor validates server responses with Zod schemas, and their TypeScript types are derived from those schemas
-- Without `Z8_JWT_SECRET`/`Z8_VAULT_SECRET`, generated secrets are kept in `<data dir>/secrets/` instead of changing on every start
+- Without `Q8_JWT_SECRET`/`Q8_VAULT_SECRET`, generated secrets are kept in `<data dir>/secrets/` instead of changing on every start
 - Nginx overwrites `X-Forwarded-For`; `deploy/nginx.conf` documents direct and Cloudflare setups
 - **Deployed hook flows must be redeployed** after upgrading (hooks now run a deployed snapshot)
 - The editor no longer loads fonts from Google Fonts
@@ -39,8 +42,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 - Stop button disabled for deployed hook flows; "(unsaved)" shown right after opening a flow
 - Release builds on macOS 27 (proc-macros were stripped)
 - Default SQLite path containing `%`, `?` or `#`
-- `z8run plugin install ./file.wasm` failed on every install (the generated manifest lacked required fields)
-- `z8run plugin list` and `plugin remove` reported no plugins installed
+- `q8run plugin install ./file.wasm` failed on every install (the generated manifest lacked required fields)
+- `q8run plugin list` and `plugin remove` reported no plugins installed
 - Plugin install copied the whole source directory (including build output such as `target/`); it now copies only the manifest and the module, checks the module first and cleans up on failure
 - A plugin named like a built-in node replaced it for every flow; such names are now refused at install and at startup
 
@@ -57,17 +60,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 - Plugin manifests can no longer point `wasm_file` outside their directory, and `plugin remove` only deletes inside the plugins directory
 - Database node connections go to the IP address that passed the egress check, so a DNS answer that changes afterwards can't redirect them (TLS that verifies the server name keeps the name) (R-01)
 - Database node errors no longer include credentials: the output shows only type, host, port and database, and the driver's error is reduced to its category (R-04)
-- `docker-compose.yml` passes `Z8_COOKIE_SECURE` to the backend, `true` by default, so the session cookie is only sent over HTTPS (R-03)
-- Plugin calls share a process-wide pool (`Z8_PLUGIN_MAX_CONCURRENCY`, default: CPU cores); a call that can't get a slot within its time limit is refused instead of queueing without bound (R-06)
-- WASM plugins run with a CPU budget, a time limit and an enforced memory cap (`Z8_PLUGIN_FUEL`, `Z8_PLUGIN_TIMEOUT_MS`, `Z8_PLUGIN_MAX_MEMORY_MB`), off the async runtime; a manifest can no longer raise its own memory limit (A-10)
+- `docker-compose.yml` passes `Q8_COOKIE_SECURE` to the backend, `true` by default, so the session cookie is only sent over HTTPS (R-03)
+- Plugin calls share a process-wide pool (`Q8_PLUGIN_MAX_CONCURRENCY`, default: CPU cores); a call that can't get a slot within its time limit is refused instead of queueing without bound (R-06)
+- WASM plugins run with a CPU budget, a time limit and an enforced memory cap (`Q8_PLUGIN_FUEL`, `Q8_PLUGIN_TIMEOUT_MS`, `Q8_PLUGIN_MAX_MEMORY_MB`), off the async runtime; a manifest can no longer raise its own memory limit (A-10)
 
 ### Removed
-- `z8run-protocol` crate: its binary WebSocket format was never used (the WebSocket has always sent JSON), and it pulled in the unmaintained `bincode`. The README no longer lists a binary protocol
-- `bins/z8run-server` placeholder, superseded by `--features embed-ui`
+- `q8run-protocol` crate: its binary WebSocket format was never used (the WebSocket has always sent JSON), and it pulled in the unmaintained `bincode`. The README no longer lists a binary protocol
+- `bins/q8run-server` placeholder, superseded by `--features embed-ui`
 
 ---
 
-## [0.2.0] - 2026-04-01
+## z8run 0.2.0 (upstream) - 2026-04-01
 
 ### Added
 - Per-crate README.md files with documentation for crates.io
@@ -105,9 +108,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ---
 
-## [0.1.0] - 2026-03-06
+## z8run 0.1.0 (upstream) - 2026-03-06
 
-Initial release of z8run.
+Initial release of q8run.
 
 ### Core Engine
 - Flow engine with DAG validation and topological scheduling
@@ -151,6 +154,5 @@ Initial release of z8run.
 
 ---
 
-[Unreleased]: https://github.com/z8run/z8run/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/z8run/z8run/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/z8run/z8run/releases/tag/v0.1.0
+[Unreleased]: https://github.com/QTILabs/q8run/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/QTILabs/q8run/releases/tag/v0.1.0

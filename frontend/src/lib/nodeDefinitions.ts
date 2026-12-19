@@ -1,4 +1,4 @@
-import type { NodeCategory, PortDefinition, Z8NodeData } from "@/types/flow";
+import type { NodeCategory, PortDefinition, Q8NodeData } from "@/types/flow";
 import {
   AlignLeft,
   ArrowRightLeft,
@@ -520,7 +520,7 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
       action: "publish",
       broker: "localhost",
       port: 1883,
-      topic: "z8run/default",
+      topic: "q8run/default",
       qos: 0,
       clientId: "",
       username: "",
@@ -977,8 +977,8 @@ export const NODE_CATEGORIES: { id: NodeCategory; label: string }[] = [
   { id: "plugin", label: "Plugins" },
 ];
 
-/** Create Z8NodeData from a NodeDefinition */
-export function createNodeData(def: NodeDefinition): Z8NodeData {
+/** Create Q8NodeData from a NodeDefinition */
+export function createNodeData(def: NodeDefinition): Q8NodeData {
   return {
     label: def.label,
     type: def.type,

@@ -6,7 +6,7 @@ import { selectActiveRole, useAuthStore } from "@/stores/authStore";
 import { useFlowStore } from "@/stores/flowStore";
 import { findNodeDefinition, usePluginStore } from "@/stores/pluginStore";
 import { useUIStore } from "@/stores/uiStore";
-import type { Z8NodeData } from "@/types/flow";
+import type { Q8NodeData } from "@/types/flow";
 import {
   type Edge,
   type Node,
@@ -50,7 +50,7 @@ function EditorInner() {
       .then(() => flowsApi.get(id))
       .then((flow) => {
         if (cancelled) return;
-        const rawNodes = (flow.canvas_nodes ?? []) as Node<Z8NodeData>[];
+        const rawNodes = (flow.canvas_nodes ?? []) as Node<Q8NodeData>[];
         const nodes = rawNodes.map((node) => {
           const data = node.data;
           const nodeType =

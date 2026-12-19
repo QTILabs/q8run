@@ -1,7 +1,7 @@
 const UUID =
   "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const SAFE = new RegExp(
-  `^(?:/|/flow/${UUID}|/invite/z8inv_[A-Za-z0-9_-]{43})$`,
+  `^(?:/|/flow/${UUID}|/invite/q8inv_[A-Za-z0-9_-]{43})$`,
 );
 
 /** Returns `raw` only if it is `/`, `/flow/{uuid}` or `/invite/{token}`; anything else is null. */

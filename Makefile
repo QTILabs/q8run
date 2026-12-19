@@ -40,10 +40,10 @@ frontend-dev:
 
 # ─── Dev server ──────────────────────────────────────────────────────
 serve:
-	cargo run --bin z8run -- serve
+	cargo run --bin q8run -- serve
 
 serve-release:
-	cargo run --release --bin z8run -- serve
+	cargo run --release --bin q8run -- serve
 
 # ─── Fix everything ─────────────────────────────────────────────────
 fix: fmt-fix frontend-check-fix

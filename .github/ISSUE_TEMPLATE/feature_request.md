@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Suggest a new feature or enhancement for z8run
+about: Suggest a new feature or enhancement for q8run
 title: "[Feature] "
 labels: enhancement
 assignees: ''
