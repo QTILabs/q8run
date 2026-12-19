@@ -2,13 +2,6 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{serve, Router};
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
-use tokio::{net::TcpListener, task::JoinHandle};
-use tokio_tungstenite::{
-    tungstenite::{client::IntoClientRequest, Message},
-    MaybeTlsStream, WebSocketStream,
-};
-use uuid::Uuid;
 use q8run_api::{
     auth::{encode_jwt, Claims},
     build_router,
@@ -24,6 +17,13 @@ use q8run_storage::{
         WorkspaceRepository, WorkspaceRole,
     },
 };
+use serde_json::{json, Value};
+use tokio::{net::TcpListener, task::JoinHandle};
+use tokio_tungstenite::{
+    tungstenite::{client::IntoClientRequest, Message},
+    MaybeTlsStream, WebSocketStream,
+};
+use uuid::Uuid;
 
 const JWT_SECRET: &str = "replica-safety-test-jwt-secret";
 const VAULT_SECRET: &str = "replica-safety-test-vault-secret";

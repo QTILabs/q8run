@@ -3,13 +3,13 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
+use q8run_core::egress::{EgressClient, EgressError, EgressPolicy};
 use reqwest::header::{HeaderName, HeaderValue};
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use url::Url;
 use wasmtime::{Caller, Extern};
-use q8run_core::egress::{EgressClient, EgressError, EgressPolicy};
 
 use crate::manifest::{ManifestCredential, PluginManifest};
 use crate::sandbox::StoreState;

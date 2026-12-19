@@ -7,16 +7,16 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
-use serde_json::{json, Value};
-use tokio::time::{sleep, Instant};
-use url::Url;
-use uuid::Uuid;
 use q8run_core::script::{
     valid_script_env_name, ScriptEnvBinding, ScriptGateway, ScriptLanguage, ScriptRunnerManifest,
     MAX_FIELDS, MAX_SCRIPT_SECRET_BYTES, MAX_SOURCE_BYTES, MAX_TIMEOUT_MS, MIN_TIMEOUT_MS,
 };
 use q8run_storage::credential_vault::CredentialVault;
+use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
+use serde_json::{json, Value};
+use tokio::time::{sleep, Instant};
+use url::Url;
+use uuid::Uuid;
 
 const SERVICE_ACCOUNT_DIR: &str = "/var/run/secrets/kubernetes.io/serviceaccount";
 const MAX_KUBERNETES_RESPONSE_BYTES: usize = 128 * 1024;
@@ -684,8 +684,8 @@ mod tests {
     use axum::http::HeaderMap;
     use axum::routing::{get, post};
     use axum::{Json, Router};
-    use std::sync::Mutex;
     use q8run_storage::StorageError;
+    use std::sync::Mutex;
 
     #[test]
     fn kubernetes_client_uses_rotated_service_account_tokens() {

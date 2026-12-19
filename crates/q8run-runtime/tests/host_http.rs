@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use serde_json::{json, Value};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use q8run_runtime::host::HostContext;
 use q8run_runtime::{ManifestCredential, PluginCapabilities, PluginManifest, WasmSandbox};
+use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const MODULE: &str = r#"(module
   (import "q8" "http_fetch" (func $fetch (param i32 i32) (result i32)))

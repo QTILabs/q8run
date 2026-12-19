@@ -1,7 +1,7 @@
 //! Repository traits: flows, workspaces, executions and users.
 
-use uuid::Uuid;
 use q8run_core::flow::Flow;
+use uuid::Uuid;
 
 use crate::StorageError;
 

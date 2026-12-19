@@ -504,12 +504,12 @@ impl PgClusterCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::sync::OnceCell;
     use q8run_core::flow::Flow;
     use q8run_storage::postgres::PgStorage;
     use q8run_storage::repository::{
         personal_workspace_id, FlowRepository, HookRoute, UserRecord, UserRepository,
     };
+    use tokio::sync::OnceCell;
 
     static RESET: OnceCell<()> = OnceCell::const_new();
 

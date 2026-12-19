@@ -2,8 +2,6 @@
 //! points at a disposable database (the CI job starts one) and are skipped
 //! otherwise. The database is wiped, so its name must contain "test".
 
-use tokio::sync::OnceCell;
-use uuid::Uuid;
 use q8run_core::flow::Flow;
 use q8run_storage::credential_vault::{CredentialVault, PgCredentialVault};
 use q8run_storage::migration::{
@@ -18,6 +16,8 @@ use q8run_storage::repository::{
     UserRecord, UserRepository, WorkspaceHookMatch, WorkspaceRepository, WorkspaceRole,
 };
 use q8run_storage::StorageError;
+use tokio::sync::OnceCell;
+use uuid::Uuid;
 
 static RESET: OnceCell<()> = OnceCell::const_new();
 

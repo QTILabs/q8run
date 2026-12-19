@@ -6,11 +6,11 @@ use std::sync::Arc;
 use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
 use axum::Router;
-use serde_json::{json, Value};
-use tower::ServiceExt;
 use q8run_api::{build_router, state::AppState};
 use q8run_storage::credential_vault::SqliteCredentialVault;
 use q8run_storage::sqlite::SqliteStorage;
+use serde_json::{json, Value};
+use tower::ServiceExt;
 
 async fn test_app() -> (Router, sqlx::SqlitePool) {
     for var in [
