@@ -39,7 +39,7 @@
       "type": "object",
       "properties": {
         "enabled": { "type": "boolean" },
-        "issuer": { "type": "string" },
+        "issuerUrl": { "type": "string" },
         "clientId": { "type": "string" },
         "only": { "type": "boolean" },
         "autoProvision": { "type": "boolean" },
