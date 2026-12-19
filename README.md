@@ -368,7 +368,7 @@ If you discover a security vulnerability, please email **q8run@qti.co.id** inste
 
 ## License
 
-q8run is dual-licensed under [Apache 2.0](LICENSE-APACHE) and [MIT](LICENSE-MIT). You may choose either license.
+q8run is dual-licensed under [Apache 2.0](LICENSE-APACHE) and [MIT](LICENSE). You may choose either license.
 
 ## Support
 
