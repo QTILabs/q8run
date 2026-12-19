@@ -12,7 +12,7 @@
     "directory": "frontend"
   },
   "engines": {
-    "node": ">=22.12"
+    "bun": ">=1.4"
   },
   "scripts": {
     "dev": "vite",

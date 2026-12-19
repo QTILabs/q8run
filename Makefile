@@ -27,16 +27,16 @@ test:
 
 # ─── Frontend ────────────────────────────────────────────────────────
 frontend-check:
-	cd frontend && npm run check
+	cd frontend && bun run check
 
 frontend-check-fix:
-	cd frontend && npm run check:fix
+	cd frontend && bun run check:fix
 
 frontend-build:
-	cd frontend && npm run build
+	cd frontend && bun run build
 
 frontend-dev:
-	cd frontend && npm run dev
+	cd frontend && bun run dev
 
 # ─── Dev server ──────────────────────────────────────────────────────
 serve:
@@ -52,7 +52,7 @@ fix: fmt-fix frontend-check-fix
 # ─── Setup (first time) ─────────────────────────────────────────────
 setup:
 	@test -f .env || cp .env.example .env
-	cd frontend && npm install
+	cd frontend && bun install --frozen-lockfile
 	@echo "✓ Setup complete. Run 'make serve' to start the server"
 
 # ─── Docker ─────────────────────────────────────────────────────────

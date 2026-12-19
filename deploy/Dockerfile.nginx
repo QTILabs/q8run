@@ -1,11 +1,11 @@
 # Reuse the frontend-builder stage from the main Dockerfile
-FROM node:24-bookworm-slim AS builder
+FROM oven/bun:1-debian AS builder
 
 WORKDIR /build
-COPY frontend/package.json frontend/package-lock.json* ./
-RUN npm ci
+COPY frontend/package.json frontend/bun.lock ./
+RUN bun install --frozen-lockfile
 COPY frontend/ .
-RUN npm run build
+RUN bun run build
 
 FROM nginx:alpine
 COPY --from=builder /build/dist /var/www/html

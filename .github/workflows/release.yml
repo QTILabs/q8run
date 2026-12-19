@@ -131,16 +131,21 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          bun-version-file: .bun-version
+
+      - name: Cache Bun packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('frontend/bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
 
       - name: Build web UI
         working-directory: frontend
-        run: npm ci && npm run build
+        run: bun install --frozen-lockfile && bun run build
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable

@@ -21,16 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .node-version
-
-      - name: Install jscpd
-        run: npm install -g jscpd
+          bun-version-file: .bun-version
 
       - name: Run duplication detection
-        run: jscpd --config .jscpd.json .
+        run: bunx jscpd --config .jscpd.json .
 
       - name: Upload duplication report
         if: always() && hashFiles('.jscpd-report/**') != ''

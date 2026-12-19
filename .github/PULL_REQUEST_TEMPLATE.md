@@ -16,7 +16,7 @@
 ## Test plan
 
 - [ ] Existing tests pass (`cargo test --all`)
-- [ ] Frontend builds (`npm run build`)
+- [ ] Frontend builds (`bun run build`)
 - [ ] Manually tested the change
 - [ ] New tests added (if applicable)
 

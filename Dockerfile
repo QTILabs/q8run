@@ -1,20 +1,20 @@
 # ============================================================
 # q8run – Multi-stage Docker build
-# Stage 1: Build React frontend (embedded into the binary)
+# Stage 1: Build Solid frontend (embedded into the binary)
 # Stage 2: Build Rust backend
 # Stage 3: Minimal runtime image
 # ============================================================
 
 # ── Stage 1: Frontend build ─────────────────────────────────
-FROM node:24-bookworm-slim AS frontend-builder
+FROM oven/bun:1-debian AS frontend-builder
 
 WORKDIR /build/frontend
 
-COPY frontend/package.json frontend/package-lock.json* ./
-RUN npm ci
+COPY frontend/package.json frontend/bun.lock ./
+RUN bun install --frozen-lockfile
 
 COPY frontend/ .
-RUN npm run build
+RUN bun run build
 
 # ── Stage 2: Rust build ─────────────────────────────────────
 FROM rust:1.95-bookworm AS backend-builder

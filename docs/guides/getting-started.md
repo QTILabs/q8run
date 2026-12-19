@@ -60,17 +60,17 @@ Compose sets `Q8_COOKIE_SECURE=true`. Browsers still send Secure cookies to `htt
 
 ## From source
 
-You need Rust 1.94+ and Node.js 22+ with `npm`.
+You need Rust 1.94+ and [Bun](https://bun.sh) 1.4+.
 
 ```bash
 git clone https://github.com/QTILabs/q8run.git
 cd q8run
-npm --prefix frontend ci && npm --prefix frontend run build
+bun install --cwd frontend --frozen-lockfile && bun run --cwd frontend build
 cargo build --release --features embed-ui
 ./target/release/q8run
 ```
 
-Without `--features embed-ui` the binary serves only the API. For editor development run `make serve` (API on 7700) and `npm --prefix frontend run dev` (editor on port 5173, proxying to the API).
+Without `--features embed-ui` the binary serves only the API. For editor development run `make serve` (API on 7700) and `bun run --cwd frontend dev` (editor on port 5173, proxying to the API).
 
 ## CLI commands
 
