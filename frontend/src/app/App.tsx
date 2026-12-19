@@ -2,8 +2,9 @@ import { createRouter } from "@solidjs/router";
 import { useLocation } from "@solidjs/router";
 import { QueryClientProvider } from "@tanstack/solid-query";
 import { useQueryClient } from "@tanstack/solid-query";
-import { Loading, type ParentProps, Show, lazy } from "solid-js";
+import { Errored, Loading, type ParentProps, Show } from "solid-js";
 import { getActiveWorkspaceSlug } from "~/api/client";
+import { CrashFallback } from "~/components/common/CrashFallback";
 import { Redirect } from "~/components/common/Redirect";
 import { PageLoading } from "~/components/common/Spinner";
 import { Toaster } from "~/components/ui/sonner";
@@ -17,23 +18,24 @@ import { qk } from "~/queries/keys";
 import { AuthProvider, useAuth } from "~/state/auth";
 import { EditorProvider, useEditor } from "~/state/editor";
 import { EngineProvider } from "~/state/engine";
+import { lazyPage } from "./lazyPage";
 import { createQueryClient } from "./queryClient";
 
 // Heavy pages load on first visit so the login and list screens stay small.
-const EditorPage = lazy(() =>
+const EditorPage = lazyPage(() =>
   import("~/features/editor/EditorPage").then((m) => ({
     default: m.EditorPage,
   })),
 );
-const VaultPage = lazy(() =>
+const VaultPage = lazyPage(() =>
   import("~/features/vault/VaultPage").then((m) => ({ default: m.VaultPage })),
 );
-const WorkspaceSettingsPage = lazy(() =>
+const WorkspaceSettingsPage = lazyPage(() =>
   import("~/features/workspace/WorkspaceSettingsPage").then((m) => ({
     default: m.WorkspaceSettingsPage,
   })),
 );
-const AcceptInvitePage = lazy(() =>
+const AcceptInvitePage = lazyPage(() =>
   import("~/features/workspace/AcceptInvitePage").then((m) => ({
     default: m.AcceptInvitePage,
   })),
@@ -135,9 +137,18 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <EditorSession>
-        <Loading fallback={<PageLoading />}>
-          <Router>{(props) => props.children}</Router>
-        </Loading>
+        {/* An uncaught render error would halt Solid's reactivity and leave
+            every control dead until a refresh; show a recoverable page. */}
+        <Errored
+          fallback={(error, reset) => {
+            console.error("Unhandled UI error:", error());
+            return <CrashFallback onRetry={reset} />;
+          }}
+        >
+          <Loading fallback={<PageLoading />}>
+            <Router>{(props) => props.children}</Router>
+          </Loading>
+        </Errored>
       </EditorSession>
       <Toaster position="bottom-right" richColors closeButton />
     </QueryClientProvider>
