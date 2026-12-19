@@ -86,7 +86,7 @@ export function ScriptSecretEnvForm(props: {
       <Show when={rows().length >= MAX_SCRIPT_FIELDS}>
         <p
           role={rows().length > MAX_SCRIPT_FIELDS ? "alert" : undefined}
-          class="text-[10px] text-amber-500"
+          class="text-[10px] text-warning"
         >
           Script jobs support at most {MAX_SCRIPT_FIELDS} secrets.
         </p>
@@ -183,7 +183,7 @@ export function ScriptSecretEnvForm(props: {
                   vaultOnly
                 />
                 <Show when={!validReference()}>
-                  <p role="alert" class="mt-1 text-[10px] text-amber-500">
+                  <p role="alert" class="mt-1 text-[10px] text-warning">
                     Choose a non-reserved workspace vault credential.
                   </p>
                 </Show>

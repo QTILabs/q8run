@@ -84,10 +84,10 @@ export function NodeTestPanel(props: {
         class="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium hover:bg-muted/50"
         onClick={() => setExpanded(!expanded())}
       >
-        <Play class="size-3 text-emerald-500" />
+        <Play class="size-3 text-success" />
         <span class="flex-1">Test / Mock</span>
         <Show when={hasEvaluator()}>
-          <Sparkles class="size-3 text-amber-500" />
+          <Sparkles class="size-3 text-warning" />
         </Show>
         {expanded() ? (
           <ChevronUp class="size-3.5" />
@@ -145,7 +145,7 @@ export function NodeTestPanel(props: {
                       Output
                     </span>
                     <Show when={current().port}>
-                      <span class="font-mono text-emerald-500">
+                      <span class="font-mono text-success">
                         → {current().port}
                       </span>
                     </Show>
@@ -161,7 +161,7 @@ export function NodeTestPanel(props: {
                   </Button>
                 </div>
                 <Show when={current().error}>
-                  <div class="flex items-center gap-1 text-[10px] text-amber-500">
+                  <div class="flex items-center gap-1 text-[10px] text-warning">
                     <AlertTriangle class="size-3" />
                     <span>{current().error}</span>
                   </div>

@@ -31,10 +31,10 @@ import { cn } from "~/lib/utils";
 
 /** Badge colors per (last-execution) status. */
 const STATUS_BADGE: Record<string, string> = {
-  running: "bg-blue-500/15 text-blue-500",
-  completed: "bg-emerald-500/15 text-emerald-500",
-  error: "bg-red-500/15 text-red-500",
-  interrupted: "bg-rose-500/15 text-rose-400",
+  running: "bg-info/12 text-info",
+  completed: "bg-success/12 text-success",
+  error: "bg-error/12 text-error",
+  interrupted: "bg-error/12 text-error",
 };
 
 export interface FlowActions {
@@ -63,7 +63,7 @@ function StatusBadges(props: { flow: FlowSummary; queued: boolean }) {
   return (
     <span class="flex items-center gap-1">
       <Show when={props.queued}>
-        <Badge class="bg-amber-500/15 text-amber-500">queued</Badge>
+        <Badge class="bg-warning/12 text-warning">queued</Badge>
       </Show>
       <Badge
         class={cn(

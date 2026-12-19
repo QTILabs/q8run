@@ -19,6 +19,7 @@ import { flowsApi } from "~/api/flows";
 import { ConfirmDialog } from "~/components/common/ConfirmDialog";
 import { PageLoading } from "~/components/common/Spinner";
 import { notifyError } from "~/components/common/notify";
+import { LogoMark } from "~/components/layout/Logo";
 import { ThemeToggle } from "~/components/layout/ThemeToggle";
 import { Avatar, AvatarFallback } from "~/components/ui/avatar";
 import { Badge } from "~/components/ui/badge";
@@ -340,6 +341,7 @@ export function EditorPage() {
         >
           <ArrowLeft class="size-4" />
         </a>
+        <LogoMark class="h-5" />
         <Show when={editable()}>
           <Button
             type="button"
@@ -415,9 +417,7 @@ export function EditorPage() {
         <span
           class={[
             "size-2 rounded-full",
-            engine.state.connected
-              ? "bg-emerald-500"
-              : "bg-muted-foreground/40",
+            engine.state.connected ? "bg-success" : "bg-muted-foreground/40",
           ]}
           role="img"
           aria-label={

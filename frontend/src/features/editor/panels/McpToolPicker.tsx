@@ -267,7 +267,7 @@ export function McpToolPicker(props: {
         <output class="text-[10px] text-muted-foreground">{notice()}</output>
       </Show>
       <Show when={savedToolMissing() && !error() && !notice()}>
-        <p class="text-[10px] text-amber-500">
+        <p class="text-[10px] text-warning">
           Fetch the current tool list to load this tool’s schema.
         </p>
       </Show>
@@ -311,7 +311,7 @@ export function McpToolPicker(props: {
                     <label for={id} class="mb-1 block text-[10px] font-medium">
                       {field().name}
                       <Show when={field().required}>
-                        <span class="ml-1 text-amber-500">Required</span>
+                        <span class="ml-1 text-warning">Required</span>
                       </Show>
                     </label>
                   );

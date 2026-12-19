@@ -238,18 +238,18 @@ export function ScriptParameterForm(props: {
           Parameters
         </legend>
         <Show when={hasUnsupportedSchema()}>
-          <p role="alert" class="text-[10px] text-amber-500">
+          <p role="alert" class="text-[10px] text-warning">
             Use an object schema with at most 32 string, number, or boolean
             fields. Set additionalProperties to false.
           </p>
         </Show>
         <Show when={Object.keys(values()).length > MAX_SCRIPT_FIELDS}>
-          <p role="alert" class="text-[10px] text-amber-500">
+          <p role="alert" class="text-[10px] text-warning">
             Script parameters may contain at most {MAX_SCRIPT_FIELDS} fields.
           </p>
         </Show>
         <Show when={missingRequired().length > 0}>
-          <p role="alert" class="text-[10px] text-amber-500">
+          <p role="alert" class="text-[10px] text-warning">
             Required parameters:{" "}
             {missingRequired()
               .map((f) => f.name)
@@ -315,7 +315,7 @@ export function ScriptParameterForm(props: {
                     >
                       <span class="font-mono font-medium">{field().name}</span>
                       <Show when={field().required}>
-                        <span class="text-amber-500">required</span>
+                        <span class="text-warning">required</span>
                       </Show>
                     </label>
                     <Input

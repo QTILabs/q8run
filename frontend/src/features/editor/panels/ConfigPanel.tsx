@@ -40,14 +40,14 @@ const STATUS_BADGES: Record<
   { label: string; color: string; Icon: Component<{ class?: string }> }
 > = {
   idle: { label: "Idle", color: "text-muted-foreground", Icon: Circle },
-  running: { label: "Running", color: "text-blue-500", Icon: Loader },
+  running: { label: "Running", color: "text-info", Icon: Loader },
   waiting_external: {
     label: "Waiting for external task",
-    color: "text-amber-500",
+    color: "text-warning",
     Icon: Clock3,
   },
-  success: { label: "Success", color: "text-emerald-500", Icon: CheckCircle2 },
-  error: { label: "Error", color: "text-red-500", Icon: AlertCircle },
+  success: { label: "Success", color: "text-success", Icon: CheckCircle2 },
+  error: { label: "Error", color: "text-error", Icon: AlertCircle },
   disabled: { label: "Disabled", color: "text-muted-foreground", Icon: Circle },
 };
 
@@ -105,7 +105,7 @@ function PortList(props: { title: string; ports: PortDefinition[] }) {
                 <span
                   class="size-2 rounded-full"
                   style={{
-                    "background-color": PORT_COLORS[p.type] ?? "#94A3B8",
+                    "background-color": PORT_COLORS[p.type] ?? PORT_COLORS.any,
                   }}
                 />
                 <span class="flex-1 truncate text-xs">{p.name}</span>
@@ -139,7 +139,8 @@ export function NodeConfigForm(props: {
         props.data.type ??
         "unknown",
     );
-  const color = () => CATEGORY_COLORS[props.data.category] ?? "#6366f1";
+  const color = () =>
+    CATEGORY_COLORS[props.data.category] ?? CATEGORY_COLORS.plugin;
   const badge = () => STATUS_BADGES[props.status] ?? STATUS_BADGES.idle;
 
   const change = (key: string, value: unknown) =>

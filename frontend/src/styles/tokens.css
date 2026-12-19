@@ -1,0 +1,132 @@
+/*
+ * Design tokens: the only file with literal colours.
+ *
+ * Brand: ONE flat signal colour (vermilion) on near-black, used for the logo
+ * and nothing else. The UI itself stays neutral (greys from the SolidUI
+ * preset); status colours are separate hues that can't be mistaken for it.
+ *
+ *   hue   token
+ *    10   --error            crimson/pink-red (brand is ~38)
+ *    38   --brand            vermilion  (logo only)
+ *    85   --warning          amber
+ *   150   --success          green
+ *   255   --info             blue
+ *
+ * No gradients, no glow. Status text tokens hold >= 4.5:1 on the page and on a
+ * 12% tint of themselves in both themes; category and port colours >= 3:1.
+ */
+
+:root {
+  --brand: #ff4f1f;
+  --brand-foreground: #0b0b0c;
+  /* Near-black of the logo; the mark on light surfaces. */
+  --brand-ink: #0b0b0c;
+  /* The mark is vermilion on the dark theme and near-black on the light one. */
+  --logo-mark: var(--brand-ink);
+
+  /* Status: text-safe on the page and on a 12% tint of itself. */
+  --success: oklch(0.5 0.13 150);
+  --success-foreground: oklch(0.985 0 0);
+  --warning: oklch(0.52 0.12 75);
+  --warning-foreground: oklch(0.985 0 0);
+  --info: oklch(0.5 0.15 255);
+  --info-foreground: oklch(0.985 0 0);
+  --error: oklch(0.5 0.2 10);
+  --error-foreground: oklch(0.985 0 0);
+
+  /* Preset muted text is 4.34:1 on muted surfaces; this holds 4.5:1 there. */
+  --muted-foreground: oklch(0.5 0 0);
+
+  /* SolidUI's destructive is the error colour, not a red-orange next to the brand. */
+  --destructive: var(--error);
+
+  /* Node categories: flat, same lightness and chroma, hues clear of the brand. */
+  --cat-input: oklch(0.5 0.09 150);
+  --cat-process: oklch(0.5 0.09 255);
+  --cat-output: oklch(0.5 0.09 85);
+  --cat-logic: oklch(0.5 0.09 295);
+  --cat-data: oklch(0.5 0.09 200);
+  --cat-ai: oklch(0.5 0.09 335);
+  --cat-communication: oklch(0.5 0.09 120);
+  --cat-security: oklch(0.5 0.09 260);
+  --cat-plugin: oklch(0.5 0 0);
+
+  /* Port data types share the category hues; errors use the error colour. */
+  --port-any: oklch(0.55 0 0);
+  --port-string: var(--cat-input);
+  --port-number: var(--cat-process);
+  --port-boolean: var(--cat-output);
+  --port-object: var(--cat-logic);
+  --port-array: var(--cat-ai);
+  --port-binary: var(--cat-data);
+  --port-error: var(--error);
+
+  /* Code highlighting. */
+  --cm-keyword: #7c3aed;
+  --cm-string: #047857;
+  --cm-number: #b45309;
+  --cm-comment: #6b7280;
+  --cm-function: #1d4ed8;
+  --cm-type: #0e7490;
+  --cm-property: #be185d;
+  --cm-punctuation: #6b7280;
+}
+
+.dark {
+  --logo-mark: var(--brand);
+
+  --success: oklch(0.82 0.15 150);
+  --success-foreground: oklch(0.145 0 0);
+  --warning: oklch(0.84 0.14 85);
+  --warning-foreground: oklch(0.145 0 0);
+  --info: oklch(0.8 0.11 250);
+  --info-foreground: oklch(0.145 0 0);
+  --error: oklch(0.8 0.14 10);
+  --error-foreground: oklch(0.145 0 0);
+
+  --cat-input: oklch(0.76 0.09 150);
+  --cat-process: oklch(0.76 0.09 255);
+  --cat-output: oklch(0.76 0.09 85);
+  --cat-logic: oklch(0.76 0.09 295);
+  --cat-data: oklch(0.76 0.09 200);
+  --cat-ai: oklch(0.76 0.09 335);
+  --cat-communication: oklch(0.76 0.09 120);
+  --cat-security: oklch(0.76 0.09 260);
+  --cat-plugin: oklch(0.76 0 0);
+  --port-any: oklch(0.7 0 0);
+
+  /* The preset's saturated blue sidebar accent is replaced by the neutral primary. */
+  --sidebar-primary: oklch(0.922 0 0);
+  --sidebar-primary-foreground: oklch(0.205 0 0);
+
+  --cm-keyword: #c4b5fd;
+  --cm-string: #6ee7b7;
+  --cm-number: #fcd34d;
+  --cm-comment: #94a3b8;
+  --cm-function: #93c5fd;
+  --cm-type: #67e8f9;
+  --cm-property: #f9a8d4;
+  --cm-punctuation: #94a3b8;
+}
+
+@theme inline {
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-error: var(--error);
+  --color-error-foreground: var(--error-foreground);
+  --color-cat-input: var(--cat-input);
+  --color-cat-process: var(--cat-process);
+  --color-cat-output: var(--cat-output);
+  --color-cat-logic: var(--cat-logic);
+  --color-cat-data: var(--cat-data);
+  --color-cat-ai: var(--cat-ai);
+  --color-cat-communication: var(--cat-communication);
+  --color-cat-security: var(--cat-security);
+  --color-cat-plugin: var(--cat-plugin);
+}

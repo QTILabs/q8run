@@ -152,7 +152,7 @@ export function VaultCredentialField(props: VaultCredentialFieldProps) {
             <span
               class={cn(
                 "flex items-center gap-1.5 truncate",
-                selectedKey() ? "text-amber-500" : "text-muted-foreground",
+                selectedKey() ? "text-warning" : "text-muted-foreground",
               )}
             >
               <Show when={selectedKey()} fallback="Select credential…">
@@ -183,10 +183,10 @@ export function VaultCredentialField(props: VaultCredentialFieldProps) {
                     setOpen(false);
                   }}
                 >
-                  <KeyRound class="size-3 shrink-0 text-amber-500" />
+                  <KeyRound class="size-3 shrink-0 text-warning" />
                   <span class="truncate font-mono">{key}</span>
                   <Show when={selectedKey() === key}>
-                    <Check class="ml-auto size-3 shrink-0 text-emerald-500" />
+                    <Check class="ml-auto size-3 shrink-0 text-success" />
                   </Show>
                 </button>
               )}
@@ -271,7 +271,7 @@ export function VaultCredentialField(props: VaultCredentialFieldProps) {
       </Show>
 
       <Show when={props.vaultOnly && props.value && !isVaultRef()}>
-        <p role="alert" class="text-[10px] text-amber-500">
+        <p role="alert" class="text-[10px] text-warning">
           Move this value to the workspace vault.
         </p>
       </Show>

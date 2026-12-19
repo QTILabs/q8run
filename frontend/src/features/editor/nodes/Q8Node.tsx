@@ -16,10 +16,12 @@ import { useAuth } from "~/state/auth";
 import { useEditor } from "~/state/editor";
 import {
   CATEGORY_COLORS,
+  ERROR_PORT_COLOR,
   type NodeStatus,
   PORT_COLORS,
   type PortDefinition,
   type Q8NodeData,
+  tint,
 } from "~/types/flow";
 
 /*
@@ -33,11 +35,11 @@ const PAD_BOTTOM = 6;
 
 const STATUS_RING: Record<NodeStatus, string> = {
   idle: "border-border",
-  running: "border-blue-500 q8-node-running",
-  success: "border-emerald-500",
-  error: "border-red-500",
+  running: "border-info q8-node-running",
+  success: "border-success",
+  error: "border-error",
   disabled: "border-border opacity-50",
-  waiting_external: "border-amber-500",
+  waiting_external: "border-warning",
 };
 
 const STATUS_BADGE: Record<
@@ -46,15 +48,18 @@ const STATUS_BADGE: Record<
 > = {
   idle: null,
   disabled: null,
-  running: { label: "Running", class: "bg-blue-500 text-white" },
-  success: { label: "Done", class: "bg-emerald-500 text-white" },
-  error: { label: "Error", class: "bg-red-500 text-white" },
-  waiting_external: { label: "Waiting", class: "bg-amber-500 text-black" },
+  running: { label: "Running", class: "bg-info text-info-foreground" },
+  success: { label: "Done", class: "bg-success text-success-foreground" },
+  error: { label: "Error", class: "bg-error text-error-foreground" },
+  waiting_external: {
+    label: "Waiting",
+    class: "bg-warning text-warning-foreground",
+  },
 };
 
 function portColor(port: PortDefinition): string {
-  if (port.id === "error" || port.id === "reject") return "#EF4444";
-  return (PORT_COLORS as Record<string, string>)[port.type] ?? "#94A3B8";
+  if (port.id === "error" || port.id === "reject") return ERROR_PORT_COLOR;
+  return (PORT_COLORS as Record<string, string>)[port.type] ?? PORT_COLORS.any;
 }
 
 const handleStyle = (port: PortDefinition, index: number) => ({
@@ -83,7 +88,7 @@ function ToolbarButton(props: {
             class={cn(
               "flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:outline-none",
               props.danger &&
-                "hover:bg-destructive hover:text-white focus-visible:bg-destructive focus-visible:text-white",
+                "hover:bg-error hover:text-error-foreground focus-visible:bg-error focus-visible:text-error-foreground",
             )}
             onClick={(e) => {
               e.stopPropagation();
@@ -115,7 +120,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
   const color = () =>
     (CATEGORY_COLORS as Record<string, string>)[
       props.data?.category ?? "process"
-    ] ?? "#6366f1";
+    ] ?? CATEGORY_COLORS.plugin;
   const Icon = () => NODE_ICON_MAP[props.data?.icon ?? "Code"];
   const status = (): NodeStatus => editor.meta.nodeStatus[props.id] ?? "idle";
   const badge = () => STATUS_BADGE[status()];
@@ -189,11 +194,14 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
 
       <div
         class="flex items-center gap-2 rounded-t-md px-3"
-        style={{ height: `${HEADER_H}px`, "background-color": `${color()}1f` }}
+        style={{
+          height: `${HEADER_H}px`,
+          "background-color": tint(color(), 12),
+        }}
       >
         <div
           class="flex size-6 shrink-0 items-center justify-center rounded"
-          style={{ "background-color": `${color()}33`, color: color() }}
+          style={{ "background-color": tint(color(), 20), color: color() }}
         >
           {(() => {
             const I = Icon();

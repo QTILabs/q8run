@@ -208,9 +208,7 @@ export function VaultPage() {
                             onClick={() => copy(key)}
                           >
                             <Copy
-                              class={
-                                copiedKey() === key ? "text-emerald-500" : ""
-                              }
+                              class={copiedKey() === key ? "text-success" : ""}
                             />
                           </Button>
                           <Button

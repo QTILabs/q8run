@@ -67,7 +67,7 @@ const nodeName = (e: EngineEvent, resolve: ResolveFn) => {
 const EVENT_CONFIG: Record<string, EventDisplay> = {
   routes_registered: {
     icon: Globe,
-    color: "text-purple-500",
+    color: "text-cat-logic",
     label: "ROUTES",
     detail: (e) => {
       const routes = (e as unknown as Record<string, unknown>).routes as
@@ -80,58 +80,58 @@ const EVENT_CONFIG: Record<string, EventDisplay> = {
   },
   flow_started: {
     icon: Play,
-    color: "text-blue-500",
+    color: "text-info",
     label: "FLOW START",
     detail: () => "Flow execution started",
   },
   flow_completed: {
     icon: CheckCircle2,
-    color: "text-emerald-500",
+    color: "text-success",
     label: "FLOW DONE",
     detail: (e) =>
       `Flow completed successfully${e.duration_ms != null ? ` in ${e.duration_ms}ms` : ""}`,
   },
   flow_error: {
     icon: XCircle,
-    color: "text-red-500",
+    color: "text-error",
     label: "FLOW ERROR",
     detail: (e) => `Flow failed: ${e.error ?? "Unknown error"}`,
   },
   flow_stopped: {
     icon: XCircle,
-    color: "text-amber-500",
+    color: "text-warning",
     label: "FLOW STOPPED",
     detail: (e) =>
       `Flow stopped${e.duration_ms != null ? ` after ${e.duration_ms}ms` : ""}`,
   },
   flow_queued: {
     icon: Play,
-    color: "text-amber-500",
+    color: "text-warning",
     label: "FLOW QUEUED",
     detail: (e) => `Queued job ${e.trace_id ?? "?"}`,
   },
   flow_queue_stopped: {
     icon: XCircle,
-    color: "text-amber-500",
+    color: "text-warning",
     label: "QUEUE STOPPED",
     detail: () => "Queued flow jobs stopped",
   },
   node_waiting_external: {
     icon: Clock3,
-    color: "text-amber-500",
+    color: "text-warning",
     label: "EXTERNAL WAIT",
     detail: (e, resolve) =>
       `${nodeName(e, resolve)} is waiting for an external task`,
   },
   node_external_resolved: {
     icon: CheckCircle2,
-    color: "text-emerald-500",
+    color: "text-success",
     label: "EXTERNAL RESUMED",
     detail: (e, resolve) => `${nodeName(e, resolve)} resolved; flow resumed`,
   },
   node_started: {
     icon: Zap,
-    color: "text-cyan-500",
+    color: "text-cat-data",
     label: "NODE START",
     detail: (e, resolve) => {
       const info = e.node_id ? resolve(e.node_id) : undefined;
@@ -142,7 +142,7 @@ const EVENT_CONFIG: Record<string, EventDisplay> = {
   },
   node_completed: {
     icon: CheckCircle2,
-    color: "text-emerald-500",
+    color: "text-success",
     label: "NODE DONE",
     detail: (e, resolve) => {
       const dur =
@@ -165,7 +165,7 @@ const EVENT_CONFIG: Record<string, EventDisplay> = {
   },
   node_error: {
     icon: XCircle,
-    color: "text-red-500",
+    color: "text-error",
     label: "NODE ERROR",
     detail: (e, resolve) =>
       `${nodeName(e, resolve)} failed: ${e.error ?? "Unknown error"}`,
@@ -182,7 +182,7 @@ const EVENT_CONFIG: Record<string, EventDisplay> = {
   },
   stream_chunk: {
     icon: MessageSquare,
-    color: "text-purple-500",
+    color: "text-cat-logic",
     label: "STREAM",
     detail: (e, resolve) => {
       const info = e.node_id ? resolve(e.node_id) : undefined;
@@ -271,11 +271,11 @@ function LogEntry(props: { entry: EngineLogEntry; resolve: ResolveFn }) {
 }
 
 const STATUS_COLOR: Record<string, string> = {
-  completed: "text-emerald-500",
-  running: "text-blue-500",
-  error: "text-red-500",
-  interrupted: "text-rose-400",
-  stopped: "text-amber-500",
+  completed: "text-success",
+  running: "text-info",
+  error: "text-error",
+  interrupted: "text-error",
+  stopped: "text-warning",
 };
 
 const MIN_HEIGHT = 80;

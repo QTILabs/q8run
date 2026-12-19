@@ -2,31 +2,16 @@
 
 @import "tailwindcss";
 @import "./solid-ui.css";
+@import "./tokens.css";
 
 /* Theme: the `dark` class on <html> is toggled from module code
    (state/theme.ts); the CSP forbids inline scripts. */
 :root {
   color-scheme: light;
-  --cm-keyword: #7c3aed;
-  --cm-string: #047857;
-  --cm-number: #b45309;
-  --cm-comment: #6b7280;
-  --cm-function: #1d4ed8;
-  --cm-type: #0e7490;
-  --cm-property: #be185d;
-  --cm-punctuation: #6b7280;
 }
 
 .dark {
   color-scheme: dark;
-  --cm-keyword: #c4b5fd;
-  --cm-string: #6ee7b7;
-  --cm-number: #fcd34d;
-  --cm-comment: #94a3b8;
-  --cm-function: #93c5fd;
-  --cm-type: #67e8f9;
-  --cm-property: #f9a8d4;
-  --cm-punctuation: #94a3b8;
 }
 
 /* Compact density tightens page padding and table rows (state/preferences). */
@@ -91,11 +76,11 @@
   0%,
   100% {
     box-shadow: 0 0 0 0
-      color-mix(in oklab, var(--q8-ring, #3b82f6) 45%, transparent);
+      color-mix(in oklab, var(--q8-ring, var(--info)) 45%, transparent);
   }
   50% {
     box-shadow: 0 0 0 5px
-      color-mix(in oklab, var(--q8-ring, #3b82f6) 0%, transparent);
+      color-mix(in oklab, var(--q8-ring, var(--info)) 0%, transparent);
   }
 }
 
