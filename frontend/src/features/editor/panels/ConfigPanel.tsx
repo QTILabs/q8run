@@ -4,6 +4,7 @@ import {
   Circle,
   Clock3,
   Loader,
+  Play,
   Settings,
   X,
 } from "@lucide/solid";
@@ -11,6 +12,12 @@ import type { Component } from "solid-js";
 import { For, Match, Show, Switch } from "solid-js";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
 import { Switch as ToggleSwitch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
@@ -26,7 +33,12 @@ import {
   type PortDefinition,
   type Q8NodeData,
 } from "~/types/flow";
-import { NodeTestPanel } from "./NodeTestPanel";
+import {
+  NodeTestInput,
+  NodeTestOutput,
+  NodeTestPanel,
+  createNodeTest,
+} from "./NodeTestPanel";
 import {
   SmartConfigField,
   type SwitchRule,
@@ -129,6 +141,10 @@ export function NodeConfigForm(props: {
   description?: string;
   onClose: () => void;
   onUpdate: (patch: Partial<Q8NodeData>) => void;
+  /** False when the host (the details dialog) draws its own header. */
+  showHeader?: boolean;
+  /** False when the host shows the test input/output itself. */
+  showTest?: boolean;
 }) {
   const config = (): Record<string, unknown> => props.data.config ?? {};
   const inputs = () => props.data.inputs ?? [];
@@ -153,47 +169,49 @@ export function NodeConfigForm(props: {
 
   return (
     <div class="flex h-full flex-col">
-      <header class="border-b">
-        <div class="h-1" style={{ "background-color": color() }} />
-        <div class="flex items-start justify-between gap-2 px-4 py-3">
-          <div class="min-w-0">
-            <h2 class="truncate text-sm font-semibold">{props.data.label}</h2>
-            <p class="font-mono text-[10px] text-muted-foreground">
-              {nodeType()}
-            </p>
-            <Show when={props.description}>
-              <p class="mt-1 text-[11px] text-muted-foreground">
-                {props.description}
+      <Show when={props.showHeader !== false}>
+        <header class="border-b">
+          <div class="h-1" style={{ "background-color": color() }} />
+          <div class="flex items-start justify-between gap-2 px-4 py-3">
+            <div class="min-w-0">
+              <h2 class="truncate text-sm font-semibold">{props.data.label}</h2>
+              <p class="font-mono text-[10px] text-muted-foreground">
+                {nodeType()}
               </p>
-            </Show>
+              <Show when={props.description}>
+                <p class="mt-1 text-[11px] text-muted-foreground">
+                  {props.description}
+                </p>
+              </Show>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Close configuration"
+              onClick={props.onClose}
+            >
+              <X />
+            </Button>
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Close configuration"
-            onClick={props.onClose}
-          >
-            <X />
-          </Button>
-        </div>
-        <div class="px-4 pb-3">
-          <Badge variant="outline" class={cn("gap-1", badge().color)}>
-            {(() => {
-              const I = badge().Icon;
-              return (
-                <I
-                  class={cn(
-                    "size-3",
-                    props.status === "running" && "animate-spin",
-                  )}
-                />
-              );
-            })()}
-            {badge().label}
-          </Badge>
-        </div>
-      </header>
+          <div class="px-4 pb-3">
+            <Badge variant="outline" class={cn("gap-1", badge().color)}>
+              {(() => {
+                const I = badge().Icon;
+                return (
+                  <I
+                    class={cn(
+                      "size-3",
+                      props.status === "running" && "animate-spin",
+                    )}
+                  />
+                );
+              })()}
+              {badge().label}
+            </Badge>
+          </div>
+        </header>
+      </Show>
 
       <div class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-4">
         <section>
@@ -352,10 +370,12 @@ export function NodeConfigForm(props: {
           </section>
         </Show>
 
-        <section>
-          <SectionTitle>Test</SectionTitle>
-          <NodeTestPanel nodeType={nodeType()} config={config()} />
-        </section>
+        <Show when={props.showTest !== false}>
+          <section>
+            <SectionTitle>Test</SectionTitle>
+            <NodeTestPanel nodeType={nodeType()} config={config()} />
+          </section>
+        </Show>
 
         <Show when={inputs().length > 0 || outputs().length > 0}>
           <section>
@@ -373,7 +393,33 @@ export function NodeConfigForm(props: {
   );
 }
 
-/** Right-hand drawer that edits the node chosen on the canvas. */
+/** Upstream node labels feeding `nodeId`, for the Input column. */
+function upstreamLabels(
+  nodeId: string,
+  nodes: readonly { id: string; data: unknown }[],
+  edges: readonly { source: string; target: string }[],
+): string[] {
+  const names = new Map(
+    nodes.map((n) => [
+      n.id,
+      String((n.data as { label?: string }).label ?? n.id),
+    ]),
+  );
+  return edges
+    .filter((e) => e.target === nodeId)
+    .map((e) => names.get(e.source))
+    .filter((n): n is string => n !== undefined);
+}
+
+function ColumnTitle(props: { children: string }) {
+  return (
+    <h3 class="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+      {props.children}
+    </h3>
+  );
+}
+
+/** Node details: a centred dialog with INPUT | PARAMETERS | OUTPUT, opened by double-click, Enter or a click on the selected node. */
 export function ConfigPanel() {
   const editor = useEditor();
   const { definitions } = useNodeDefinitions();
@@ -387,26 +433,124 @@ export function ConfigPanel() {
           when={editor.nodes.find((n) => n.id === nodeId) as Q8Node | undefined}
           keyed
         >
-          {(node) => (
-            <aside
-              class="h-full w-96 shrink-0 border-l bg-card"
-              aria-label="Node configuration"
-            >
-              <NodeConfigForm
-                nodeId={nodeId}
-                data={node.data}
-                status={editor.meta.nodeStatus[nodeId] ?? "idle"}
-                description={
-                  findNodeDefinitionIn(
-                    String(node.data.type ?? ""),
-                    definitions(),
-                  )?.description
-                }
-                onClose={editor.closeConfig}
-                onUpdate={(patch) => editor.updateNodeData(nodeId, patch)}
-              />
-            </aside>
-          )}
+          {(node) => {
+            const nodeType = () =>
+              String(
+                (node.data as Record<string, unknown>).nodeType ??
+                  node.data.type ??
+                  "unknown",
+              );
+            const test = createNodeTest({
+              get nodeType() {
+                return nodeType();
+              },
+              get config() {
+                const current = editor.nodes.find((n) => n.id === nodeId);
+                return ((current?.data as Partial<Q8NodeData> | undefined)
+                  ?.config ?? {}) as Record<string, unknown>;
+              },
+            });
+            const status = () => editor.meta.nodeStatus[nodeId] ?? "idle";
+            const badge = () => STATUS_BADGES[status()] ?? STATUS_BADGES.idle;
+            const color = () =>
+              CATEGORY_COLORS[node.data.category] ?? CATEGORY_COLORS.plugin;
+            const upstream = () =>
+              upstreamLabels(nodeId, editor.nodes, editor.edges);
+            return (
+              <Dialog
+                open
+                onOpenChange={(open: boolean) => {
+                  if (!open) editor.closeConfig();
+                }}
+              >
+                <DialogContent
+                  showCloseButton={false}
+                  aria-label="Node configuration"
+                  class="flex h-5/6 max-h-200 flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl"
+                >
+                  <div
+                    class="h-1 shrink-0"
+                    style={{ "background-color": color() }}
+                  />
+                  <header class="flex shrink-0 items-center gap-3 border-b px-4 py-3">
+                    <div class="min-w-0 flex-1">
+                      <DialogTitle class="truncate text-base font-semibold">
+                        {node.data.label}
+                      </DialogTitle>
+                      <DialogDescription class="font-mono text-xs">
+                        {nodeType()}
+                      </DialogDescription>
+                    </div>
+                    <Badge variant="outline" class={cn("gap-1", badge().color)}>
+                      {(() => {
+                        const I = badge().Icon;
+                        return (
+                          <I
+                            class={cn(
+                              "size-3",
+                              status() === "running" && "animate-spin",
+                            )}
+                          />
+                        );
+                      })()}
+                      {badge().label}
+                    </Badge>
+                    <Button type="button" onClick={test.run}>
+                      <Play /> Execute step
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Close configuration"
+                      onClick={editor.closeConfig}
+                    >
+                      <X />
+                    </Button>
+                  </header>
+                  <div class="grid min-h-0 flex-1 grid-cols-1 divide-y overflow-y-auto lg:grid-cols-4 lg:divide-x lg:divide-y-0 lg:overflow-hidden">
+                    <section class="min-h-0 p-4 lg:overflow-y-auto">
+                      <ColumnTitle>Input</ColumnTitle>
+                      <p class="mb-3 text-xs text-muted-foreground">
+                        {upstream().length > 0
+                          ? `From ${upstream().join(", ")}. Edit the sample to try the step on other data.`
+                          : "This node has no upstream node. Edit the sample to try the step."}
+                      </p>
+                      <NodeTestInput test={test} rows={14} />
+                    </section>
+                    <section class="min-h-0 lg:col-span-2 lg:overflow-hidden">
+                      <div class="h-full">
+                        <NodeConfigForm
+                          nodeId={nodeId}
+                          data={node.data}
+                          status={status()}
+                          description={
+                            findNodeDefinitionIn(
+                              String(node.data.type ?? ""),
+                              definitions(),
+                            )?.description
+                          }
+                          showHeader={false}
+                          showTest={false}
+                          onClose={editor.closeConfig}
+                          onUpdate={(patch) =>
+                            editor.updateNodeData(nodeId, patch)
+                          }
+                        />
+                      </div>
+                    </section>
+                    <section class="min-h-0 p-4 lg:overflow-y-auto">
+                      <ColumnTitle>Output</ColumnTitle>
+                      <NodeTestOutput
+                        test={test}
+                        empty="Execute the step to see its output here."
+                      />
+                    </section>
+                  </div>
+                </DialogContent>
+              </Dialog>
+            );
+          }}
         </Show>
       )}
     </Show>
