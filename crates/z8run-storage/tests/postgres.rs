@@ -9,7 +9,7 @@ use z8run_storage::credential_vault::{CredentialVault, PgCredentialVault};
 use z8run_storage::migration::{
     PG_MIGRATION_V1, PG_MIGRATION_V2, PG_MIGRATION_V3, PG_MIGRATION_V4, PG_MIGRATION_V5,
 };
-use z8run_storage::postgres::PgStorage;
+use z8run_storage::postgres::{system_conn, system_tx, tenant_tx, PgStorage};
 use z8run_storage::repository::{
     personal_workspace_id, EncryptedFlowCheckpoint, ExecutionRepository, FlowJobState,
     FlowRepository, FlowSchedule, FlyteRunCreateOutcome, FlyteRunState, FlyteRunUpdate, HookRoute,
@@ -358,7 +358,7 @@ async fn execution_terminal_states_and_startup_reconciliation() {
     sqlx::query("UPDATE executions SET owner_heartbeat_at = $1 WHERE id = $2")
         .bind(chrono::Utc::now() - chrono::Duration::hours(1))
         .bind(expired.to_string())
-        .execute(pg.pool())
+        .execute(&mut *system_conn(pg.pool()).await.unwrap())
         .await
         .unwrap();
     assert_eq!(pg.heartbeat_running(live_owner).await.unwrap(), 1);
@@ -368,7 +368,7 @@ async fn execution_terminal_states_and_startup_reconciliation() {
         .unwrap();
     sqlx::query("UPDATE executions SET owner_id = NULL, owner_heartbeat_at = NULL WHERE id = $1")
         .bind(legacy.to_string())
-        .execute(pg.pool())
+        .execute(&mut *system_conn(pg.pool()).await.unwrap())
         .await
         .unwrap();
     assert_eq!(
@@ -824,6 +824,10 @@ async fn migration_v6_backfill_assigns_workspaces_and_preserves_data() {
         .after_connect(|conn, _| {
             Box::pin(async move {
                 sqlx::query("SET search_path TO v6_backfill")
+                    .execute(&mut *conn)
+                    .await?;
+                // The fixture inspects rows across workspaces once V20 enables row-level security.
+                sqlx::query("SELECT set_config('z8run.rls_bypass', 'on', false)")
                     .execute(conn)
                     .await?;
                 Ok(())
@@ -1704,14 +1708,14 @@ async fn flow_jobs_claim_once_and_dedupe_concurrent_schedule_ticks() {
         .unwrap());
     let status: String = sqlx::query_scalar("SELECT status FROM flow_jobs WHERE job_id = $1")
         .bind(claim.job_id.to_string())
-        .fetch_one(pg.pool())
+        .fetch_one(&mut *system_conn(pg.pool()).await.unwrap())
         .await
         .unwrap();
     assert_eq!(status, "stopped");
     let (waiting_status, checkpoint): (String, Option<Vec<u8>>) =
         sqlx::query_as("SELECT status, checkpoint_ciphertext FROM flow_jobs WHERE job_id = $1")
             .bind(waiting_id.to_string())
-            .fetch_one(pg.pool())
+            .fetch_one(&mut *system_conn(pg.pool()).await.unwrap())
             .await
             .unwrap();
     assert_eq!(waiting_status, "stopped");
@@ -2170,4 +2174,98 @@ async fn active_flyte_runs_in_flow_lists_only_unfinished_runs_of_that_flow() {
         .await
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+async fn rls_isolates_workspaces_and_fails_closed() {
+    let pg = pg_or_skip!();
+    let vault = PgCredentialVault::new(pg.pool().clone(), "test-vault-secret");
+    let (alice, bob) = (owner(&pg).await, owner(&pg).await);
+    let (alice_ws, bob_ws) = (personal_workspace_id(alice), personal_workspace_id(bob));
+    let (alice_flow, bob_flow) = (Flow::new("alice"), Flow::new("bob"));
+    for (ws, user, flow) in [(alice_ws, alice, &alice_flow), (bob_ws, bob, &bob_flow)] {
+        pg.save_flow_in_workspace(ws, flow, Some(user))
+            .await
+            .unwrap();
+        vault
+            .store_in_workspace(ws, "k", "secret", Some(user))
+            .await
+            .unwrap();
+        pg.record_start(flow.id, Uuid::now_v7(), Uuid::now_v7())
+            .await
+            .unwrap();
+    }
+
+    // No context: every tenant table is empty, even for the table owner.
+    for table in ["flows", "credentials", "executions", "workspace_members"] {
+        let n: i64 =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+                .fetch_one(pg.pool())
+                .await
+                .unwrap();
+        assert_eq!(n, 0, "{table} visible without a tenant context");
+    }
+
+    // Tenant context: only that workspace, including rows reached through a parent table.
+    let mut tx = tenant_tx(pg.pool(), alice_ws).await.unwrap();
+    let flows: Vec<String> = sqlx::query_scalar("SELECT id FROM flows")
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(flows, vec![alice_flow.id.to_string()]);
+    let foreign: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM executions WHERE flow_id = $1")
+        .bind(bob_flow.id.to_string())
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(foreign, 0);
+    let err = sqlx::query(
+        "INSERT INTO flows (id, name, description, version, data, status, workspace_id, created_at, updated_at) \
+         VALUES ($1, 'x', '', '1', '{}'::jsonb, 'draft', $2, NOW(), NOW())",
+    )
+    .bind(Uuid::now_v7().to_string())
+    .bind(bob_ws.to_string())
+    .execute(&mut *tx)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        err.as_database_error().and_then(|e| e.code()).as_deref(),
+        Some("42501")
+    );
+    drop(tx);
+
+    // System context sees both; the repository API still refuses cross-workspace reads.
+    let mut tx = system_tx(pg.pool()).await.unwrap();
+    let both: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM flows WHERE id = ANY($1)")
+        .bind(vec![alice_flow.id.to_string(), bob_flow.id.to_string()])
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(both, 2);
+    drop(tx);
+    assert!(matches!(
+        pg.get_flow_in_workspace(bob_ws, alice_flow.id).await,
+        Err(StorageError::FlowNotFound(_))
+    ));
+    assert!(vault.retrieve_in_workspace(bob_ws, "k").await.is_ok());
+}
+
+#[tokio::test]
+async fn rls_context_does_not_leak_between_pooled_connections() {
+    let pg = pg_or_skip!();
+    let alice = owner(&pg).await;
+    let alice_ws = personal_workspace_id(alice);
+    pg.save_flow_in_workspace(alice_ws, &Flow::new("alice"), Some(alice))
+        .await
+        .unwrap();
+    // Reuse the same pooled connections repeatedly after tenant and system calls.
+    for _ in 0..30 {
+        pg.list_flows_in_workspace(alice_ws).await.unwrap();
+        pg.flow_scheduler_now().await.unwrap();
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM flows")
+            .fetch_one(pg.pool())
+            .await
+            .unwrap();
+        assert_eq!(n, 0);
+    }
 }

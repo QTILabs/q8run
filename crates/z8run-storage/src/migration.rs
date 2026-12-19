@@ -2553,6 +2553,191 @@ async fn sqlite_v9_in_tx(conn: &mut sqlx::SqliteConnection) -> Result<(), Storag
     Ok(())
 }
 
+pub const PG_MIGRATION_V20: &str = r#"
+-- Row-level security: workspace isolation enforced by the database (ADR 0019).
+-- z8run.rls_bypass = 'on' (system_tx) or z8run.workspace_id = <id> (tenant_tx) is set per transaction.
+
+ALTER TABLE flows ENABLE ROW LEVEL SECURITY;
+ALTER TABLE flows FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON flows FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE credentials ENABLE ROW LEVEL SECURITY;
+ALTER TABLE credentials FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON credentials FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE connections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE connections FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON connections FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE hook_routes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE hook_routes FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON hook_routes FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE flow_deployments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE flow_deployments FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON flow_deployments FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE workspace_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workspace_members FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON workspace_members FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE deployment_revisions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE deployment_revisions FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON deployment_revisions FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE integration_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE integration_accounts FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON integration_accounts FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE integration_bindings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE integration_bindings FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON integration_bindings FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE integration_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE integration_runs FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON integration_runs FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE integration_receipts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE integration_receipts FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON integration_receipts FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE workspace_group_mappings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workspace_group_mappings FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON workspace_group_mappings FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE workspace_invites ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workspace_invites FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON workspace_invites FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE workspace_openapi_specs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workspace_openapi_specs FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON workspace_openapi_specs FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE flow_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE flow_jobs FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON flow_jobs FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE flow_schedules ENABLE ROW LEVEL SECURITY;
+ALTER TABLE flow_schedules FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON flow_schedules FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE workspace_presence ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workspace_presence FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON workspace_presence FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE resonate_promises ENABLE ROW LEVEL SECURITY;
+ALTER TABLE resonate_promises FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON resonate_promises FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE resonate_callback_nonces ENABLE ROW LEVEL SECURITY;
+ALTER TABLE resonate_callback_nonces FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON resonate_callback_nonces FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE flyte_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE flyte_runs FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON flyte_runs FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE workspaces ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workspaces FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON workspaces FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR id = (SELECT current_setting('z8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR id = (SELECT current_setting('z8run.workspace_id', true)));
+
+ALTER TABLE executions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE executions FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON executions FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR EXISTS (SELECT 1 FROM flows f WHERE f.id = executions.flow_id))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR EXISTS (SELECT 1 FROM flows f WHERE f.id = executions.flow_id));
+
+ALTER TABLE hook_slots ENABLE ROW LEVEL SECURITY;
+ALTER TABLE hook_slots FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON hook_slots FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR EXISTS (SELECT 1 FROM flows f WHERE f.id = hook_slots.flow_id))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR EXISTS (SELECT 1 FROM flows f WHERE f.id = hook_slots.flow_id));
+
+ALTER TABLE integration_keys ENABLE ROW LEVEL SECURITY;
+ALTER TABLE integration_keys FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON integration_keys FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR EXISTS (SELECT 1 FROM integration_bindings b WHERE b.z8_binding_id = integration_keys.binding_id))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR EXISTS (SELECT 1 FROM integration_bindings b WHERE b.z8_binding_id = integration_keys.binding_id));
+
+ALTER TABLE integration_nonces ENABLE ROW LEVEL SECURITY;
+ALTER TABLE integration_nonces FORCE ROW LEVEL SECURITY;
+CREATE POLICY z8run_workspace_isolation ON integration_nonces FOR ALL
+  USING ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR EXISTS (SELECT 1 FROM integration_bindings b WHERE b.z8_binding_id = integration_nonces.binding_id))
+  WITH CHECK ((SELECT current_setting('z8run.rls_bypass', true)) = 'on' OR EXISTS (SELECT 1 FROM integration_bindings b WHERE b.z8_binding_id = integration_nonces.binding_id));
+
+"#;
+
+const PG_V20_LOCK: i64 = 0x7a38_7275_6e14;
+
+async fn apply_pg_v20(pool: &sqlx::PgPool) -> Result<(), StorageError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(PG_V20_LOCK)
+        .execute(&mut *tx)
+        .await?;
+    let applied: Option<(i32,)> =
+        sqlx::query_as("SELECT version FROM schema_migrations WHERE version = 20")
+            .fetch_optional(&mut *tx)
+            .await?;
+    if applied.is_some() {
+        tx.rollback().await?;
+        return Ok(());
+    }
+    for stmt in &split_statements(PG_MIGRATION_V20) {
+        sqlx::query(migration_statement(stmt))
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| StorageError::Migration(format!("V20 failed: {error}")))?;
+    }
+    sqlx::query("INSERT INTO schema_migrations (version, applied_at) VALUES (20, NOW())")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Each statement is split from a compile-time migration constant, not user input.
 fn migration_statement(statement: &str) -> sqlx::AssertSqlSafe<&str> {
     sqlx::AssertSqlSafe(statement)
@@ -2720,6 +2905,7 @@ pub async fn run_pg_migrations(pool: &sqlx::PgPool) -> Result<(), StorageError> 
     apply_pg_v17(pool).await?;
     apply_pg_v18(pool).await?;
     apply_pg_v19(pool).await?;
+    apply_pg_v20(pool).await?;
 
     Ok(())
 }

@@ -189,6 +189,7 @@ impl CredentialVault for PgCredentialVault {
     ) -> Result<(), StorageError> {
         let (ciphertext, nonce) = self.crypto.encrypt(value.as_bytes())?;
         let now = chrono::Utc::now();
+        let mut conn = crate::postgres::tenant_conn(&self.pool, workspace_id).await?;
 
         sqlx::query(
             r#"INSERT INTO credentials (workspace_id, user_id, key, encrypted_value, nonce, created_at, updated_at)
@@ -205,7 +206,7 @@ impl CredentialVault for PgCredentialVault {
         .bind(&nonce)
         .bind(now)
         .bind(now)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?;
 
         Ok(())
@@ -216,12 +217,13 @@ impl CredentialVault for PgCredentialVault {
         workspace_id: Uuid,
         key: &str,
     ) -> Result<String, StorageError> {
+        let mut conn = crate::postgres::tenant_conn(&self.pool, workspace_id).await?;
         let row: (Vec<u8>, Vec<u8>) = sqlx::query_as(
             "SELECT encrypted_value, nonce FROM credentials WHERE workspace_id = $1 AND key = $2",
         )
         .bind(workspace_id.to_string())
         .bind(key)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?
         .ok_or_else(|| StorageError::Encryption(format!("Credential not found: {}", key)))?;
 
@@ -231,10 +233,11 @@ impl CredentialVault for PgCredentialVault {
     }
 
     async fn delete_in_workspace(&self, workspace_id: Uuid, key: &str) -> Result<(), StorageError> {
+        let mut conn = crate::postgres::tenant_conn(&self.pool, workspace_id).await?;
         sqlx::query("DELETE FROM credentials WHERE workspace_id = $1 AND key = $2")
             .bind(workspace_id.to_string())
             .bind(key)
-            .execute(&self.pool)
+            .execute(&mut *conn)
             .await?;
         Ok(())
     }
@@ -243,10 +246,11 @@ impl CredentialVault for PgCredentialVault {
         &self,
         workspace_id: Uuid,
     ) -> Result<Vec<String>, StorageError> {
+        let mut conn = crate::postgres::tenant_conn(&self.pool, workspace_id).await?;
         let rows: Vec<(String,)> =
             sqlx::query_as("SELECT key FROM credentials WHERE workspace_id = $1 ORDER BY key")
                 .bind(workspace_id.to_string())
-                .fetch_all(&self.pool)
+                .fetch_all(&mut *conn)
                 .await?;
         Ok(rows.into_iter().map(|(k,)| k).collect())
     }

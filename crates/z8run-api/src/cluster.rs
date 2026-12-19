@@ -153,7 +153,7 @@ impl PgClusterCoordinator {
         } = request;
         let workspace_id = workspace_id.to_string();
         let flow_id = flow_id.to_string();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = z8run_storage::postgres::system_tx(&self.pool).await?;
 
         // The same row lock is held by flow stop/deploy transactions. It
         // serializes slot claims and prevents a claim racing an undeploy.
@@ -218,6 +218,7 @@ impl PgClusterCoordinator {
         trace_id: Uuid,
         lease_seconds: u64,
     ) -> Result<bool, sqlx::Error> {
+        let mut conn = z8run_storage::postgres::system_conn(&self.pool).await?;
         let lease_seconds = lease_seconds.min(i32::MAX as u64) as f64;
         let cancel_requested: Option<(bool,)> = sqlx::query_as(
             "UPDATE hook_slots \
@@ -229,7 +230,7 @@ impl PgClusterCoordinator {
         .bind(trace_id.to_string())
         .bind(self.instance_id.to_string())
         .bind(lease_seconds)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
         // Losing an expired or replaced lease cancels the local execution.
         Ok(cancel_requested.is_none_or(|row| row.0))
@@ -240,13 +241,14 @@ impl PgClusterCoordinator {
         flow_id: Uuid,
         trace_id: Uuid,
     ) -> Result<(), sqlx::Error> {
+        let mut conn = z8run_storage::postgres::system_conn(&self.pool).await?;
         sqlx::query(
             "DELETE FROM hook_slots WHERE flow_id = $1 AND trace_id = $2 AND owner_id = $3",
         )
         .bind(flow_id.to_string())
         .bind(trace_id.to_string())
         .bind(self.instance_id.to_string())
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?;
         Ok(())
     }
@@ -255,11 +257,12 @@ impl PgClusterCoordinator {
         &self,
         flow_id: Uuid,
     ) -> Result<u64, sqlx::Error> {
+        let mut conn = z8run_storage::postgres::system_conn(&self.pool).await?;
         let result = sqlx::query(
             "UPDATE hook_slots SET cancel_requested = TRUE WHERE flow_id = $1 AND lease_until > NOW()",
         )
         .bind(flow_id.to_string())
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?;
         Ok(result.rows_affected())
     }
@@ -275,7 +278,7 @@ impl PgClusterCoordinator {
         let flow_id_str = flow_id.to_string();
         let user_id_str = user_id.to_string();
         let connection_id_str = connection_id.to_string();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = z8run_storage::postgres::tenant_tx(&self.pool, workspace_id).await?;
         sqlx::query(
             "DELETE FROM workspace_presence WHERE workspace_id = $1 AND flow_id = $2 \
              AND heartbeat_at <= NOW() - ($3::double precision * INTERVAL '1 second')",
@@ -321,7 +324,7 @@ impl PgClusterCoordinator {
         let flow_id_str = flow_id.to_string();
         let user_id_str = user_id.to_string();
         let connection_id_str = connection_id.to_string();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = z8run_storage::postgres::tenant_tx(&self.pool, workspace_id).await?;
         let stale = sqlx::query(
             "DELETE FROM workspace_presence WHERE workspace_id = $1 AND flow_id = $2 \
              AND heartbeat_at <= NOW() - ($3::double precision * INTERVAL '1 second')",
@@ -394,7 +397,7 @@ impl PgClusterCoordinator {
         flow_id: Uuid,
         connection_id: Uuid,
     ) -> Result<Option<PresenceUpdate>, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = z8run_storage::postgres::tenant_tx(&self.pool, workspace_id).await?;
         let removed = sqlx::query(
             "DELETE FROM workspace_presence WHERE workspace_id = $1 AND flow_id = $2 AND connection_id = $3",
         )
@@ -420,6 +423,7 @@ impl PgClusterCoordinator {
         workspace_id: Uuid,
         flow_id: Uuid,
     ) -> Result<PresenceUpdate, sqlx::Error> {
+        let mut conn = z8run_storage::postgres::tenant_conn(&self.pool, workspace_id).await?;
         let rows: Vec<(String, String)> = sqlx::query_as(
             "SELECT p.user_id, u.username FROM workspace_presence p \
              JOIN workspace_members m ON m.workspace_id = p.workspace_id AND m.user_id = p.user_id \
@@ -431,7 +435,7 @@ impl PgClusterCoordinator {
         .bind(workspace_id.to_string())
         .bind(flow_id.to_string())
         .bind(PRESENCE_TTL_SECS)
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *conn)
         .await?;
         let mut users = Vec::with_capacity(rows.len());
         for (user_id, username) in rows {
@@ -452,12 +456,13 @@ impl PgClusterCoordinator {
     }
 
     pub(crate) async fn list_live_presence(&self) -> Result<Vec<PresenceUpdate>, sqlx::Error> {
+        let mut conn = z8run_storage::postgres::system_conn(&self.pool).await?;
         let flows: Vec<(String, String)> = sqlx::query_as(
             "SELECT DISTINCT workspace_id, flow_id FROM workspace_presence \
              WHERE heartbeat_at > NOW() - ($1::double precision * INTERVAL '1 second')",
         )
         .bind(PRESENCE_TTL_SECS)
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *conn)
         .await?;
         let mut updates = Vec::with_capacity(flows.len());
         for (workspace_id, flow_id) in flows {
@@ -472,6 +477,7 @@ impl PgClusterCoordinator {
     }
 
     pub(crate) async fn prune_stale_presence(&self) -> Result<Vec<PresenceUpdate>, sqlx::Error> {
+        let mut conn = z8run_storage::postgres::system_conn(&self.pool).await?;
         let changed: Vec<(String, String)> = sqlx::query_as(
             "WITH removed AS ( \
                  DELETE FROM workspace_presence \
@@ -480,7 +486,7 @@ impl PgClusterCoordinator {
              ) SELECT DISTINCT workspace_id, flow_id FROM removed",
         )
         .bind(PRESENCE_TTL_SECS)
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *conn)
         .await?;
         let mut updates = Vec::with_capacity(changed.len());
         for (workspace_id, flow_id) in changed {

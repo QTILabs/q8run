@@ -305,7 +305,11 @@ async fn replica_safety_shares_events_presence_and_remote_stop() {
     .bind(flow.id.to_string())
     .bind(hook_trace.to_string())
     .bind(instance_a.to_string())
-    .execute(storage_a.pool())
+    .execute(
+        &mut *z8run_storage::postgres::system_conn(storage_a.pool())
+            .await
+            .unwrap(),
+    )
     .await
     .unwrap();
     let response = local_api_client()
@@ -320,7 +324,11 @@ async fn replica_safety_shares_events_presence_and_remote_stop() {
     )
     .bind(flow.id.to_string())
     .bind(hook_trace.to_string())
-    .fetch_one(storage_a.pool())
+    .fetch_one(
+        &mut *z8run_storage::postgres::system_conn(storage_a.pool())
+            .await
+            .unwrap(),
+    )
     .await
     .unwrap();
     assert!(cancel_requested, "stop persists cancellation for replica A");
