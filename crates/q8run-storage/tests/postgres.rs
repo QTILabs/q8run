@@ -1102,7 +1102,11 @@ async fn migration_v21_maps_editor_to_developer_under_forced_rls() {
          SELECT set_config('z8run.rls_bypass', 'on', false);\
          CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL);",
     );
-    setup.push_str("INSERT INTO schema_migrations SELECT v, NOW() FROM generate_series(1, 20) v;");
+    // V23 swaps the policies of the full schema; this partial fixture has none of those tables.
+    setup.push_str(
+        "INSERT INTO schema_migrations SELECT v, NOW() FROM generate_series(1, 20) v;\
+         INSERT INTO schema_migrations VALUES (23, NOW());",
+    );
     for (table, extra, roles) in [
         (
             "workspace_members",
