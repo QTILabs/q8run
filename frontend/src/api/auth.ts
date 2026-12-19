@@ -1,4 +1,4 @@
-import { AuthProvidersSchema, UserInfoSchema } from "@/lib/schemas";
+import { AuthConfigSchema, UserInfoSchema } from "@/lib/schemas";
 import {
   assertAuthResponse,
   assertSessionResponse,
@@ -7,14 +7,14 @@ import {
 import ky from "ky";
 
 const authApi = ky.create({
-  prefixUrl: "/auth",
+  prefixUrl: "/api/v1/auth",
   timeout: 10000,
   // Send/receive the HttpOnly session cookie (SEC-009).
   credentials: "include",
 });
 
 export type {
-  AuthProviders,
+  AuthConfig,
   AuthResponse,
   UserInfo,
   Workspace,
@@ -34,11 +34,11 @@ export const authService = {
       .json<unknown>()
       .then(assertAuthResponse),
 
-  providers: () =>
+  config: () =>
     authApi
-      .get("providers")
+      .get("config")
       .json<unknown>()
-      .then((value) => AuthProvidersSchema.parse(value)),
+      .then((value) => AuthConfigSchema.parse(value)),
 
   // Auth is carried by the session cookie; no token argument needed.
   me: () =>

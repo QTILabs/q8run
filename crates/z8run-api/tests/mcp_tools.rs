@@ -74,7 +74,7 @@ async fn register_user(app: &Router, email: &str, username: &str) -> String {
     let response = send_request(
         app,
         "POST",
-        "/auth/register",
+        "/api/v1/auth/register",
         None,
         Some(json!({"email": email, "username": username, "password": "password123"})),
     )

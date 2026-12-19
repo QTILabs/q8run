@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AuthProvidersSchema } from "./schemas";
+import { AuthConfigSchema } from "./schemas";
 import {
   assertCreatedFlow,
   assertFlowList,
@@ -171,22 +171,22 @@ describe("schemas", () => {
 
 describe("auth providers", () => {
   it("parses login modes", () => {
-    const parsed = AuthProvidersSchema.parse({
-      oidc_enabled: true,
-      local_enabled: false,
-      oidc_only: true,
-      oidc_button_label: "Sign in with Keycloak",
+    const parsed = AuthConfigSchema.parse({
+      oidcEnabled: true,
+      localEnabled: false,
+      oidcOnly: true,
+      oidcButtonLabel: "Sign in with Keycloak",
     });
-    expect(parsed.local_enabled).toBe(false);
-    expect(parsed.oidc_button_label).toBe("Sign in with Keycloak");
+    expect(parsed.localEnabled).toBe(false);
+    expect(parsed.oidcButtonLabel).toBe("Sign in with Keycloak");
   });
 
-  it("rejects a response without local_enabled", () => {
+  it("rejects a response without localEnabled", () => {
     expect(() =>
-      AuthProvidersSchema.parse({
-        oidc_enabled: false,
-        oidc_only: false,
-        oidc_button_label: null,
+      AuthConfigSchema.parse({
+        oidcEnabled: false,
+        oidcOnly: false,
+        oidcButtonLabel: null,
       }),
     ).toThrow();
   });

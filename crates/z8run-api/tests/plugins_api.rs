@@ -60,7 +60,7 @@ async fn get(app: &Router, uri: &str, token: Option<&str>) -> (StatusCode, Value
 async fn token(app: &Router) -> String {
     let req = Request::builder()
         .method("POST")
-        .uri("/auth/register")
+        .uri("/api/v1/auth/register")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({"email": "plugins@example.com", "username": "pluginuser", "password": "password123"})

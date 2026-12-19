@@ -16,10 +16,6 @@ export default defineConfig({
         target: "http://localhost:7700",
         changeOrigin: true,
       },
-      "/auth": {
-        target: "http://localhost:7700",
-        changeOrigin: true,
-      },
       "/hook": {
         target: "http://localhost:7700",
         changeOrigin: true,

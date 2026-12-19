@@ -108,7 +108,7 @@ async fn send(
 async fn register(app: &Router, name: &str) -> (String, String) {
     let req = json_request(
         "POST",
-        "/auth/register",
+        "/api/v1/auth/register",
         Some(json!({})),
     )
     .body(Body::from(

@@ -30,8 +30,8 @@ HTTP/WebSocket server for [z8run](https://github.com/z8run/z8run), built on [Axu
 | `GET` | `/api/v1/w/{slug}/vault` | List credential keys |
 | `POST` | `/api/v1/w/{slug}/vault` | Store a credential |
 | `DELETE` | `/api/v1/w/{slug}/vault/{key}` | Delete a credential |
-| `POST` | `/auth/register` | Register user |
-| `POST` | `/auth/login` | Login |
+| `POST` | `/api/v1/auth/register` | Register user |
+| `POST` | `/api/v1/auth/login` | Login |
 
 ## WebSocket
 

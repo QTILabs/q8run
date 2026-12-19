@@ -126,7 +126,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                 .layer(axum::middleware::from_fn(rate_limit::api_rate_limit)),
         )
         .nest(
-            "/auth",
+            "/api/v1/auth",
             auth_router.layer(axum::middleware::from_fn(rate_limit::auth_rate_limit)),
         )
         .nest(

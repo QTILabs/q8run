@@ -147,7 +147,7 @@ async fn send_cookie(
 async fn register(app: &Router, name: &str) -> (String, String) {
     let req = json_request(
         "POST",
-        "/auth/register",
+        "/api/v1/auth/register",
         Some(json!({})),
     )
     .body(Body::from(
@@ -303,15 +303,15 @@ async fn workspace_authorization() {
     let (dave_p, dave_id) = register(&app, "dave").await;
     let alice_ws = personal_workspace_id(alice_id.parse().unwrap()).to_string();
 
-    // ── /auth/session and /auth/me list the user's workspaces with their
+    // ── /api/v1/auth/session and /api/v1/auth/me list the user's workspaces with their
     // slugs; the session itself selects no workspace.
-    let (status, body) = send(&app, "GET", "/auth/me", &alice_p, None).await;
+    let (status, body) = send(&app, "GET", "/api/v1/auth/me", &alice_p, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["default_workspace_slug"], "u-alice");
     assert_eq!(body["workspaces"][0]["id"], alice_ws.as_str());
     assert_eq!(body["workspaces"][0]["slug"], "u-alice");
     assert_eq!(body["workspaces"][0]["role"], "owner");
-    let (_, body) = send(&app, "GET", "/auth/session", &alice_p, None).await;
+    let (_, body) = send(&app, "GET", "/api/v1/auth/session", &alice_p, None).await;
     assert_eq!(body["user"]["default_workspace_slug"], "u-alice");
     assert_eq!(body["user"]["workspaces"][0]["role"], "owner");
     assert_eq!(
@@ -951,7 +951,7 @@ async fn workspace_authorization() {
         .0,
         StatusCode::NOT_FOUND
     );
-    let (_, s) = send(&app, "GET", "/auth/session", &bob_t, None).await;
+    let (_, s) = send(&app, "GET", "/api/v1/auth/session", &bob_t, None).await;
     assert_eq!(s["user"]["username"], "bob");
     assert!(
         s["user"]["workspaces"]
@@ -1072,7 +1072,7 @@ async fn workspace_authorization() {
         StatusCode::FORBIDDEN
     );
     assert_eq!(
-        send_cookie(&app, "POST", "/auth/logout", &alice_t, None, None)
+        send_cookie(&app, "POST", "/api/v1/auth/logout", &alice_t, None, None)
             .await
             .status,
         StatusCode::FORBIDDEN
@@ -1174,10 +1174,10 @@ async fn workspace_authorization() {
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
-        send(&app, "GET", "/auth/me", &dave_p, None).await.0,
+        send(&app, "GET", "/api/v1/auth/me", &dave_p, None).await.0,
         StatusCode::UNAUTHORIZED
     );
-    let (status, _) = send(&app, "GET", "/auth/session", &dave_p, None).await;
+    let (status, _) = send(&app, "GET", "/api/v1/auth/session", &dave_p, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     workspace_role_matrix(&app).await;

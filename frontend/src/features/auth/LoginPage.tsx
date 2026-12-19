@@ -20,11 +20,11 @@ export function LoginPage() {
 
   useEffect(() => {
     void authService
-      .providers()
-      .then(({ oidc_enabled, local_enabled, oidc_button_label }) => {
-        setOidcEnabled(oidc_enabled);
-        setLocalEnabled(local_enabled);
-        if (oidc_button_label) setOidcLabel(oidc_button_label);
+      .config()
+      .then(({ oidcEnabled, localEnabled, oidcButtonLabel }) => {
+        setOidcEnabled(oidcEnabled);
+        setLocalEnabled(localEnabled);
+        if (oidcButtonLabel) setOidcLabel(oidcButtonLabel);
       })
       .catch(() => setOidcEnabled(false));
   }, []);
@@ -60,7 +60,7 @@ export function LoginPage() {
       {oidcEnabled && (
         <>
           <a
-            href={`/auth/oidc/start?return_to=${encodeURIComponent(returnTo)}`}
+            href={`/api/v1/auth/oidc/login?return_to=${encodeURIComponent(returnTo)}`}
             className="flex min-h-11 w-full items-center justify-center rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-z8-500"
           >
             {oidcLabel}

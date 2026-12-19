@@ -59,8 +59,8 @@ export function FlowListPage() {
 
   useEffect(() => {
     void authService
-      .providers()
-      .then(({ oidc_enabled }) => setOidcEnabled(oidc_enabled))
+      .config()
+      .then(({ oidcEnabled }) => setOidcEnabled(oidcEnabled))
       .catch(() => setOidcEnabled(false));
   }, []);
 
@@ -150,7 +150,7 @@ export function FlowListPage() {
               <span className="text-xs text-slate-500">{user.email}</span>
             )}
             {oidcEnabled && user && (
-              <form action="/auth/oidc/link" method="post">
+              <form action="/api/v1/auth/oidc/link" method="post">
                 <button
                   type="submit"
                   className="min-h-11 rounded-lg px-3 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-z8-500"

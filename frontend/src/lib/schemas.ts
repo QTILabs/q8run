@@ -44,13 +44,13 @@ export type UserInfo = z.infer<typeof UserInfoSchema>;
 export const AuthResponseSchema = z.looseObject({ user: UserInfoSchema });
 export type AuthResponse = z.infer<typeof AuthResponseSchema>;
 
-export const AuthProvidersSchema = z.looseObject({
-  oidc_enabled: z.boolean(),
-  local_enabled: z.boolean(),
-  oidc_only: z.boolean(),
-  oidc_button_label: z.string().nullable(),
+export const AuthConfigSchema = z.looseObject({
+  oidcEnabled: z.boolean(),
+  localEnabled: z.boolean(),
+  oidcOnly: z.boolean(),
+  oidcButtonLabel: z.string().nullable(),
 });
-export type AuthProviders = z.infer<typeof AuthProvidersSchema>;
+export type AuthConfig = z.infer<typeof AuthConfigSchema>;
 
 /** Session probe: always 200, `user` is null when signed out. */
 export const SessionResponseSchema = z.looseObject({

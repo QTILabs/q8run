@@ -132,11 +132,11 @@ impl OidcConfig {
             bail!("Z8_PUBLIC_BASE_URL must be an origin without a path, query, or fragment");
         }
         let callback = format!(
-            "{}/auth/oidc/callback",
+            "{}/api/v1/auth/oidc/callback",
             public_base_url.trim_end_matches('/')
         );
         if redirect_uri != callback {
-            bail!("Z8_OIDC_REDIRECT_URI must equal Z8_PUBLIC_BASE_URL/auth/oidc/callback");
+            bail!("Z8_OIDC_REDIRECT_URI must equal Z8_PUBLIC_BASE_URL/api/v1/auth/oidc/callback");
         }
         parse_secure_url(&redirect_uri, "Z8_OIDC_REDIRECT_URI")?;
         if issuer_url.query().is_some() || issuer_url.fragment().is_some() {
@@ -485,7 +485,7 @@ mod tests {
             Some("https://issuer.example".into()),
             Some("client".into()),
             Some("secret".into()),
-            Some("https://app.example/auth/oidc/callback".into()),
+            Some("https://app.example/api/v1/auth/oidc/callback".into()),
             Some("https://app.example".into()),
             options,
         )
@@ -586,7 +586,7 @@ mod tests {
             Some("https://issuer.example".into()),
             Some("client".into()),
             None,
-            Some("https://app.example/auth/oidc/callback".into()),
+            Some("https://app.example/api/v1/auth/oidc/callback".into()),
             Some("https://app.example".into()),
         )
         .is_err());
@@ -594,7 +594,7 @@ mod tests {
             Some("http://issuer.example".into()),
             Some("client".into()),
             Some("secret".into()),
-            Some("http://app.example/auth/oidc/callback".into()),
+            Some("http://app.example/api/v1/auth/oidc/callback".into()),
             Some("http://app.example".into()),
         )
         .is_err());
@@ -610,7 +610,7 @@ mod tests {
             Some("http://localhost:7800".into()),
             Some("client".into()),
             Some("secret".into()),
-            Some("http://localhost:5173/auth/oidc/callback".into()),
+            Some("http://localhost:5173/api/v1/auth/oidc/callback".into()),
             Some("http://localhost:5173".into()),
         )
         .unwrap()

@@ -18,8 +18,8 @@ export function RegisterPage() {
 
   useEffect(() => {
     void authService
-      .providers()
-      .then(({ local_enabled }) => setLocalEnabled(local_enabled))
+      .config()
+      .then(({ localEnabled }) => setLocalEnabled(localEnabled))
       .catch(() => setLocalEnabled(true));
   }, []);
 

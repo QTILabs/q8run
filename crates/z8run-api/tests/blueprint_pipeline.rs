@@ -399,7 +399,7 @@ async fn register(app: &Router, username: &str) -> (String, Uuid) {
     let password = Uuid::now_v7().to_string();
     let request = Request::builder()
         .method("POST")
-        .uri("/auth/register")
+        .uri("/api/v1/auth/register")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -428,7 +428,7 @@ async fn register(app: &Router, username: &str) -> (String, Uuid) {
 
 /// The session user's personal workspace slug.
 async fn slug_of(app: &Router, token: &str) -> String {
-    let (status, body) = send(app, "GET", "/auth/session", Some(token), None).await;
+    let (status, body) = send(app, "GET", "/api/v1/auth/session", Some(token), None).await;
     assert_eq!(status, StatusCode::OK, "session: {body}");
     body["user"]["default_workspace_slug"]
         .as_str()
