@@ -15,7 +15,8 @@ import { ConfirmDialog } from "~/components/common/ConfirmDialog";
 import { FormField } from "~/components/common/FormField";
 import { PageLoading, Spinner } from "~/components/common/Spinner";
 import { notifyError, notifySuccess } from "~/components/common/notify";
-import { PageShell } from "~/components/layout/AppHeader";
+import { PageShell } from "~/components/layout/AppShell";
+import { PageHeader } from "~/components/layout/PageHeader";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
@@ -117,18 +118,15 @@ export function VaultPage() {
 
   return (
     <PageShell>
-      <div class="mb-6 flex items-center justify-between gap-4">
-        <div>
-          <h1 class="text-lg font-semibold">Credential vault</h1>
-          <p class="text-xs text-muted-foreground">
-            API keys and secrets, encrypted at rest (AES-256-GCM). Flows refer
-            to them by key; values never enter a flow.
-          </p>
-        </div>
-        <Button disabled={!editable()} onClick={() => setShowAdd(true)}>
-          <Plus /> Add secret
-        </Button>
-      </div>
+      <PageHeader
+        title="Credential vault"
+        description="API keys and secrets, encrypted at rest (AES-256-GCM). Flows refer to them by key; values never enter a flow."
+        actions={
+          <Button disabled={!editable()} onClick={() => setShowAdd(true)}>
+            <Plus /> Add secret
+          </Button>
+        }
+      />
 
       <Show
         when={editable()}

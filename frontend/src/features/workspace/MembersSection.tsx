@@ -7,6 +7,7 @@ import { workspacesApi } from "~/api/workspaces";
 import { ConfirmDialog } from "~/components/common/ConfirmDialog";
 import { FormField } from "~/components/common/FormField";
 import { OptionSelect } from "~/components/common/OptionSelect";
+import { RoleBadge } from "~/components/common/RoleBadge";
 import { PageLoading } from "~/components/common/Spinner";
 import { notifyError, notifySuccess } from "~/components/common/notify";
 import { Button } from "~/components/ui/button";
@@ -152,7 +153,9 @@ export function MembersSection(props: { slug: string; canManage: boolean }) {
                       {m.username}{" "}
                       <span class="text-muted-foreground">{m.email}</span>
                     </TableCell>
-                    <TableCell>{m.role}</TableCell>
+                    <TableCell>
+                      <RoleBadge role={m.role} />
+                    </TableCell>
                     <TableCell>
                       {m.source === "oidc_group" ? "SSO group" : "Direct"}
                     </TableCell>

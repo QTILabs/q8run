@@ -5,6 +5,7 @@ import { Errored, For, Loading, Show, createSignal } from "solid-js";
 import { workspacesApi } from "~/api/workspaces";
 import { FormField } from "~/components/common/FormField";
 import { OptionSelect } from "~/components/common/OptionSelect";
+import { RoleBadge } from "~/components/common/RoleBadge";
 import { PageLoading } from "~/components/common/Spinner";
 import { notifyError } from "~/components/common/notify";
 import { Button } from "~/components/ui/button";
@@ -227,7 +228,9 @@ export function InvitesSection(props: { slug: string }) {
                       <TableCell class="break-all">
                         {invite.invited_email ?? "Anyone"}
                       </TableCell>
-                      <TableCell>{invite.role}</TableCell>
+                      <TableCell>
+                        <RoleBadge role={invite.role} />
+                      </TableCell>
                       <TableCell>
                         {invite.uses_count}/{invite.max_uses ?? "∞"}
                       </TableCell>

@@ -41,6 +41,14 @@ export function useAuthConfig() {
   }));
 }
 
+/** The signed-in user as GET /auth/me reports it, with live workspace roles. */
+export function useProfile() {
+  return useQuery(() => ({
+    queryKey: qk.profile(),
+    queryFn: () => authService.me(),
+  }));
+}
+
 export function useFlows() {
   const slug = useSlug();
   return useQuery(() => ({

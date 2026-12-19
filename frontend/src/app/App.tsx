@@ -35,6 +35,11 @@ const WorkspaceSettingsPage = lazyPage(() =>
     default: m.WorkspaceSettingsPage,
   })),
 );
+const AccountPage = lazyPage(() =>
+  import("~/features/account/AccountPage").then((m) => ({
+    default: m.AccountPage,
+  })),
+);
 const AcceptInvitePage = lazyPage(() =>
   import("~/features/workspace/AcceptInvitePage").then((m) => ({
     default: m.AcceptInvitePage,
@@ -90,6 +95,14 @@ const Router = createRouter({
       component: () => (
         <Protected>
           <WorkspaceSettingsPage />
+        </Protected>
+      ),
+    },
+    {
+      path: "/account",
+      component: () => (
+        <Protected>
+          <AccountPage />
         </Protected>
       ),
     },

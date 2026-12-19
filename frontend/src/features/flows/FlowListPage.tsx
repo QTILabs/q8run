@@ -17,7 +17,7 @@ import { ConfirmDialog } from "~/components/common/ConfirmDialog";
 import { FormField } from "~/components/common/FormField";
 import { PageLoading, Spinner } from "~/components/common/Spinner";
 import { notifyError, notifySuccess } from "~/components/common/notify";
-import { PageShell } from "~/components/layout/AppHeader";
+import { PageShell } from "~/components/layout/AppShell";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";

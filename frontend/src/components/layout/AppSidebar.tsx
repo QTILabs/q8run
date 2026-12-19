@@ -1,0 +1,113 @@
+import { KeyRound, Settings, UserRound, Workflow } from "@lucide/solid";
+import { useLocation } from "@solidjs/router";
+import { For, Show } from "solid-js";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarRail,
+} from "~/components/ui/sidebar";
+import { canEdit } from "~/lib/returnTo";
+import { useAuth } from "~/state/auth";
+import { Logo } from "./Logo";
+
+interface NavItem {
+  href: string;
+  label: string;
+  icon: typeof Workflow;
+  /** Whether a path belongs to this section. */
+  active: (path: string) => boolean;
+  show?: () => boolean;
+}
+
+/** Whether `path` is `base` or below it, so "/flow/1" keeps "Flows" lit. */
+const within = (path: string, base: string) =>
+  path === base || path.startsWith(`${base}/`);
+
+/** Left navigation. Collapses to icons; the active section is marked. */
+export function AppSidebar() {
+  const auth = useAuth();
+  const location = useLocation();
+
+  const items: NavItem[] = [
+    {
+      href: "/",
+      label: "Flows",
+      icon: Workflow,
+      active: (p) => p === "/" || within(p, "/flow"),
+    },
+    {
+      href: "/vault",
+      label: "Vault",
+      icon: KeyRound,
+      active: (p) => within(p, "/vault"),
+      show: () => canEdit(auth.activeRole()),
+    },
+    {
+      href: "/workspace/settings",
+      label: "Workspace settings",
+      icon: Settings,
+      active: (p) => within(p, "/workspace"),
+    },
+  ];
+
+  return (
+    <Sidebar collapsible="icon" aria-label="Main navigation">
+      <SidebarHeader>
+        <a href="/" aria-label="q8run home" class="px-1 py-1">
+          <Logo />
+        </a>
+      </SidebarHeader>
+      <SidebarContent>
+        <SidebarGroup>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <For each={items}>
+                {(item) => (
+                  <Show when={item.show?.() ?? true}>
+                    <SidebarMenuItem>
+                      <SidebarMenuButton
+                        as="a"
+                        href={item.href}
+                        isActive={item.active(location.pathname)}
+                        tooltip={item.label}
+                        aria-current={
+                          item.active(location.pathname) ? "page" : undefined
+                        }
+                      >
+                        <item.icon />
+                        <span>{item.label}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  </Show>
+                )}
+              </For>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+      </SidebarContent>
+      <SidebarFooter>
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              as="a"
+              href="/account"
+              isActive={within(location.pathname, "/account")}
+              tooltip="Account"
+            >
+              <UserRound />
+              <span class="truncate">{auth.user()?.username ?? "Account"}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarFooter>
+      <SidebarRail />
+    </Sidebar>
+  );
+}

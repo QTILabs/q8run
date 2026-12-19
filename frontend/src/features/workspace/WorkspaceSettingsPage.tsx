@@ -7,9 +7,11 @@ import { workspacesApi } from "~/api/workspaces";
 import { ConfirmDialog } from "~/components/common/ConfirmDialog";
 import { FormField } from "~/components/common/FormField";
 import { OptionSelect } from "~/components/common/OptionSelect";
+import { RoleBadge } from "~/components/common/RoleBadge";
 import { PageLoading } from "~/components/common/Spinner";
 import { notifyError, notifySuccess } from "~/components/common/notify";
-import { PageShell } from "~/components/layout/AppHeader";
+import { PageShell } from "~/components/layout/AppShell";
+import { PageHeader } from "~/components/layout/PageHeader";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -21,6 +23,7 @@ import {
   TableHeader,
   TableRow,
 } from "~/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { GroupMappingFormSchema } from "~/lib/formSchemas";
 import { formInput } from "~/lib/formisch";
 import { canManage } from "~/lib/returnTo";
@@ -72,7 +75,10 @@ export function WorkspaceSettingsPage() {
 
   return (
     <PageShell>
-      <h1 class="mb-6 text-lg font-semibold">Workspace settings</h1>
+      <PageHeader
+        title="Workspace settings"
+        description="Who can access this workspace, and how they get in."
+      />
       <Show
         when={auth.activeSlug()}
         fallback={
@@ -85,112 +91,160 @@ export function WorkspaceSettingsPage() {
         }
       >
         {(activeSlug) => (
-          <>
-            <MembersSection slug={activeSlug()} canManage={isManager()} />
-            <Show when={isManager()}>
-              <InvitesSection slug={activeSlug()} />
+          <Tabs defaultValue="general">
+            <TabsList aria-label="Workspace settings sections">
+              <TabsTrigger value="general">General</TabsTrigger>
+              <TabsTrigger value="members">Members</TabsTrigger>
+              <Show when={isManager()}>
+                <TabsTrigger value="invites">Invites</TabsTrigger>
+                <TabsTrigger value="groups">Group mappings</TabsTrigger>
+              </Show>
+            </TabsList>
+            <TabsContent value="general" class="pt-4">
               <section>
-                <h2 class="text-base font-medium">SSO group mappings</h2>
-                <p class="mb-4 mt-1 text-sm text-muted-foreground">
-                  Members of an identity-provider group receive the mapped role.
-                  Owners are always added manually. Changes apply at the
-                  member's next sign-in and when a mapping changes.
+                <h2 class="text-base font-medium">General</h2>
+                <dl class="mt-3 max-w-xl divide-y text-sm">
+                  <div class="grid grid-cols-3 gap-3 py-2">
+                    <dt class="text-muted-foreground">Name</dt>
+                    <dd class="col-span-2">{auth.activeWorkspace()?.name}</dd>
+                  </div>
+                  <div class="grid grid-cols-3 gap-3 py-2">
+                    <dt class="text-muted-foreground">Slug</dt>
+                    <dd class="col-span-2">
+                      <code class="text-xs">{activeSlug()}</code>
+                    </dd>
+                  </div>
+                  <div class="grid grid-cols-3 gap-3 py-2">
+                    <dt class="text-muted-foreground">Your role</dt>
+                    <dd class="col-span-2">
+                      <RoleBadge role={auth.activeRole() ?? "viewer"} />
+                    </dd>
+                  </div>
+                </dl>
+                <p class="mt-4 max-w-xl text-xs/relaxed text-muted-foreground">
+                  Renaming or deleting a workspace is not available yet.
                 </p>
-                <Form
-                  of={form}
-                  class="mb-6 flex flex-wrap items-start gap-3"
-                  onSubmit={(output) => add.mutate(output)}
-                >
-                  <Field of={form} path={["group"]}>
-                    {(field) => (
-                      <FormField
-                        label="Identity provider group"
-                        htmlFor="group-name"
-                        class="w-64"
-                        error={field.errors?.[0]}
-                      >
-                        <Input
-                          {...formInput(field)}
-                          id="group-name"
-                          value={field.input ?? ""}
-                        />
-                      </FormField>
-                    )}
-                  </Field>
-                  <Field of={form} path={["role"]}>
-                    {(field) => (
-                      <FormField label="Role" htmlFor="group-role" class="w-64">
-                        <OptionSelect
-                          id="group-role"
-                          value={field.input ?? "viewer"}
-                          options={GRANTABLE_ROLES}
-                          onChange={(next) =>
-                            field.onInput(next as GrantableRole)
-                          }
-                        />
-                      </FormField>
-                    )}
-                  </Field>
-                  <Button type="submit" class="mt-5" disabled={add.isPending}>
-                    <Plus /> Add mapping
-                  </Button>
-                </Form>
-                <Errored
-                  fallback={
-                    <p role="alert" class="text-sm text-destructive">
-                      Failed to load group mappings.
-                    </p>
-                  }
-                >
-                  <Loading fallback={<PageLoading label="Loading mappings…" />}>
-                    <Show
-                      when={mappings.data.length > 0}
-                      fallback={
-                        <p class="text-sm text-muted-foreground">
-                          No group mappings yet.
-                        </p>
-                      }
-                    >
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead>Group</TableHead>
-                            <TableHead>Role</TableHead>
-                            <TableHead>
-                              <span class="sr-only">Actions</span>
-                            </TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          <For each={mappings.data}>
-                            {(m) => (
-                              <TableRow>
-                                <TableCell class="break-all">
-                                  {m.oidc_group}
-                                </TableCell>
-                                <TableCell>{m.role}</TableCell>
-                                <TableCell class="text-right">
-                                  <Button
-                                    size="icon"
-                                    variant="ghost"
-                                    class="text-destructive"
-                                    aria-label={`Delete mapping ${m.oidc_group}`}
-                                    onClick={() => setDeleteTarget(m)}
-                                  >
-                                    <Trash2 />
-                                  </Button>
-                                </TableCell>
-                              </TableRow>
-                            )}
-                          </For>
-                        </TableBody>
-                      </Table>
-                    </Show>
-                  </Loading>
-                </Errored>
               </section>
+            </TabsContent>
+            <TabsContent value="members" class="pt-4">
+              <MembersSection slug={activeSlug()} canManage={isManager()} />
+            </TabsContent>
+            <Show when={isManager()}>
+              <TabsContent value="invites" class="pt-4">
+                <InvitesSection slug={activeSlug()} />
+              </TabsContent>
+              <TabsContent value="groups" class="pt-4">
+                <section>
+                  <h2 class="text-base font-medium">SSO group mappings</h2>
+                  <p class="mb-4 mt-1 text-sm text-muted-foreground">
+                    Members of an identity-provider group receive the mapped
+                    role. Owners are always added manually. Changes apply at the
+                    member's next sign-in and when a mapping changes.
+                  </p>
+                  <Form
+                    of={form}
+                    class="mb-6 flex flex-wrap items-start gap-3"
+                    onSubmit={(output) => add.mutate(output)}
+                  >
+                    <Field of={form} path={["group"]}>
+                      {(field) => (
+                        <FormField
+                          label="Identity provider group"
+                          htmlFor="group-name"
+                          class="w-64"
+                          error={field.errors?.[0]}
+                        >
+                          <Input
+                            {...formInput(field)}
+                            id="group-name"
+                            value={field.input ?? ""}
+                          />
+                        </FormField>
+                      )}
+                    </Field>
+                    <Field of={form} path={["role"]}>
+                      {(field) => (
+                        <FormField
+                          label="Role"
+                          htmlFor="group-role"
+                          class="w-64"
+                        >
+                          <OptionSelect
+                            id="group-role"
+                            value={field.input ?? "viewer"}
+                            options={GRANTABLE_ROLES}
+                            onChange={(next) =>
+                              field.onInput(next as GrantableRole)
+                            }
+                          />
+                        </FormField>
+                      )}
+                    </Field>
+                    <Button type="submit" class="mt-5" disabled={add.isPending}>
+                      <Plus /> Add mapping
+                    </Button>
+                  </Form>
+                  <Errored
+                    fallback={
+                      <p role="alert" class="text-sm text-destructive">
+                        Failed to load group mappings.
+                      </p>
+                    }
+                  >
+                    <Loading
+                      fallback={<PageLoading label="Loading mappings…" />}
+                    >
+                      <Show
+                        when={mappings.data.length > 0}
+                        fallback={
+                          <p class="text-sm text-muted-foreground">
+                            No group mappings yet.
+                          </p>
+                        }
+                      >
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Group</TableHead>
+                              <TableHead>Role</TableHead>
+                              <TableHead>
+                                <span class="sr-only">Actions</span>
+                              </TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            <For each={mappings.data}>
+                              {(m) => (
+                                <TableRow>
+                                  <TableCell class="break-all">
+                                    {m.oidc_group}
+                                  </TableCell>
+                                  <TableCell>
+                                    <RoleBadge role={m.role} />
+                                  </TableCell>
+                                  <TableCell class="text-right">
+                                    <Button
+                                      size="icon"
+                                      variant="ghost"
+                                      class="text-destructive"
+                                      aria-label={`Delete mapping ${m.oidc_group}`}
+                                      onClick={() => setDeleteTarget(m)}
+                                    >
+                                      <Trash2 />
+                                    </Button>
+                                  </TableCell>
+                                </TableRow>
+                              )}
+                            </For>
+                          </TableBody>
+                        </Table>
+                      </Show>
+                    </Loading>
+                  </Errored>
+                </section>
+              </TabsContent>
             </Show>
-          </>
+          </Tabs>
         )}
       </Show>
       <ConfirmDialog

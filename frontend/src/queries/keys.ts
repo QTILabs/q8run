@@ -15,6 +15,8 @@ export const qk = {
   executions: (slug: string, flowId: string) =>
     ["executions", slug, flowId] as const,
   me: () => ["auth", "me"] as const,
+  /** GET /auth/me, read fresh for the account page (`me` holds the session probe). */
+  profile: () => ["auth", "profile"] as const,
   authConfig: () => ["auth", "config"] as const,
   invitePreview: (token: string) => ["invite-preview", token] as const,
 };

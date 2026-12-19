@@ -29,6 +29,15 @@
   --cm-punctuation: #94a3b8;
 }
 
+/* Compact density tightens page padding and table rows (state/preferences). */
+:root[data-density="compact"] {
+  --page-pad: 1rem;
+}
+:root[data-density="compact"] [data-slot="table-cell"],
+:root[data-density="compact"] [data-slot="table-head"] {
+  padding-block: 0.25rem;
+}
+
 @layer base {
   html,
   body,
