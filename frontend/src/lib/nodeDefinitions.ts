@@ -240,7 +240,7 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     label: "Duckle Run",
     category: "process",
     icon: "Plug",
-    description: "Run an existing pipeline through Duckle's HTTP API",
+    description: "Run an existing pipeline through Duckle (REST or MCP)",
     inputs: [{ id: "input", name: "Input", type: "any" }],
     outputs: [
       { id: "output", name: "Output", type: "any" },
@@ -252,6 +252,7 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
       file: "",
       params: {},
       timeoutMs: 30_000,
+      transport: "http",
     },
   },
 
