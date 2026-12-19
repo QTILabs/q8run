@@ -28,7 +28,7 @@ config:
 
 oidc:
   enabled: false
-  issuer: ""
+  issuerUrl: ""
   autoProvision: true # false: only existing/linked identities or valid invite links may sign in
   clientId: "" # client secret comes from existingSecret (Z8_OIDC_CLIENT_SECRET)
   only: false # disable local password login/registration (no break-glass; unset to recover)
