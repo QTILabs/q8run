@@ -692,13 +692,13 @@ async fn start_oidc(
             &authorization.pkce_verifier,
             link_user_id,
             &return_to,
-            chrono::Utc::now() + chrono::Duration::minutes(5),
+            chrono::Utc::now() + chrono::Duration::minutes(10),
         )
         .await?;
 
     let secure = if cookie_secure() { "; Secure" } else { "" };
     let cookie = HeaderValue::from_str(&format!(
-        "{}=1; HttpOnly; SameSite=Lax; Path=/auth/oidc/callback; Max-Age=300{secure}",
+        "{}=1; HttpOnly; SameSite=Lax; Path=/auth/oidc/callback; Max-Age=600{secure}",
         oidc_state_cookie_name(&state_hash)
     ))
     .map_err(|_| ApiError::internal("Could not create OIDC state cookie"))?;
