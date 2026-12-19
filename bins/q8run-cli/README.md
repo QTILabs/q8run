@@ -21,8 +21,8 @@ cargo build --release --bin q8run
 ### With Docker
 
 ```bash
-docker pull ghcr.io/q8run/q8run-api:latest
-docker run -p 7700:7700 ghcr.io/q8run/q8run-api:latest
+docker pull ghcr.io/qtilabs/q8run-api:latest
+docker run -p 7700:7700 ghcr.io/qtilabs/q8run-api:latest
 ```
 
 ## Commands
