@@ -220,6 +220,12 @@ describe("connections and node deletion", () => {
     });
   });
 
+  it("finds the first output with nothing connected", () => {
+    const { editor, a, b } = chain();
+    expect(editor.firstFreeOutput(a)).toBeNull();
+    expect(editor.firstFreeOutput(b)).toBe("out");
+  });
+
   it("duplicates nodes with the connections between them", () => {
     const { editor } = chain();
     const ids = editor.nodes.map((n) => n.id);

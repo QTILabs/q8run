@@ -5,11 +5,9 @@ import {
   Play,
   Plus,
   Redo2,
-  Rocket,
   Save,
   Square,
   Undo2,
-  Workflow,
 } from "@lucide/solid";
 import { useParams } from "@solidjs/router";
 import { useQueryClient } from "@tanstack/solid-query";
@@ -32,6 +30,8 @@ import {
   EmptyTitle,
 } from "~/components/ui/empty";
 import { Input } from "~/components/ui/input";
+import { Switch } from "~/components/ui/switch";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import {
   type NodeDefinition,
   findNodeDefinitionIn,
@@ -42,6 +42,7 @@ import { qk } from "~/queries/keys";
 import { useAuth } from "~/state/auth";
 import { useEditor } from "~/state/editor";
 import { hasPendingFlowJob, useEngine } from "~/state/engine";
+import { logPanel } from "~/state/logPanel";
 import { useRunControls } from "~/state/runControls";
 import { type CanvasApi, FlowCanvas } from "./canvas/FlowCanvas";
 import { deleteSelection } from "./canvas/deleteActions";
@@ -80,7 +81,8 @@ export function EditorPage() {
 
   const editable = () => canEdit(auth.activeRole());
   const [canvas, setCanvas] = createSignal<CanvasApi | null>(null);
-  const [paletteOpen, setPaletteOpen] = createSignal(true);
+  // Canvas first: the left palette is opt-in; the node creator panel is the main way to add.
+  const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [pickerOpen, setPickerOpen] = createSignal(false);
   const [renaming, setRenaming] = createSignal(false);
   // One-time hint that nodes open with a double-click; gone after 8 s or on first open.
@@ -209,6 +211,12 @@ export function EditorPage() {
 
   /** Adds a node at the middle of the visible canvas (palette click, Ctrl+K). */
   const addAtCenter = (def: NodeDefinition) => {
+    // With a node selected, the new one goes to its right and is wired in.
+    const selected = editor.meta.selectedNodeId;
+    if (selected) {
+      const free = editor.firstFreeOutput(selected);
+      if (free && editor.addNodeAfter(selected, free, def)) return;
+    }
     const api = canvas();
     const rect = canvasArea?.getBoundingClientRect();
     const origin =
@@ -331,7 +339,7 @@ export function EditorPage() {
 
   return (
     <div class="flex h-screen flex-col bg-background">
-      <header class="flex h-12 shrink-0 items-center gap-2 border-b bg-card px-3">
+      <header class="relative flex h-12 shrink-0 items-center gap-2 border-b bg-card px-3">
         <a
           href="/"
           class="inline-flex size-7 items-center justify-center rounded-md hover:bg-muted"
@@ -380,13 +388,44 @@ export function EditorPage() {
               }}
             />
           </Show>
-          <Show when={editor.meta.dirty}>
-            <span class="text-xs text-muted-foreground">(unsaved)</span>
+          <Show when={editable()}>
+            <span class="text-xs text-muted-foreground" aria-live="polite">
+              {editor.meta.saving
+                ? "Saving…"
+                : editor.meta.dirty
+                  ? "Unsaved"
+                  : "Saved"}
+            </span>
           </Show>
           <Show when={!editable()}>
             <Badge variant="outline">View only</Badge>
           </Show>
         </div>
+
+        <ToggleGroup
+          aria-label="Editor view"
+          variant="outline"
+          size="sm"
+          class="absolute left-1/2 -translate-x-1/2"
+          value={[
+            logPanel.expanded() && logPanel.tab() === "history"
+              ? "executions"
+              : "editor",
+          ]}
+          deselectable={false}
+          onValueChange={(v: string[]) => {
+            if (v[0] === "executions") {
+              logPanel.setTab("history");
+              logPanel.setExpanded(true);
+            } else {
+              logPanel.setTab("live");
+              logPanel.setExpanded(false);
+            }
+          }}
+        >
+          <ToggleGroupItem value="editor">Editor</ToggleGroupItem>
+          <ToggleGroupItem value="executions">Executions</ToggleGroupItem>
+        </ToggleGroup>
 
         <div class="flex-1" />
 
@@ -429,10 +468,21 @@ export function EditorPage() {
               : "Live updates offline"
           }
         />
-        <Show when={editor.meta.deployed}>
-          <Badge variant="secondary" class="gap-1">
-            <Rocket class="size-3" /> Deployed
-          </Badge>
+        <Show when={editable()}>
+          <div class="flex items-center gap-2 text-sm">
+            <span class="text-muted-foreground" aria-hidden="true">
+              Active
+            </span>
+            <Switch
+              aria-label="Active"
+              checked={editor.meta.deployed}
+              disabled={!flowId() || start.isPending || stop.isPending}
+              onCheckedChange={(on: boolean) => {
+                if (on) void run();
+                else if (flowId()) stop.mutate(flowId() as string);
+              }}
+            />
+          </div>
         </Show>
 
         <Show when={editable()}>
@@ -483,30 +533,6 @@ export function EditorPage() {
           </div>
         </Show>
         <ThemeToggle />
-        <Show when={editable()}>
-          <Show
-            when={running()}
-            fallback={
-              <Button
-                type="button"
-                onClick={() => void run()}
-                disabled={!flowId() || start.isPending || editor.meta.saving}
-                title="Save, deploy and start this flow"
-              >
-                <Play /> Run
-              </Button>
-            }
-          >
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={() => flowId() && stop.mutate(flowId() as string)}
-              disabled={stop.isPending}
-            >
-              <Square /> Stop
-            </Button>
-          </Show>
-        </Show>
       </header>
 
       <div class="flex min-h-0 flex-1">
@@ -548,7 +574,7 @@ export function EditorPage() {
                 fallback={<PageLoading label="Loading flow…" />}
               >
                 <Show when={hintOpen()}>
-                  <output class="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full border bg-popover px-3 py-1.5 text-xs text-popover-foreground shadow-md">
+                  <output class="pointer-events-none absolute bottom-20 left-1/2 z-10 -translate-x-1/2 rounded-full border bg-popover px-3 py-1.5 text-xs text-popover-foreground shadow-md">
                     Double-click a node to configure it
                   </output>
                 </Show>
@@ -557,39 +583,60 @@ export function EditorPage() {
                   onAddNode={() => setPickerOpen(true)}
                   onDropNode={dropNode}
                 />
+                <Show when={editable() && editor.nodes.length > 0}>
+                  <div class="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center">
+                    <Show
+                      when={running()}
+                      fallback={
+                        <Button
+                          type="button"
+                          size="lg"
+                          class="pointer-events-auto shadow-md"
+                          onClick={() => void run()}
+                          disabled={
+                            !flowId() || start.isPending || editor.meta.saving
+                          }
+                          title="Save, deploy and start this flow"
+                        >
+                          <Play /> Test workflow
+                        </Button>
+                      }
+                    >
+                      <Button
+                        type="button"
+                        size="lg"
+                        variant="destructive"
+                        class="pointer-events-auto shadow-md"
+                        onClick={() =>
+                          flowId() && stop.mutate(flowId() as string)
+                        }
+                        disabled={stop.isPending}
+                      >
+                        <Square /> Stop
+                      </Button>
+                    </Show>
+                  </div>
+                </Show>
                 <Show when={editor.nodes.length === 0}>
                   <div class="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-                    <Empty class="pointer-events-auto max-w-md flex-none border bg-card/90">
-                      <EmptyHeader>
-                        <EmptyMedia variant="icon">
-                          <Workflow />
-                        </EmptyMedia>
-                        <EmptyTitle>
-                          {editable()
-                            ? "Add a trigger to start"
-                            : "This flow is empty"}
-                        </EmptyTitle>
-                        <EmptyDescription>
-                          {editable()
-                            ? "Every flow begins with a trigger such as a webhook, a timer or an HTTP endpoint. Pick one, then chain nodes after it."
-                            : "Nothing has been built here yet."}
-                        </EmptyDescription>
-                      </EmptyHeader>
-                      <Show when={editable()}>
-                        <EmptyContent>
-                          <Button
-                            type="button"
-                            onClick={() => setPickerOpen(true)}
-                          >
-                            <Plus /> Add first node
-                          </Button>
-                          <p class="text-[10px] text-muted-foreground">
-                            Tip: press Ctrl/⌘ K any time, or drag nodes from the
-                            palette.
-                          </p>
-                        </EmptyContent>
-                      </Show>
-                    </Empty>
+                    <Show
+                      when={editable()}
+                      fallback={
+                        <p class="text-sm text-muted-foreground">
+                          This flow is empty.
+                        </p>
+                      }
+                    >
+                      <button
+                        type="button"
+                        class="pointer-events-auto flex h-32 w-52 flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border bg-card/60 text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                        onClick={() => setPickerOpen(true)}
+                      >
+                        <Plus class="size-6" />
+                        <span class="text-sm font-medium">Add first step</span>
+                        <span class="text-xs">or press Ctrl/⌘ K</span>
+                      </button>
+                    </Show>
                   </div>
                 </Show>
               </Show>

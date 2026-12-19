@@ -28,6 +28,7 @@ import {
   type NodeInfo,
   useEngine,
 } from "~/state/engine";
+import { logPanel } from "~/state/logPanel";
 
 type ResolveFn = (id: string) => NodeInfo | undefined;
 
@@ -286,8 +287,7 @@ const MAX_HEIGHT = 600;
 export function ExecutionLog() {
   const { engine } = useEngine();
   const editor = useEditor();
-  const [expanded, setExpanded] = createSignal(true);
-  const [tab, setTab] = createSignal<"live" | "history">("live");
+  const { expanded, setExpanded, tab, setTab } = logPanel;
   const [height, setHeight] = createSignal(DEFAULT_HEIGHT);
   let scroller: HTMLDivElement | undefined;
 

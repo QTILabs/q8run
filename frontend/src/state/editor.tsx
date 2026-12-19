@@ -469,6 +469,16 @@ export function createEditorState(deps: EditorDeps) {
       m.insertOn = null;
     });
 
+  /** First output of a node that has nothing connected yet, or null. */
+  const firstFreeOutput = (nodeId: string): string | null => {
+    const node = nodes.find((n) => n.id === nodeId);
+    const data = node?.data as Partial<Q8NodeData> | undefined;
+    const outputs = Array.isArray(data?.outputs) ? data.outputs : [];
+    const used = connectedOutputs();
+    const free = outputs.find((o) => !used.has(`${nodeId}:${o.id}`));
+    return free ? free.id : null;
+  };
+
   const requestAddAfter = (nodeId: string, handle: string) =>
     setMeta((m) => {
       m.addAfter = { nodeId, handle };
@@ -751,6 +761,7 @@ export function createEditorState(deps: EditorDeps) {
     addNode,
     addNodeAfter,
     duplicateNodes,
+    firstFreeOutput,
     insertNodeOnEdge,
     reconnectEdge,
     requestInsertOn,
