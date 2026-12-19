@@ -194,7 +194,7 @@ export function VaultCredentialField({
                   <button
                     type="button"
                     onClick={() => setShowNewForm(true)}
-                    className="w-full px-3 py-1.5 text-left text-xs text-z8-400 hover:bg-slate-700
+                    className="w-full px-3 py-1.5 text-left text-xs text-q8-400 hover:bg-slate-700
                       flex items-center gap-2 transition-colors"
                   >
                     <Plus size={10} />
@@ -209,7 +209,7 @@ export function VaultCredentialField({
                       aria-label={`${ariaLabel ?? "Credential"} key name`}
                       placeholder="Key name (e.g. openai-api-key)"
                       className="w-full bg-slate-900 border border-slate-600 rounded px-2 py-1
-                        text-[11px] text-slate-200 font-mono focus:outline-none focus:border-z8-500"
+                        text-[11px] text-slate-200 font-mono focus:outline-none focus:border-q8-500"
                     />
                     <div className="flex gap-1">
                       <input
@@ -219,7 +219,7 @@ export function VaultCredentialField({
                         aria-label={`${ariaLabel ?? "Credential"} value`}
                         placeholder="Secret value"
                         className="flex-1 bg-slate-900 border border-slate-600 rounded px-2 py-1
-                          text-[11px] text-slate-200 font-mono focus:outline-none focus:border-z8-500"
+                          text-[11px] text-slate-200 font-mono focus:outline-none focus:border-q8-500"
                       />
                       <button
                         type="button"
@@ -239,7 +239,7 @@ export function VaultCredentialField({
                         disabled={
                           saving || !newKeyName.trim() || !newKeyValue.trim()
                         }
-                        className="flex-1 px-2 py-1 bg-z8-600 hover:bg-z8-500 text-white text-[10px]
+                        className="flex-1 px-2 py-1 bg-q8-600 hover:bg-q8-500 text-white text-[10px]
                           font-medium rounded transition-colors disabled:opacity-40 flex items-center justify-center gap-1"
                       >
                         {saving ? (

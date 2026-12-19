@@ -11,7 +11,7 @@ import {
 } from "@/lib/scriptValidation";
 import { useFlowStore } from "@/stores/flowStore";
 import { useUIStore } from "@/stores/uiStore";
-import type { NodeStatus, Z8NodeData } from "@/types/flow";
+import type { NodeStatus, Q8NodeData } from "@/types/flow";
 import { CATEGORY_COLORS, PORT_COLORS } from "@/types/flow";
 import {
   AlertCircle,
@@ -87,9 +87,9 @@ const HTTP_STATUS_CODES = [
 ];
 
 const selectClass = `w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5
-  text-xs text-slate-200 focus:outline-none focus:border-z8-500 transition-colors`;
+  text-xs text-slate-200 focus:outline-none focus:border-q8-500 transition-colors`;
 const inputClass = `w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5
-  text-xs text-slate-200 font-mono focus:outline-none focus:border-z8-500 transition-colors`;
+  text-xs text-slate-200 font-mono focus:outline-none focus:border-q8-500 transition-colors`;
 
 /** Render a field based on a registry descriptor */
 function renderRegistryField(
@@ -214,7 +214,7 @@ function renderRegistryField(
             type="checkbox"
             checked={Boolean(value)}
             onChange={(e) => onChange(e.target.checked)}
-            className="rounded border-slate-600 bg-slate-800 text-z8-500 focus:ring-z8-500"
+            className="rounded border-slate-600 bg-slate-800 text-q8-500 focus:ring-q8-500"
           />
           {desc.checkboxLabel && (
             <span className="text-xs text-slate-300">{desc.checkboxLabel}</span>
@@ -1523,9 +1523,9 @@ function SmartConfigField({
       <input
         name={fieldKey}
         type="text"
-        value={String(value ?? "z8run/default")}
+        value={String(value ?? "q8run/default")}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="z8run/default"
+        placeholder="q8run/default"
         className={inputClass}
       />
     );
@@ -2411,7 +2411,7 @@ function SmartConfigField({
         <button
           type="button"
           onClick={addMapping}
-          className="flex items-center gap-1 text-[10px] text-z8-400 hover:text-z8-300
+          className="flex items-center gap-1 text-[10px] text-q8-400 hover:text-q8-300
             transition-colors mt-1"
         >
           <Plus size={12} />
@@ -2429,7 +2429,7 @@ function SmartConfigField({
           type="checkbox"
           checked={Boolean(value)}
           onChange={(e) => onChange(e.target.checked)}
-          className="rounded border-slate-600 bg-slate-800 text-z8-500 focus:ring-z8-500"
+          className="rounded border-slate-600 bg-slate-800 text-q8-500 focus:ring-q8-500"
         />
         <span className="text-xs text-slate-300">
           Include all original fields (merge mode)
@@ -2481,7 +2481,7 @@ function SmartConfigField({
           type="checkbox"
           checked={Boolean(value)}
           onChange={(e) => onChange(e.target.checked)}
-          className="rounded border-slate-600 bg-slate-800 text-z8-500 focus:ring-z8-500"
+          className="rounded border-slate-600 bg-slate-800 text-q8-500 focus:ring-q8-500"
         />
         <span className="text-xs text-slate-300">
           Auto-detect sensitive patterns in all values
@@ -2517,7 +2517,7 @@ function SmartConfigField({
               type="checkbox"
               checked={current.includes(p.id)}
               onChange={() => toggle(p.id)}
-              className="rounded border-slate-600 bg-slate-800 text-z8-500 focus:ring-z8-500"
+              className="rounded border-slate-600 bg-slate-800 text-q8-500 focus:ring-q8-500"
             />
             <span className="text-xs text-slate-300">{p.label}</span>
           </label>
@@ -2719,7 +2719,7 @@ function SwitchRulesEditor({
               value={rule.type}
               onChange={(e) => updateRule(i, "type", e.target.value)}
               className="flex-1 bg-slate-800 border border-slate-700 rounded px-2 py-1
-                text-[11px] text-slate-200 focus:outline-none focus:border-z8-500"
+                text-[11px] text-slate-200 focus:outline-none focus:border-q8-500"
             >
               {SWITCH_OPERATORS.map((op) => (
                 <option key={op.value} value={op.value}>
@@ -2743,7 +2743,7 @@ function SwitchRulesEditor({
                 onChange={(e) => updateRule(i, "value", e.target.value)}
                 placeholder="value"
                 className="flex-1 bg-slate-800 border border-slate-700 rounded px-2 py-1
-                  text-[11px] text-slate-200 font-mono focus:outline-none focus:border-z8-500"
+                  text-[11px] text-slate-200 font-mono focus:outline-none focus:border-q8-500"
               />
             )}
             <span className="text-[10px] text-slate-600 shrink-0">→</span>
@@ -2751,7 +2751,7 @@ function SwitchRulesEditor({
               value={rule.port}
               onChange={(e) => updateRule(i, "port", e.target.value)}
               className="w-24 bg-slate-800 border border-slate-700 rounded px-2 py-1
-                text-[11px] text-slate-200 focus:outline-none focus:border-z8-500"
+                text-[11px] text-slate-200 focus:outline-none focus:border-q8-500"
             >
               {outputs
                 .filter((o) => o.id !== "default")
@@ -2769,7 +2769,7 @@ function SwitchRulesEditor({
               onChange={(e) => updateRule(i, "transform", e.target.value)}
               placeholder='Transform: {"amount":".amount * 2"}'
               className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1
-                text-[10px] text-slate-200 font-mono focus:outline-none focus:border-z8-500
+                text-[10px] text-slate-200 font-mono focus:outline-none focus:border-q8-500
                 placeholder:text-slate-600"
             />
           </div>
@@ -2778,7 +2778,7 @@ function SwitchRulesEditor({
       <button
         type="button"
         onClick={addRule}
-        className="flex items-center gap-1.5 text-[11px] text-slate-500 hover:text-z8-400
+        className="flex items-center gap-1.5 text-[11px] text-slate-500 hover:text-q8-400
           px-2 py-1 hover:bg-slate-800 rounded transition-colors w-full"
       >
         <Plus size={12} />
@@ -2800,7 +2800,7 @@ export function ConfigPanel() {
   const node = nodes.find((n) => n.id === selectedNodeId);
   if (!node) return null;
 
-  const data = node.data as unknown as Z8NodeData;
+  const data = node.data as unknown as Q8NodeData;
   const color = CATEGORY_COLORS[data.category] ?? "#6366f1";
   const config = data.config ?? {};
   const inputs = data.inputs ?? [];
@@ -2812,13 +2812,13 @@ export function ConfigPanel() {
   const handleConfigChange = (key: string, value: unknown) => {
     updateNodeData(selectedNodeId, {
       config: { ...config, [key]: value },
-    } as Partial<Z8NodeData>);
+    } as Partial<Q8NodeData>);
   };
 
   const handleBatchConfigChange = (updates: Record<string, unknown>) => {
     updateNodeData(selectedNodeId, {
       config: { ...config, ...updates },
-    } as Partial<Z8NodeData>);
+    } as Partial<Q8NodeData>);
   };
 
   return (
@@ -2886,10 +2886,10 @@ export function ConfigPanel() {
             onChange={(e) =>
               updateNodeData(selectedNodeId, {
                 label: e.target.value,
-              } as Partial<Z8NodeData>)
+              } as Partial<Q8NodeData>)
             }
             className="w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5
-              text-xs text-slate-200 focus:outline-none focus:border-z8-500 transition-colors"
+              text-xs text-slate-200 focus:outline-none focus:border-q8-500 transition-colors"
           />
         </div>
 
@@ -2995,7 +2995,7 @@ export function ConfigPanel() {
                         }
                         rows={key === "code" ? 6 : 3}
                         className="w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5
-                        text-xs text-slate-200 font-mono focus:outline-none focus:border-z8-500
+                        text-xs text-slate-200 font-mono focus:outline-none focus:border-q8-500
                         transition-colors resize-y"
                         spellCheck={false}
                       />
@@ -3008,7 +3008,7 @@ export function ConfigPanel() {
                           handleConfigChange(key, Number(e.target.value))
                         }
                         className="w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5
-                        text-xs text-slate-200 focus:outline-none focus:border-z8-500 transition-colors"
+                        text-xs text-slate-200 focus:outline-none focus:border-q8-500 transition-colors"
                       />
                     ) : typeof value === "boolean" ? (
                       <div className="flex items-center gap-2">
@@ -3017,7 +3017,7 @@ export function ConfigPanel() {
                           onClick={() => handleConfigChange(key, !value)}
                           className={`
                           w-9 h-5 rounded-full transition-colors relative shrink-0
-                          ${value ? "bg-z8-600" : "bg-slate-700"}
+                          ${value ? "bg-q8-600" : "bg-slate-700"}
                         `}
                         >
                           <div
@@ -3044,7 +3044,7 @@ export function ConfigPanel() {
                         }}
                         rows={4}
                         className="w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5
-                        text-xs text-slate-200 font-mono focus:outline-none focus:border-z8-500
+                        text-xs text-slate-200 font-mono focus:outline-none focus:border-q8-500
                         transition-colors resize-y"
                         spellCheck={false}
                       />
@@ -3057,7 +3057,7 @@ export function ConfigPanel() {
                           handleConfigChange(key, e.target.value)
                         }
                         className="w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5
-                        text-xs text-slate-200 font-mono focus:outline-none focus:border-z8-500
+                        text-xs text-slate-200 font-mono focus:outline-none focus:border-q8-500
                         transition-colors"
                       />
                     )}
@@ -3067,15 +3067,15 @@ export function ConfigPanel() {
                         <div className="mt-1.5 text-[9px] leading-relaxed text-slate-500">
                           Send{" "}
                           <span className="font-mono text-slate-400">
-                            X-Z8-Timestamp
+                            X-Q8-Timestamp
                           </span>
                           ,{" "}
                           <span className="font-mono text-slate-400">
-                            X-Z8-Nonce
+                            X-Q8-Nonce
                           </span>
                           , and{" "}
                           <span className="font-mono text-slate-400">
-                            X-Z8-Signature
+                            X-Q8-Signature
                           </span>
                           . Sign{" "}
                           <span className="font-mono text-slate-400">

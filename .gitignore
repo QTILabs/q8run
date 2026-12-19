@@ -14,7 +14,7 @@
 .DS_Store
 Thumbs.db
 
-# z8run data
+# q8run data
 /data/
 *.db
 *.db-journal

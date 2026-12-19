@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # ============================================================
-# z8run – Setup script for Ubuntu 24.04 Droplet
+# q8run – Setup script for Ubuntu 24.04 Droplet
 # Run as root: bash setup-droplet.sh
 # ============================================================
 set -euo pipefail
 
 echo "══════════════════════════════════════════════════"
-echo "  z8run Droplet Setup"
+echo "  q8run Droplet Setup"
 echo "══════════════════════════════════════════════════"
 
 # ── 1. System update ─────────────────────────────────────
@@ -50,18 +50,18 @@ else
     echo "  ✓ PostgreSQL already installed"
 fi
 
-# ── 5. Configure PostgreSQL for z8run ────────────────────
+# ── 5. Configure PostgreSQL for q8run ────────────────────
 echo "[5/6] Configuring PostgreSQL..."
 
 # Prompt for password
-read -sp "  Enter password for z8run DB user: " DB_PASS
+read -sp "  Enter password for q8run DB user: " DB_PASS
 echo
 
 # Create user and database
-sudo -u postgres psql -tc "SELECT 1 FROM pg_roles WHERE rolname='z8run'" | grep -q 1 || \
-    sudo -u postgres psql -c "CREATE USER z8run WITH PASSWORD '${DB_PASS}';"
-sudo -u postgres psql -tc "SELECT 1 FROM pg_catalog.pg_database WHERE datname='z8run'" | grep -q 1 || \
-    sudo -u postgres psql -c "CREATE DATABASE z8run OWNER z8run;"
+sudo -u postgres psql -tc "SELECT 1 FROM pg_roles WHERE rolname='q8run'" | grep -q 1 || \
+    sudo -u postgres psql -c "CREATE USER q8run WITH PASSWORD '${DB_PASS}';"
+sudo -u postgres psql -tc "SELECT 1 FROM pg_catalog.pg_database WHERE datname='q8run'" | grep -q 1 || \
+    sudo -u postgres psql -c "CREATE DATABASE q8run OWNER q8run;"
 
 # Allow Docker containers to connect via host.docker.internal
 PG_HBA=$(sudo -u postgres psql -tc "SHOW hba_file;" | xargs)
@@ -69,16 +69,16 @@ PG_CONF=$(sudo -u postgres psql -tc "SHOW config_file;" | xargs)
 
 # Listen on Docker bridge + localhost
 if ! grep -q "172.17.0.0/16" "$PG_HBA" 2>/dev/null; then
-    echo "# z8run Docker access" >> "$PG_HBA"
-    echo "host    z8run    z8run    172.17.0.0/16    scram-sha-256" >> "$PG_HBA"
-    echo "host    z8run    z8run    172.18.0.0/16    scram-sha-256" >> "$PG_HBA"
+    echo "# q8run Docker access" >> "$PG_HBA"
+    echo "host    q8run    q8run    172.17.0.0/16    scram-sha-256" >> "$PG_HBA"
+    echo "host    q8run    q8run    172.18.0.0/16    scram-sha-256" >> "$PG_HBA"
 fi
 
 # Make Postgres listen on all interfaces (needed for Docker)
 sed -i "s/^#listen_addresses.*/listen_addresses = 'localhost,172.17.0.1'/" "$PG_CONF"
 
 systemctl restart postgresql
-echo "  ✓ PostgreSQL configured (user: z8run, db: z8run)"
+echo "  ✓ PostgreSQL configured (user: q8run, db: q8run)"
 
 # ── 6. Firewall ──────────────────────────────────────────
 echo "[6/6] Configuring firewall..."
@@ -97,14 +97,14 @@ echo "  ✓ Setup complete!"
 echo ""
 echo "  Next steps:"
 echo "    1. Clone your repo:"
-echo "       git clone https://github.com/tu-usuario/z8run.git"
-echo "       cd z8run"
+echo "       git clone https://github.com/tu-usuario/q8run.git"
+echo "       cd q8run"
 echo ""
 echo "    2. Create .env file:"
 echo "       cp .env.example .env"
 echo "       # Edit .env - set POSTGRES_PASSWORD=${DB_PASS}"
-echo "       #              set Z8_VAULT_SECRET=<random-string>"
-echo "       #              set Z8_PUBLIC_PORT=80"
+echo "       #              set Q8_VAULT_SECRET=<random-string>"
+echo "       #              set Q8_PUBLIC_PORT=80"
 echo ""
 echo "    3. Deploy:"
 echo "       docker compose up -d --build"

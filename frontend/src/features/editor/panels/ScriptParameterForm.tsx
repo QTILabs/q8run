@@ -14,7 +14,7 @@ const EMPTY_SCHEMA = {
 };
 const JSON_LANGUAGES = ["json"] as const;
 const inputClass = `w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5
-  text-xs text-slate-200 font-mono focus:outline-none focus:border-z8-500 transition-colors`;
+  text-xs text-slate-200 font-mono focus:outline-none focus:border-q8-500 transition-colors`;
 
 type ScriptParameterFormProps = {
   schema: unknown;

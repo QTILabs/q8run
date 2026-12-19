@@ -137,7 +137,7 @@ export function MembersSection({
           <button
             type="submit"
             disabled={saving || !email.trim()}
-            className="flex items-center gap-2 px-3 py-2 bg-z8-600 hover:bg-z8-500 disabled:opacity-50 text-white text-sm rounded-lg"
+            className="flex items-center gap-2 px-3 py-2 bg-q8-600 hover:bg-q8-500 disabled:opacity-50 text-white text-sm rounded-lg"
           >
             <Plus size={14} aria-hidden="true" /> Add
           </button>

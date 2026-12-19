@@ -71,7 +71,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Test CLI
-        run: cargo test -p z8run-cli
+        run: cargo test -p q8run-cli
 
   # Storage and the webhook/deploy path against a real PostgreSQL (R-05):
   # the other jobs only exercise SQLite.
@@ -83,20 +83,20 @@ jobs:
       postgres:
         image: postgres:17
         env:
-          POSTGRES_USER: z8run
-          POSTGRES_PASSWORD: z8run
-          POSTGRES_DB: z8run_test
+          POSTGRES_USER: q8run
+          POSTGRES_PASSWORD: q8run
+          POSTGRES_DB: q8run_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U z8run"
+          --health-cmd "pg_isready -U q8run"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
 
     env:
       # Disposable database; the tests wipe it (its name must contain "test").
-      Z8_TEST_POSTGRES_URL: postgres://z8run_app:z8run_app@localhost:5432/z8run_test
+      Q8_TEST_POSTGRES_URL: postgres://q8run_app:q8run_app@localhost:5432/q8run_test
 
     steps:
       - uses: actions/checkout@v7
@@ -109,18 +109,18 @@ jobs:
 
       - name: Create non-superuser test role (RLS does not apply to superusers)
         env:
-          PGPASSWORD: z8run
+          PGPASSWORD: q8run
         run: >
-          psql -h localhost -U z8run -d z8run_test -v ON_ERROR_STOP=1
-          -c "CREATE ROLE z8run_app LOGIN PASSWORD 'z8run_app' NOSUPERUSER NOBYPASSRLS"
-          -c "ALTER DATABASE z8run_test OWNER TO z8run_app"
-          -c "ALTER SCHEMA public OWNER TO z8run_app"
+          psql -h localhost -U q8run -d q8run_test -v ON_ERROR_STOP=1
+          -c "CREATE ROLE q8run_app LOGIN PASSWORD 'q8run_app' NOSUPERUSER NOBYPASSRLS"
+          -c "ALTER DATABASE q8run_test OWNER TO q8run_app"
+          -c "ALTER SCHEMA public OWNER TO q8run_app"
 
       - name: Storage tests
-        run: cargo test -p z8run-storage --test postgres
+        run: cargo test -p q8run-storage --test postgres
 
       - name: Webhook, deploy and replica integration tests
-        run: cargo test -p z8run-api --test hook_security --test blueprint_pipeline --test replica_safety
+        run: cargo test -p q8run-api --test hook_security --test blueprint_pipeline --test replica_safety
 
   # Known vulnerabilities in dependencies (RustSec and npm). Reviewed
   # exceptions live in .cargo/audit.toml with their reasons.
@@ -192,16 +192,16 @@ jobs:
           version: v3.16.2
 
       - name: Lint
-        run: helm lint deploy/helm/z8run --set existingSecret=ci
+        run: helm lint deploy/helm/q8run --set existingSecret=ci
 
       - name: Render
         run: >
-          helm template z8run deploy/helm/z8run
+          helm template q8run deploy/helm/q8run
           --set existingSecret=ci
-          --set ingress.enabled=true --set ingress.host=z8run.example.com
-          > /tmp/z8run.yaml
+          --set ingress.enabled=true --set ingress.host=q8run.example.com
+          > /tmp/q8run.yaml
 
       - name: Validate (kubeconform)
         run: |
           curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz
-          ./kubeconform -strict -summary /tmp/z8run.yaml
+          ./kubeconform -strict -summary /tmp/q8run.yaml

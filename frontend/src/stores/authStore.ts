@@ -45,7 +45,7 @@ export const selectActiveRole = (
   s: Pick<AuthState, "workspaces" | "activeWorkspaceSlug">,
 ) => selectActiveWorkspace(s)?.role ?? null;
 
-const STORED_SLUG_KEY = "z8.activeWorkspace";
+const STORED_SLUG_KEY = "q8.activeWorkspace";
 
 /** Per-tab memory of the chosen workspace, so a reload stays in it. */
 function storedSlug(): string | null {

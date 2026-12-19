@@ -8,7 +8,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 const inputClass = `w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5
-  text-xs text-slate-200 font-mono focus:outline-none focus:border-z8-500 transition-colors`;
+  text-xs text-slate-200 font-mono focus:outline-none focus:border-q8-500 transition-colors`;
 
 type ScriptSecretEnvFormProps = {
   value: unknown;
@@ -165,7 +165,7 @@ export function ScriptSecretEnvForm({
                 aria-label={`Remove ${envName}`}
                 className="min-h-8 min-w-8 flex items-center justify-center rounded-md
                   text-slate-500 hover:bg-slate-800 hover:text-red-300 focus-visible:outline-none
-                  focus-visible:ring-2 focus-visible:ring-z8-500"
+                  focus-visible:ring-2 focus-visible:ring-q8-500"
               >
                 <Trash2 size={13} aria-hidden="true" />
               </button>
@@ -206,7 +206,7 @@ export function ScriptSecretEnvForm({
         className="min-h-9 w-full flex items-center justify-center gap-1.5 rounded-md
           border border-dashed border-slate-700 text-[11px] text-slate-400 hover:border-slate-600
           hover:bg-slate-800/60 hover:text-slate-200 focus-visible:outline-none
-          focus-visible:ring-2 focus-visible:ring-z8-500 disabled:cursor-not-allowed disabled:opacity-50"
+          focus-visible:ring-2 focus-visible:ring-q8-500 disabled:cursor-not-allowed disabled:opacity-50"
       >
         <Plus size={13} aria-hidden="true" />
         Add secret

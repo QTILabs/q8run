@@ -40,7 +40,7 @@ export function WorkspaceSelector() {
             if (location.pathname.startsWith("/flow/")) navigate("/");
           }}
           className="appearance-none bg-slate-800 border border-slate-700 rounded-md px-2 pr-7 py-1 text-xs
-            text-slate-200 focus:outline-none focus:border-z8-500"
+            text-slate-200 focus:outline-none focus:border-q8-500"
         >
           {!workspaces.some((w) => w.slug === activeSlug) && (
             <option value="" disabled>

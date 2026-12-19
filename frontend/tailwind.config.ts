@@ -7,7 +7,7 @@ export default {
     extend: {
       colors: {
         canvas: "#0B1120",
-        z8: {
+        q8: {
           50: "#EEF2FF",
           100: "#E0E7FF",
           200: "#C7D2FE",

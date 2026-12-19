@@ -1,6 +1,6 @@
-# Contributing to z8run
+# Contributing to q8run
 
-Thank you for your interest in contributing to z8run! This document explains how to get involved, whether you want to fix a bug, add a feature, improve documentation, or build a plugin.
+Thank you for your interest in contributing to q8run! This document explains how to get involved, whether you want to fix a bug, add a feature, improve documentation, or build a plugin.
 
 ---
 
@@ -22,7 +22,7 @@ Thank you for your interest in contributing to z8run! This document explains how
 
 ## Code of Conduct
 
-This project follows our [Code of Conduct](CODE_OF_CONDUCT.md). By participating, you agree to uphold it. Please report unacceptable behavior to [hello@z8run.org](mailto:hello@z8run.org).
+This project follows our [Code of Conduct](CODE_OF_CONDUCT.md). By participating, you agree to uphold it. Please report unacceptable behavior to [q8run@qti.co.id](mailto:q8run@qti.co.id).
 
 ---
 
@@ -31,12 +31,12 @@ This project follows our [Code of Conduct](CODE_OF_CONDUCT.md). By participating
 1. **Fork** the repository on GitHub
 2. **Clone** your fork locally:
    ```bash
-   git clone https://github.com/YOUR_USERNAME/z8run.git
-   cd z8run
+   git clone https://github.com/YOUR_USERNAME/q8run.git
+   cd q8run
    ```
 3. Add the upstream remote:
    ```bash
-   git remote add upstream https://github.com/z8run/z8run.git
+   git remote add upstream https://github.com/QTILabs/q8run.git
    ```
 
 ---
@@ -44,14 +44,14 @@ This project follows our [Code of Conduct](CODE_OF_CONDUCT.md). By participating
 ## Project Structure
 
 ```
-z8run/
+q8run/
 ├── crates/
-│   ├── z8run-core       # Flow engine, DAG scheduler, built-in nodes
-│   ├── z8run-storage    # SQLite / PostgreSQL persistence
-│   ├── z8run-runtime    # WASM plugin sandbox (wasmtime)
-│   └── z8run-api        # REST + WebSocket server (Axum)
+│   ├── q8run-core       # Flow engine, DAG scheduler, built-in nodes
+│   ├── q8run-storage    # SQLite / PostgreSQL persistence
+│   ├── q8run-runtime    # WASM plugin sandbox (wasmtime)
+│   └── q8run-api        # REST + WebSocket server (Axum)
 ├── bins/
-│   └── z8run-cli        # CLI binary (serves the editor with --features embed-ui)
+│   └── q8run-cli        # CLI binary (serves the editor with --features embed-ui)
 ├── frontend/            # React + TypeScript visual editor
 └── Cargo.toml           # Workspace root
 ```
@@ -74,7 +74,7 @@ cp .env.example .env
 ```
 
 Edit `.env` and set at minimum:
-- `Z8_JWT_SECRET` - required for PostgreSQL (generate with `openssl rand -base64 32`)
+- `Q8_JWT_SECRET` - required for PostgreSQL (generate with `openssl rand -base64 32`)
 - `POSTGRES_PASSWORD` - if using Docker with PostgreSQL
 
 For local development with SQLite, the defaults work out of the box.
@@ -89,7 +89,7 @@ cargo build
 cargo test --workspace
 
 # Run the server in development mode
-cargo run --bin z8run -- serve
+cargo run --bin q8run -- serve
 ```
 
 ### Frontend
@@ -144,7 +144,7 @@ git checkout -b docs/improve-readme   # documentation
 
 ## Commit Convention
 
-z8run follows [Conventional Commits](https://www.conventionalcommits.org/):
+q8run follows [Conventional Commits](https://www.conventionalcommits.org/):
 
 ```
 <type>(<scope>): <short description>
@@ -192,18 +192,18 @@ docs: update Quick Start section in README
 
 ## Writing Plugins (WASM)
 
-z8run supports plugins compiled to WebAssembly. To create one:
+q8run supports plugins compiled to WebAssembly. To create one:
 
-1. Implement the z8run plugin interface (see `crates/z8run-runtime` for the ABI spec).
+1. Implement the q8run plugin interface (see `crates/q8run-runtime` for the ABI spec).
 2. Compile your plugin to `wasm32-wasi`:
    ```bash
    cargo build --target wasm32-wasi --release
    ```
 3. Install the plugin using the CLI:
    ```bash
-   z8run plugin install ./target/wasm32-wasi/release/my_plugin.wasm
+   q8run plugin install ./target/wasm32-wasi/release/my_plugin.wasm
    ```
-   Or place the `.wasm` file in the `data/plugins/` directory and use `z8run plugin scan` to register it.
+   Or place the `.wasm` file in the `data/plugins/` directory and use `q8run plugin scan` to register it.
 4. Add tests and documentation for your plugin nodes and capabilities.
 
 ---
@@ -216,15 +216,15 @@ The frontend lives in `frontend/` and is built with React, TypeScript, React Flo
 - The editor canvas and node palette are in `frontend/src/features/`
 - State management uses Zustand stores in `frontend/src/stores/`
 
-When adding a new built-in node, update both the backend crate (`z8run-core`) and the frontend node definition.
+When adding a new built-in node, update both the backend crate (`q8run-core`) and the frontend node definition.
 
 ---
 
 ## Reporting Bugs
 
-Please [open an issue](https://github.com/z8run/z8run/issues/new) and include:
+Please email q8run@qti.co.id and include:
 
-- z8run version (`z8run info`)
+- q8run version (`q8run info`)
 - Operating system and architecture
 - Steps to reproduce
 - Expected vs. actual behavior
@@ -236,13 +236,12 @@ For **security vulnerabilities**, do **not** open a public issue -- see [SECURIT
 
 ## Suggesting Features
 
-Open a [GitHub Discussion](https://github.com/z8run/z8run/discussions) or an issue with the `enhancement` label. Describe the use case and the problem it solves.
+Email q8run@qti.co.id with the subject prefix `enhancement`. Describe the use case and the problem it solves.
 
 ---
 
 ## Questions?
 
-- GitHub Discussions: [z8run/z8run/discussions](https://github.com/z8run/z8run/discussions)
-- Email: [hello@z8run.org](mailto:hello@z8run.org)
+- Email: [q8run@qti.co.id](mailto:q8run@qti.co.id)
 
 We appreciate every contribution, big or small. Thank you!

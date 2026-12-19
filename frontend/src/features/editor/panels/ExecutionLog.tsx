@@ -335,7 +335,7 @@ export function ExecutionLog() {
       {expanded && (
         <div
           onMouseDown={onDragStart}
-          className="h-1 cursor-ns-resize hover:bg-z8-500/40 transition-colors bg-transparent shrink-0"
+          className="h-1 cursor-ns-resize hover:bg-q8-500/40 transition-colors bg-transparent shrink-0"
           title="Drag to resize"
         />
       )}

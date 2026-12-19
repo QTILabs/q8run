@@ -41,7 +41,7 @@ export interface PortDefinition {
   required?: boolean;
 }
 
-export interface Z8NodeData {
+export interface Q8NodeData {
   [key: string]: unknown;
   label: string;
   type: string;

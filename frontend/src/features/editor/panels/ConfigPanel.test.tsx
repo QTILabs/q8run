@@ -3,7 +3,7 @@ import { ConfigPanel } from "@/features/editor/panels/ConfigPanel";
 import { NODE_DEFINITIONS, createNodeData } from "@/lib/nodeDefinitions";
 import { useFlowStore } from "@/stores/flowStore";
 import { useUIStore } from "@/stores/uiStore";
-import type { Z8NodeData } from "@/types/flow";
+import type { Q8NodeData } from "@/types/flow";
 import type { Node } from "@xyflow/react";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -45,9 +45,9 @@ function renderConfigPanel(
 
   const id = "config-test-node";
   const data = createNodeData(definition);
-  const node: Node<Z8NodeData> = {
+  const node: Node<Q8NodeData> = {
     id,
-    type: "z8node",
+    type: "q8node",
     position: { x: 0, y: 0 },
     data: {
       ...data,
@@ -154,9 +154,9 @@ describe("replay-protected webhook auth form", () => {
     });
 
     expect(markup).toContain("HMAC-SHA256 with replay protection");
-    expect(markup).toContain("X-Z8-Timestamp");
-    expect(markup).toContain("X-Z8-Nonce");
-    expect(markup).toContain("X-Z8-Signature");
+    expect(markup).toContain("X-Q8-Timestamp");
+    expect(markup).toContain("X-Q8-Nonce");
+    expect(markup).toContain("X-Q8-Signature");
     expect(markup).toContain(
       "timestamp + newline + nonce + newline + raw body",
     );
@@ -170,6 +170,6 @@ describe("replay-protected webhook auth form", () => {
     expect(markup).toContain("HMAC-SHA256 (body only, no replay protection)");
     expect(markup).toContain("HMAC-SHA256 with replay protection");
     expect(markup).toContain("HMAC-SHA256 secret key");
-    expect(markup).not.toContain("X-Z8-Nonce");
+    expect(markup).not.toContain("X-Q8-Nonce");
   });
 });

@@ -733,7 +733,7 @@ export function NodeTestPanel({ nodeType, config }: NodeTestPanelProps) {
                     ),
                   )
                 }
-                className="text-[10px] text-z8-400 hover:text-z8-300 transition-colors"
+                className="text-[10px] text-q8-400 hover:text-q8-300 transition-colors"
               >
                 Reset sample
               </button>
@@ -747,7 +747,7 @@ export function NodeTestPanel({ nodeType, config }: NodeTestPanelProps) {
               rows={6}
               spellCheck={false}
               className="w-full bg-slate-950 border border-slate-700 rounded-md px-3 py-2
-                text-xs text-slate-200 font-mono focus:outline-none focus:border-z8-500
+                text-xs text-slate-200 font-mono focus:outline-none focus:border-q8-500
                 transition-colors resize-y leading-relaxed"
               placeholder='{ "payload": { ... } }'
             />

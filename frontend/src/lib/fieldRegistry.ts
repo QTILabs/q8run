@@ -445,8 +445,8 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
   },
   "mqtt:topic": {
     type: "text",
-    placeholder: "z8run/default",
-    defaultValue: "z8run/default",
+    placeholder: "q8run/default",
+    defaultValue: "q8run/default",
   },
   "mqtt:qos": {
     type: "select",
@@ -817,7 +817,7 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     type: "text",
     placeholder: "https://mcp.example.com/mcp",
     mono: true,
-    hint: "Private or in-cluster servers require Z8_EGRESS_ALLOW. Use the vault for credentials, not URL userinfo.",
+    hint: "Private or in-cluster servers require Q8_EGRESS_ALLOW. Use the vault for credentials, not URL userinfo.",
   },
   "mcp:bearerToken": {
     type: "vault",
@@ -865,7 +865,7 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     type: "text",
     placeholder: "https://duckle.internal",
     mono: true,
-    hint: "Private or in-cluster servers require Z8_EGRESS_ALLOW. Leave empty to use the server default (Z8_DUCKLE_URL).",
+    hint: "Private or in-cluster servers require Q8_EGRESS_ALLOW. Leave empty to use the server default (Q8_DUCKLE_URL).",
   },
   "duckle:bearerToken": {
     type: "vault",
@@ -908,7 +908,7 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     type: "text",
     placeholder: "https://flyte.example.com",
     mono: true,
-    hint: "Private or in-cluster servers require Z8_EGRESS_ALLOW.",
+    hint: "Private or in-cluster servers require Q8_EGRESS_ALLOW.",
   },
   "flyte2:bearerToken": {
     type: "vault",
@@ -962,7 +962,7 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     type: "text",
     placeholder: "http://resonate:8001",
     mono: true,
-    hint: "Leave empty to use the server default (Z8_RESONATE_URL).",
+    hint: "Leave empty to use the server default (Q8_RESONATE_URL).",
   },
   "resonate:bearerToken": {
     type: "vault",
@@ -981,7 +981,7 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
   },
   "resonate:promiseId": {
     type: "text",
-    placeholder: "z8/<workspace>/<flow>/<trace>/<node>",
+    placeholder: "q8/<workspace>/<flow>/<trace>/<node>",
     mono: true,
   },
   "resonate:resolution": {

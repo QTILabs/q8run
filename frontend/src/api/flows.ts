@@ -61,7 +61,7 @@ export const flowsApi = {
   export: (id: string) =>
     api
       .get(inWorkspace(`flows/${id}/export`))
-      .json<{ z8run_version: string; export_format: number; flow: unknown }>(),
+      .json<{ q8run_version: string; export_format: number; flow: unknown }>(),
 
   /** True when the flow exists in the named workspace (a 404 means no). */
   existsIn: (slug: string, id: string): Promise<boolean> =>

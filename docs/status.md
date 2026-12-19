@@ -2,10 +2,10 @@
 
 ## Now
 
-- z8run remains a standalone product. ADR 0001 covers identity; proposed ADR 0002 covers generic plugins and connectors. The roadmap targets future local-environment integrations; none are shipped.
+- q8run remains a standalone product. ADR 0001 covers identity; proposed ADR 0002 covers generic plugins and connectors. The roadmap targets future local-environment integrations; none are shipped.
 - Workspace tenancy and role-checked flow/vault authorization are implemented.
 - Local-password authentication remains available; optional OIDC sign-in and explicit account linking are implemented.
-- z8run implements immutable deployment bindings, generic signed durable connector ingress and run processing, and workspace-scoped run status.
+- q8run implements immutable deployment bindings, generic signed durable connector ingress and run processing, and workspace-scoped run status.
 - [ADR 0001](decisions/0001-identity-oauth-oidc.md) (identity) and [ADR 0002](decisions/0002-generic-connectors-and-capability-plugins.md) (plugins and connectors) remain proposed and have not been accepted.
 - Flow editor saves use optimistic revisions; SQLite presence is process-local and advisory, while PostgreSQL deployments share advisory presence with a 15s TTL; presence never authorizes ([ADR 0007](decisions/0007-flow-revisions-and-presence.md), proposed).
 - Manual starts queue immutable flow snapshots; cron/timer starts persist schedules; expired worker leases become indeterminate rather than being retried. PostgreSQL coordination covers execution ownership, global hook limits/cancellation, cross-pod events and advisory presence. Helm requires PostgreSQL and persistence disabled for >1 replicas; in cluster mode approved plugins are stored in PostgreSQL and loaded at pod start; Kubernetes deployment remains untested.
@@ -13,15 +13,17 @@
 - The built-in `zen_decision` node evaluates a pinned JDM snapshot with `zen-engine` 2.x on a node-owned worker thread; JDM input is limited to 256 KiB, blank context uses the incoming payload, and the editor exposes JSON fields. No remote decision service is used. Measured through `NodeExecutor::process` (including worker-channel overhead) on one dev machine, p99 latency is 74 µs, under 1 ms; this is not a production latency guarantee ([ADR 0012](decisions/0012-zen-decision-node.md), proposed).
 - The built-in `duckle` node runs a configured pipeline through Duckle’s documented synchronous `POST /api/run` API or, with `transport: mcp`, the `run_pipeline` MCP tool at `/api/mcp` ([ADR 0018](decisions/0018-duckle-mcp-and-vault-params.md), proposed); `vault:<key>` params resolve per key and unresolved ones fail closed; bearer credentials are workspace-vault-only, HTTP/status failures route to `error`, and timeouts are marked indeterminate. Duckle itself is not bundled or claimed as deployed ([ADR 0013](decisions/0013-duckle-node.md), proposed).
 - The built-in `flyte2` node launches a pinned Flyte 2 task, keeps its bearer credential in the workspace vault, and can suspend/resume durable jobs while polling run status. It exposes a run ID, phase, and optional output URI; it does not download task output. No live Flyte deployment is claimed ([ADR 0014](decisions/0014-flyte2-node.md), proposed).
-- PostgreSQL enforces workspace row-level security on 25 tenant tables ([ADR 0019](decisions/0019-postgres-row-level-security.md), proposed), and z8run refuses superuser/`BYPASSRLS` database roles; SQLite has no equivalent.
+- PostgreSQL enforces workspace row-level security on 25 tenant tables ([ADR 0019](decisions/0019-postgres-row-level-security.md), proposed), and q8run refuses superuser/`BYPASSRLS` database roles; SQLite has no equivalent.
 - Workspace roles are `owner`, `admin`, `developer`, `viewer` ([ADR 0020](decisions/0020-blueprint-workspace-roles.md), proposed): developers edit flows and the vault, admins also manage members, invites and group mappings, and nobody can grant `owner`.
 - Workspaces have unique slugs (`u-<username>` for personal ones); workspace APIs are served under `/api/v1/w/{slug}/…`, hooks at `/hook/{slug}/{flow_id}/…` and the engine socket at `/ws/engine?workspace={slug}`; the session no longer carries a workspace ([ADR 0021](decisions/0021-workspace-slugs-in-urls.md), proposed).
 - Auth routes are served under `/api/v1/auth`; `GET /api/v1/auth/config` reports the login modes and OIDC uses `/api/v1/auth/oidc/login` and `/api/v1/auth/oidc/callback` ([ADR 0022](decisions/0022-auth-routes-under-api-v1.md), proposed).
 - The OpenAPI node also imports Swagger 2.0 JSON specs ([ADR 0023](decisions/0023-openapi-swagger2-import.md), proposed); `formData` parameters are skipped.
 - The image and Helm chart keep data under `/data`, and the chart's OIDC issuer value is `oidc.issuerUrl` ([ADR 0024](decisions/0024-helm-blueprint-data-path-and-values.md), proposed). Blueprint items kept different on purpose are listed in [BLUEPRINT_ALIGNMENT.md](knowledge/BLUEPRINT_ALIGNMENT.md).
-- Existing databases at the pre-generic connector schema are not automatically converted and may need an explicit manual reset or migration. z8run does not delete database files or data automatically.
+- Existing databases at the pre-generic connector schema are not automatically converted and may need an explicit manual reset or migration. q8run does not delete database files or data automatically.
+- The product is renamed q8run ([ADR 0025](decisions/0025-rename-to-q8run.md), proposed); the first release is 0.1.0. Databases created by z8run are not upgraded in place (`q8_binding_id` column, PostgreSQL V23 policies).
 
 ## Log
+- 2026-12-19 — Renamed z8run to q8run, set version 0.1.0 and added PostgreSQL migration V23 (policies on `q8run.*` settings). Older log lines keep the old name.
 
 - 2026-12-10 — Added the z8run documentation and agent harness. Verified local links, source anchors, skill/symlink targets, and `.gitignore` rule text; no product behavior changed.
 - 2026-12-10 — Implemented workspace tenancy/authorization and optional OIDC login/linking (Stage 1).

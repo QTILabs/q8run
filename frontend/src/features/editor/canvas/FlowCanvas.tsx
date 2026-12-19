@@ -1,11 +1,11 @@
-import { Z8Node } from "@/features/editor/nodes/Z8Node";
+import { Q8Node } from "@/features/editor/nodes/Q8Node";
 import { createNodeData } from "@/lib/nodeDefinitions";
 import { canEdit } from "@/lib/returnTo";
 import { selectActiveRole, useAuthStore } from "@/stores/authStore";
 import { useFlowStore } from "@/stores/flowStore";
 import { findNodeDefinition } from "@/stores/pluginStore";
 import { useUIStore } from "@/stores/uiStore";
-import type { Z8NodeData } from "@/types/flow";
+import type { Q8NodeData } from "@/types/flow";
 import {
   Background,
   BackgroundVariant,
@@ -18,10 +18,10 @@ import {
 } from "@xyflow/react";
 import { useCallback, useMemo, useRef } from "react";
 
-const nodeTypes = { z8node: Z8Node };
+const nodeTypes = { q8node: Q8Node };
 
 export function FlowCanvas() {
-  const reactFlowRef = useRef<ReactFlowInstance<Node<Z8NodeData>, Edge> | null>(
+  const reactFlowRef = useRef<ReactFlowInstance<Node<Q8NodeData>, Edge> | null>(
     null,
   );
 
@@ -35,7 +35,7 @@ export function FlowCanvas() {
   const openConfigPanel = useUIStore((s) => s.openConfigPanel);
 
   const onInit = useCallback(
-    (instance: ReactFlowInstance<Node<Z8NodeData>, Edge>) => {
+    (instance: ReactFlowInstance<Node<Q8NodeData>, Edge>) => {
       reactFlowRef.current = instance;
     },
     [],
@@ -55,7 +55,7 @@ export function FlowCanvas() {
     (e: React.DragEvent) => {
       if (!editable) return;
       e.preventDefault();
-      const nodeType = e.dataTransfer.getData("application/z8run-node");
+      const nodeType = e.dataTransfer.getData("application/q8run-node");
       if (!nodeType || !reactFlowRef.current) return;
 
       const def = findNodeDefinition(nodeType);

@@ -1,5 +1,5 @@
 # ============================================================
-# z8run – Multi-stage Docker build
+# q8run – Multi-stage Docker build
 # Stage 1: Build React frontend (embedded into the binary)
 # Stage 2: Build Rust backend
 # Stage 3: Minimal runtime image
@@ -21,26 +21,26 @@ FROM rust:1.95-bookworm AS backend-builder
 
 WORKDIR /build
 
-# The UI is embedded into the binary (crates/z8run-api embed-ui).
-ARG Z8_FEATURES=embed-ui
+# The UI is embedded into the binary (crates/q8run-api embed-ui).
+ARG Q8_FEATURES=embed-ui
 COPY --from=frontend-builder /build/frontend/dist /build/frontend/dist
 
 # Cache dependencies first
 COPY Cargo.toml Cargo.lock ./
-COPY crates/z8run-core/Cargo.toml       crates/z8run-core/Cargo.toml
-COPY crates/z8run-api/Cargo.toml        crates/z8run-api/Cargo.toml
-COPY crates/z8run-storage/Cargo.toml    crates/z8run-storage/Cargo.toml
-COPY crates/z8run-runtime/Cargo.toml    crates/z8run-runtime/Cargo.toml
-COPY bins/z8run-cli/Cargo.toml          bins/z8run-cli/Cargo.toml
+COPY crates/q8run-core/Cargo.toml       crates/q8run-core/Cargo.toml
+COPY crates/q8run-api/Cargo.toml        crates/q8run-api/Cargo.toml
+COPY crates/q8run-storage/Cargo.toml    crates/q8run-storage/Cargo.toml
+COPY crates/q8run-runtime/Cargo.toml    crates/q8run-runtime/Cargo.toml
+COPY bins/q8run-cli/Cargo.toml          bins/q8run-cli/Cargo.toml
 
 # Create dummy src files so cargo can resolve deps
-RUN mkdir -p crates/z8run-core/src      && echo "" > crates/z8run-core/src/lib.rs && \
-    mkdir -p crates/z8run-api/src       && echo "" > crates/z8run-api/src/lib.rs && \
-    mkdir -p crates/z8run-storage/src   && echo "" > crates/z8run-storage/src/lib.rs && \
-    mkdir -p crates/z8run-runtime/src   && echo "" > crates/z8run-runtime/src/lib.rs && \
-    mkdir -p bins/z8run-cli/src         && echo "fn main(){}" > bins/z8run-cli/src/main.rs
+RUN mkdir -p crates/q8run-core/src      && echo "" > crates/q8run-core/src/lib.rs && \
+    mkdir -p crates/q8run-api/src       && echo "" > crates/q8run-api/src/lib.rs && \
+    mkdir -p crates/q8run-storage/src   && echo "" > crates/q8run-storage/src/lib.rs && \
+    mkdir -p crates/q8run-runtime/src   && echo "" > crates/q8run-runtime/src/lib.rs && \
+    mkdir -p bins/q8run-cli/src         && echo "fn main(){}" > bins/q8run-cli/src/main.rs
 
-RUN cargo build --release --bin z8run --features "${Z8_FEATURES}" 2>/dev/null || true
+RUN cargo build --release --bin q8run --features "${Q8_FEATURES}" 2>/dev/null || true
 
 # Now copy real source and build
 COPY crates/ crates/
@@ -48,7 +48,7 @@ COPY bins/   bins/
 
 # Invalidate cargo cache for ALL crates (dummy libs must be recompiled)
 RUN find crates/ bins/ -name "*.rs" -exec touch {} + && \
-    cargo build --release --bin z8run --features "${Z8_FEATURES}"
+    cargo build --release --bin q8run --features "${Q8_FEATURES}"
 
 # ── Stage 3: Runtime ────────────────────────────────────────
 FROM debian:bookworm-slim AS runtime
@@ -61,28 +61,28 @@ RUN apt-get update && \
     && rm -rf /var/lib/apt/lists/*
 
 # Non-root user
-RUN groupadd -r -g 10001 z8run && useradd -r -u 10001 -g z8run -m z8run
+RUN groupadd -r -g 10001 q8run && useradd -r -u 10001 -g q8run -m q8run
 
 WORKDIR /app
 
 # Copy binary
-COPY --from=backend-builder /build/target/release/z8run /app/z8run
+COPY --from=backend-builder /build/target/release/q8run /app/q8run
 
 # Data directory
 RUN mkdir -p /data/plugins && chown -R 10001:10001 /app /data
 
-USER z8run
+USER q8run
 
 # Defaults
-ENV Z8_PORT=7700 \
-    Z8_BIND=0.0.0.0 \
-    Z8_DATA_DIR=/data \
-    Z8_LOG_LEVEL=info
+ENV Q8_PORT=7700 \
+    Q8_BIND=0.0.0.0 \
+    Q8_DATA_DIR=/data \
+    Q8_LOG_LEVEL=info
 
 EXPOSE 7700
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl -f http://localhost:7700/api/v1/health || exit 1
 
-ENTRYPOINT ["/app/z8run"]
+ENTRYPOINT ["/app/q8run"]
 CMD ["serve"]

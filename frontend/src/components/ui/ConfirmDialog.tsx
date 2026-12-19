@@ -92,7 +92,7 @@ export function ConfirmDialog({
   const confirmClass =
     variant === "danger"
       ? "bg-red-600 hover:bg-red-700"
-      : "bg-z8-600 hover:bg-z8-700";
+      : "bg-q8-600 hover:bg-q8-700";
 
   return (
     <div className="fixed inset-0 flex items-center justify-center z-50">

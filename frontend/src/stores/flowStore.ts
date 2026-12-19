@@ -1,6 +1,6 @@
 import { type SaveFlowRequest, flowsApi } from "@/api/flows";
 import { type FlowConflict, FlowConflictSchema } from "@/lib/schemas";
-import type { NodeStatus, Z8NodeData } from "@/types/flow";
+import type { NodeStatus, Q8NodeData } from "@/types/flow";
 import {
   type Connection,
   type Edge,
@@ -29,22 +29,22 @@ interface FlowState {
   deployed: boolean;
 
   // React Flow state
-  nodes: Node<Z8NodeData>[];
+  nodes: Node<Q8NodeData>[];
   edges: Edge[];
 
   // Actions
   setFlow: (
     id: string,
     name: string,
-    nodes: Node<Z8NodeData>[],
+    nodes: Node<Q8NodeData>[],
     edges: Edge[],
     revision: number,
   ) => void;
-  onNodesChange: (changes: NodeChange<Node<Z8NodeData>>[]) => void;
+  onNodesChange: (changes: NodeChange<Node<Q8NodeData>>[]) => void;
   onEdgesChange: (changes: EdgeChange[]) => void;
   onConnect: (connection: Connection) => void;
-  addNode: (type: string, data: Z8NodeData, position: XYPosition) => void;
-  updateNodeData: (id: string, data: Partial<Z8NodeData>) => void;
+  addNode: (type: string, data: Q8NodeData, position: XYPosition) => void;
+  updateNodeData: (id: string, data: Partial<Q8NodeData>) => void;
   setNodeStatus: (id: string, status: NodeStatus) => void;
   resetAllNodeStatus: () => void;
   setFlowName: (name: string) => void;
@@ -112,9 +112,9 @@ export const useFlowStore = create<FlowState>((set, get) => ({
   addNode: (_type, data, position) => {
     nodeIdCounter++;
     const id = `node_${Date.now()}_${nodeIdCounter}`;
-    const newNode: Node<Z8NodeData> = {
+    const newNode: Node<Q8NodeData> = {
       id,
-      type: "z8node",
+      type: "q8node",
       position,
       data,
     };

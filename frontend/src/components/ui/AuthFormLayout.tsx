@@ -46,11 +46,11 @@ export function AuthFormLayout({
       <div className="w-full max-w-sm mx-4">
         {/* Logo */}
         <div className="flex items-center justify-center gap-3 mb-8">
-          <div className="w-10 h-10 rounded-lg bg-z8-600 flex items-center justify-center">
-            <span className="text-sm font-bold text-white">z8</span>
+          <div className="w-10 h-10 rounded-lg bg-q8-600 flex items-center justify-center">
+            <span className="text-sm font-bold text-white">q8</span>
           </div>
           <div>
-            <h1 className="text-xl font-semibold text-slate-100">z8run</h1>
+            <h1 className="text-xl font-semibold text-slate-100">q8run</h1>
             <p className="text-xs text-slate-500">Flow Engine</p>
           </div>
         </div>
@@ -71,8 +71,8 @@ export function AuthFormLayout({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-z8-600
-                hover:bg-z8-700 text-white text-sm font-medium rounded-lg transition-colors
+                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-q8-600
+                hover:bg-q8-700 text-white text-sm font-medium rounded-lg transition-colors
                 disabled:opacity-60"
               >
                 {loading ? (
@@ -88,7 +88,7 @@ export function AuthFormLayout({
           {showFooter && (
             <p className="mt-4 text-center text-xs text-slate-500">
               {footerText}{" "}
-              <Link to={footerLinkTo} className="text-z8-400 hover:text-z8-300">
+              <Link to={footerLinkTo} className="text-q8-400 hover:text-q8-300">
                 {footerLinkText}
               </Link>
             </p>

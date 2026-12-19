@@ -1,14 +1,14 @@
 {
-  "name": "z8run-frontend",
+  "name": "q8run-frontend",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.1.0",
   "type": "module",
-  "description": "Visual flow editor for z8run",
+  "description": "Visual flow editor for q8run",
   "license": "Apache-2.0 OR MIT",
-  "homepage": "https://z8run.org",
+  "homepage": "https://github.com/QTILabs/q8run",
   "repository": {
     "type": "git",
-    "url": "https://github.com/z8run/z8run.git",
+    "url": "https://github.com/QTILabs/q8run.git",
     "directory": "frontend"
   },
   "engines": {

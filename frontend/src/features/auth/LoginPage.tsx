@@ -61,7 +61,7 @@ export function LoginPage() {
         <>
           <a
             href={`/api/v1/auth/oidc/login?return_to=${encodeURIComponent(returnTo)}`}
-            className="flex min-h-11 w-full items-center justify-center rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-z8-500"
+            className="flex min-h-11 w-full items-center justify-center rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-q8-500"
           >
             {oidcLabel}
           </a>

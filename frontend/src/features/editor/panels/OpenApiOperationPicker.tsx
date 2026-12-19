@@ -25,11 +25,11 @@ interface OpenApiOperationPickerProps {
 }
 
 const inputClass = `w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5
-  text-xs text-slate-200 font-mono focus:outline-none focus:border-z8-500 transition-colors`;
+  text-xs text-slate-200 font-mono focus:outline-none focus:border-q8-500 transition-colors`;
 const selectClass = `w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5
-  text-xs text-slate-200 focus:outline-none focus:border-z8-500 transition-colors`;
+  text-xs text-slate-200 focus:outline-none focus:border-q8-500 transition-colors`;
 const buttonClass = `shrink-0 rounded-md border border-slate-600 px-2 py-1.5 text-xs text-slate-300
-  hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-z8-500
+  hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-q8-500
   disabled:cursor-not-allowed disabled:opacity-50`;
 
 const YAML_RE = /^\s*(openapi|swagger):/;

@@ -1,6 +1,6 @@
 import { useEngineStore } from "@/hooks/useEngineSocket";
 import { useFlowStore } from "@/stores/flowStore";
-import type { Z8NodeData } from "@/types/flow";
+import type { Q8NodeData } from "@/types/flow";
 import type { Node } from "@xyflow/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -16,9 +16,9 @@ describe("external execution status", () => {
   it("shows waiting state until the external call resolves", () => {
     const canvasId = "canvas-node";
     const engineNodeId = "engine-node";
-    const node: Node<Z8NodeData> = {
+    const node: Node<Q8NodeData> = {
       id: canvasId,
-      type: "z8node",
+      type: "q8node",
       position: { x: 0, y: 0 },
       data: {
         label: "Flyte task",

@@ -210,12 +210,12 @@ describe("workspace switching", () => {
   });
 
   it("starts in the remembered workspace, else the server default", async () => {
-    sessionStorage.setItem("z8.activeWorkspace", "team");
+    sessionStorage.setItem("q8.activeWorkspace", "team");
     svc.session.mockResolvedValue({ user: user() });
     await useAuthStore.getState().checkAuth();
     expect(useAuthStore.getState().activeWorkspaceSlug).toBe("team");
 
-    sessionStorage.setItem("z8.activeWorkspace", "left-long-ago");
+    sessionStorage.setItem("q8.activeWorkspace", "left-long-ago");
     await useAuthStore.getState().checkAuth();
     expect(useAuthStore.getState().activeWorkspaceSlug).toBe("u-a");
     expect(getActiveWorkspaceSlug()).toBe("u-a");
@@ -235,7 +235,7 @@ describe("workspace switching", () => {
 
     await requestApi.get(inWorkspace("flows")).json();
     expect(request?.url).toBe("http://localhost/api/v1/w/u-a/flows");
-    expect(request?.headers.get("x-z8-workspace")).toBeNull();
+    expect(request?.headers.get("x-q8-workspace")).toBeNull();
   });
 
   it("refuses workspace requests without an active workspace", () => {

@@ -164,11 +164,11 @@ export function VaultPage() {
       <div className="border-b border-slate-800">
         <div className="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-z8-600 flex items-center justify-center">
-              <span className="text-xs font-bold text-white">z8</span>
+            <div className="w-8 h-8 rounded-lg bg-q8-600 flex items-center justify-center">
+              <span className="text-xs font-bold text-white">q8</span>
             </div>
             <div>
-              <h1 className="text-lg font-semibold text-slate-100">z8run</h1>
+              <h1 className="text-lg font-semibold text-slate-100">q8run</h1>
               <p className="text-xs text-slate-500">Credential Vault</p>
             </div>
           </div>
@@ -219,7 +219,7 @@ export function VaultPage() {
             type="button"
             onClick={() => setShowAddForm(true)}
             disabled={!editable}
-            className="flex items-center gap-2 px-4 py-2 bg-z8-600 hover:bg-z8-700
+            className="flex items-center gap-2 px-4 py-2 bg-q8-600 hover:bg-q8-700
               text-white text-sm font-medium rounded-lg transition-colors
               disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -266,7 +266,7 @@ export function VaultPage() {
                   placeholder="e.g., openai_api_key"
                   className="w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-2
                     text-sm text-slate-200 placeholder-slate-500 focus:outline-none
-                    focus:border-z8-500"
+                    focus:border-q8-500"
                 />
               </div>
               <div>
@@ -283,7 +283,7 @@ export function VaultPage() {
                   placeholder="Your API key or secret..."
                   className="w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-2
                     text-sm text-slate-200 placeholder-slate-500 focus:outline-none
-                    focus:border-z8-500 font-mono resize-none"
+                    focus:border-q8-500 font-mono resize-none"
                   rows={3}
                 />
                 <button
@@ -315,7 +315,7 @@ export function VaultPage() {
                   type="button"
                   onClick={handleStore}
                   disabled={saving || !newKey.trim() || !newValue.trim()}
-                  className="flex items-center gap-2 px-4 py-2 bg-z8-600 hover:bg-z8-700
+                  className="flex items-center gap-2 px-4 py-2 bg-q8-600 hover:bg-q8-700
                     disabled:bg-slate-700 disabled:cursor-not-allowed text-white text-sm
                     rounded-md transition-colors"
                 >
@@ -351,7 +351,7 @@ export function VaultPage() {
             <button
               type="button"
               onClick={() => setShowAddForm(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-z8-600 hover:bg-z8-700
+              className="inline-flex items-center gap-2 px-4 py-2 bg-q8-600 hover:bg-q8-700
                 text-white text-sm font-medium rounded-lg transition-colors"
             >
               <Plus size={14} />
