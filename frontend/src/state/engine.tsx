@@ -9,6 +9,7 @@ import {
   useContext,
 } from "solid-js";
 import type { EngineEvent, FlowPresenceUser } from "~/lib/schemas";
+import { uuidV5 } from "~/lib/uuidV5";
 import { parseEngineEvent, parseFlowPresenceEvent } from "~/lib/validation";
 import { qk } from "~/queries/keys";
 import type { NodeStatus } from "~/types/flow";
@@ -31,7 +32,6 @@ export interface NodeInfo {
 }
 
 type NodeMap = Record<string, string>;
-type NodeInfoMap = Record<string, NodeInfo>;
 
 /** Finished-run statuses stay visible this long before nodes go idle. */
 export const STATUS_RESET_MS = 4000;
@@ -42,6 +42,8 @@ export interface EngineDeps {
   resetAllNodeStatus: () => void;
   /** Canvas nodes, to give engine UUIDs readable names in the log. */
   canvasNodes: () => { id: string; label: string; type: string }[];
+  /** The open flow. The server derives each node's engine id from it. */
+  flowId: () => string | null;
   /** Called for every logged event (flow list / history cache upkeep). */
   onEvent?: (event: EngineEvent) => void;
 }
@@ -81,7 +83,6 @@ export function createEngineState(deps: EngineDeps) {
     connected: false,
     running: false,
     logs: [] as EngineLogEntry[],
-    nodeInfoMap: {} as NodeInfoMap,
     /** Accumulated streaming text by engine node id. */
     streamingNodes: {} as Record<string, string>,
     /** Editors per flow, from presence frames. */
@@ -92,43 +93,73 @@ export function createEngineState(deps: EngineDeps) {
   // variables; the store mirrors it for display.
   let logCounter = 0;
   let logs: EngineLogEntry[] = [];
-  let nodeMap: NodeMap = {};
   let streaming: Record<string, string> = {};
-  /** Node events that arrived before the start response mapped them. */
+  /** Engine id → canvas id from the last start response (a supplement). */
+  let startedMap: NodeMap = {};
+  /** Node events that arrived before any mapping could place them. */
   let pendingNodeEvents: EngineEvent[] = [];
   let resetTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const applyNodeEvent = (event: EngineEvent, map: NodeMap) => {
-    if (!event.node_id) return;
-    const canvasId = map[event.node_id];
-    if (!canvasId) return;
-    const status = statusFor(event.type);
-    if (status) deps.setNodeStatus(canvasId, status);
+  // The server gives each canvas node the engine id `uuid_v5(flow id, canvas
+  // id)` (`canvas_to_flow`), so the mapping needs no start response: it holds
+  // for a deployed flow loaded from scratch and follows every canvas edit.
+  let derived: { key: string; map: Map<string, NodeInfo> } = {
+    key: "",
+    map: new Map(),
+  };
+  const derivedNodes = () => {
+    const flowId = deps.flowId();
+    const nodes = deps.canvasNodes();
+    const key = `${flowId}|${nodes.map((n) => `${n.id}:${n.label}:${n.type}`).join("|")}`;
+    if (derived.key !== key) {
+      const map = new Map<string, NodeInfo>();
+      for (const node of nodes) {
+        const engineId = flowId ? uuidV5(node.id, flowId) : null;
+        if (engineId) {
+          map.set(engineId, {
+            canvasId: node.id,
+            label: node.label,
+            nodeType: node.type,
+          });
+        }
+      }
+      derived = { key, map };
+    }
+    return derived.map;
   };
 
+  /** Canvas node for an engine node id, for status badges and log names. */
+  const resolveNode = (engineId: string): NodeInfo | undefined => {
+    const known = derivedNodes().get(engineId);
+    if (known) return known;
+    const canvasId = startedMap[engineId];
+    const node = canvasId
+      ? deps.canvasNodes().find((n) => n.id === canvasId)
+      : undefined;
+    return node
+      ? { canvasId: node.id, label: node.label, nodeType: node.type }
+      : undefined;
+  };
+
+  const applyNodeEvent = (event: EngineEvent): boolean => {
+    if (!event.node_id) return true;
+    const node = resolveNode(event.node_id);
+    if (!node) return false;
+    const status = statusFor(event.type);
+    if (status) deps.setNodeStatus(node.canvasId, status);
+    return true;
+  };
+
+  /** Records the start response's mapping; replays events that waited for it. */
   const setNodeMap = (forwardMap: Record<string, string>) => {
-    // Reverse: canvas_id → uuid  →  uuid → canvas_id
-    const reversed: NodeMap = {};
-    const infoMap: NodeInfoMap = {};
-    const byId = new Map(deps.canvasNodes().map((n) => [n.id, n]));
+    startedMap = {};
     for (const [canvasId, uuid] of Object.entries(forwardMap)) {
-      reversed[uuid] = canvasId;
-      const meta = byId.get(canvasId);
-      infoMap[uuid] = {
-        canvasId,
-        label: meta?.label ?? canvasId,
-        nodeType: meta?.type ?? "unknown",
-      };
+      startedMap[uuid] = canvasId;
     }
-    nodeMap = reversed;
-    setState((s) => {
-      s.nodeInfoMap = infoMap;
-    });
-    // Replay any events that arrived before the map was ready.
-    if (pendingNodeEvents.length > 0) {
-      const queued = pendingNodeEvents;
-      pendingNodeEvents = [];
-      for (const evt of queued) applyNodeEvent(evt, reversed);
+    const queued = pendingNodeEvents;
+    pendingNodeEvents = [];
+    for (const evt of queued) {
+      if (!applyNodeEvent(evt)) pendingNodeEvents.push(evt);
     }
   };
 
@@ -145,8 +176,8 @@ export function createEngineState(deps: EngineDeps) {
             ...streaming,
             [nodeId]: (streaming[nodeId] ?? "") + event.chunk,
           };
-          const canvasId = nodeMap[nodeId];
-          if (canvasId) deps.setNodeStatus(canvasId, "running");
+          const node = resolveNode(nodeId);
+          if (node) deps.setNodeStatus(node.canvasId, "running");
         }
         const next = streaming;
         setState((s) => {
@@ -186,13 +217,10 @@ export function createEngineState(deps: EngineDeps) {
       }, STATUS_RESET_MS);
     }
 
-    if (event.node_id) {
-      if (Object.keys(nodeMap).length > 0) {
-        applyNodeEvent(event, nodeMap);
-      } else {
-        // Map not ready yet (HTTP response still in flight): replay later.
-        pendingNodeEvents.push(event);
-      }
+    // Unplaced events (start response still in flight, or another flow's)
+    // wait for `setNodeMap`; the next flow_started drops them.
+    if (event.node_id && !applyNodeEvent(event)) {
+      pendingNodeEvents = [...pendingNodeEvents, event].slice(-MAX_LOG_ENTRIES);
     }
     deps.onEvent?.(event);
   };
@@ -207,7 +235,7 @@ export function createEngineState(deps: EngineDeps) {
   /** Drops everything bound to the current socket/workspace. */
   const reset = () => {
     logs = [];
-    nodeMap = {};
+    startedMap = {};
     streaming = {};
     pendingNodeEvents = [];
     if (resetTimer) {
@@ -217,7 +245,6 @@ export function createEngineState(deps: EngineDeps) {
     setState((s) => {
       s.logs = [];
       s.running = false;
-      s.nodeInfoMap = {};
       s.streamingNodes = {};
       s.presence = {};
     });
@@ -240,6 +267,7 @@ export function createEngineState(deps: EngineDeps) {
     clearPresence,
     clearLogs,
     setNodeMap,
+    resolveNode,
     reset,
     setPresence,
     setConnected: (connected: boolean) =>
@@ -396,6 +424,7 @@ export function EngineProvider(props: ParentProps) {
     setNodeStatus: editor.setNodeStatus,
     resetAllNodeStatus: editor.resetAllNodeStatus,
     canvasNodes: editor.describeNodes,
+    flowId: () => editor.meta.flowId,
     onEvent: (event) => {
       const slug = auth.activeSlug();
       if (slug) syncQueryCache(queryClient, slug, event);

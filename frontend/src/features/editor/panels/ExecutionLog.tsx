@@ -294,7 +294,7 @@ export function ExecutionLog() {
   const history = useExecutions(() => editor.meta.flowId ?? "");
   const executions = () =>
     history.status === "success" ? history.data.executions : [];
-  const resolve: ResolveFn = (uuid) => engine.state.nodeInfoMap[uuid];
+  const resolve: ResolveFn = (uuid) => engine.resolveNode(uuid);
 
   // Follow the newest event.
   createEffect(
