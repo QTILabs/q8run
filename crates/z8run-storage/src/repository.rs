@@ -704,6 +704,12 @@ pub trait FlowRepository: Send + Sync {
         &self,
         run: NewFlyteRun,
     ) -> Result<FlyteRunCreateOutcome, StorageError>;
+    /// Lists a flow's Flyte runs that may still be executing remotely.
+    async fn active_flyte_runs_in_flow(
+        &self,
+        workspace_id: Uuid,
+        flow_id: Uuid,
+    ) -> Result<Vec<FlyteRunRecord>, StorageError>;
     /// Loads a Flyte run only within the workspace that owns it.
     async fn flyte_run_in_workspace(
         &self,

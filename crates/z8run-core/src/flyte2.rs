@@ -57,6 +57,10 @@ pub trait Flyte2Gateway: Send + Sync {
         workspace_id: Uuid,
         run_id: &str,
     ) -> Result<FlyteRunResult, String>;
+
+    /// Best-effort remote abort. The Flyte `AbortRun` call is idempotent.
+    async fn abort_run(&self, workspace_id: Uuid, run_id: &str, reason: &str)
+        -> Result<(), String>;
 }
 
 /// Converts scalar JSON inputs to Flyte 2's inline Literal JSON. Integer

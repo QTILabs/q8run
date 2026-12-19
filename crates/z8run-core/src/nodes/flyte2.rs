@@ -378,6 +378,15 @@ mod tests {
         ) -> Result<FlyteRunResult, String> {
             Err("not used by this test".into())
         }
+
+        async fn abort_run(
+            &self,
+            _workspace_id: Uuid,
+            _run_id: &str,
+            _reason: &str,
+        ) -> Result<(), String> {
+            Ok(())
+        }
     }
 
     #[test]

@@ -19,6 +19,7 @@ use crate::workspace::WorkspaceContext;
 use tracing::{error, info, warn};
 use z8run_core::engine::ExecutionOutcome;
 use z8run_core::flow::{Edge, Flow};
+use z8run_core::flyte2::Flyte2Gateway;
 use z8run_core::message::FlowMessage;
 use z8run_core::node::{Node, PortType};
 use z8run_storage::credential_vault::CredentialVault;
@@ -1860,6 +1861,49 @@ async fn get_executions(
     })))
 }
 
+/// Best-effort remote abort of a stopped flow's Flyte runs; failures are logged only.
+async fn abort_remote_flyte_runs(state: &AppState, workspace_id: Uuid, flow_id: Uuid) {
+    let runs = match state
+        .storage
+        .active_flyte_runs_in_flow(workspace_id, flow_id)
+        .await
+    {
+        Ok(runs) => runs,
+        Err(error) => {
+            warn!(%error, %flow_id, "Could not list Flyte runs to abort");
+            return;
+        }
+    };
+    for run in runs {
+        match state
+            .flyte2_gateway
+            .abort_run(workspace_id, &run.run_id, "z8run flow stopped")
+            .await
+        {
+            Ok(()) => {
+                if let Err(error) = state
+                    .storage
+                    .update_flyte_run(z8run_storage::repository::FlyteRunUpdate {
+                        workspace_id,
+                        flow_id,
+                        trace_id: run.trace_id,
+                        node_id: run.node_id,
+                        status: z8run_storage::repository::FlyteRunState::Aborted,
+                        phase: "ABORTED_BY_Z8RUN",
+                        output_uri: None,
+                    })
+                    .await
+                {
+                    warn!(%error, run_id = %run.run_id, "Could not record aborted Flyte run");
+                }
+            }
+            Err(error) => {
+                warn!(%error, run_id = %run.run_id, "Could not abort remote Flyte run")
+            }
+        }
+    }
+}
+
 /// POST /api/v1/flows/:id/stop
 async fn stop_flow(
     State(state): State<Arc<AppState>>,
@@ -1889,6 +1933,8 @@ async fn stop_flow(
         warn!(%error, %id, "Could not persist cancellation for remote hook executions");
         ApiError::internal("Failed to cancel remote hook executions")
     })?;
+
+    abort_remote_flyte_runs(&state, ctx.workspace_id, id).await;
 
     state.hook_limits.release(id);
     Ok(Json(serde_json::json!({
