@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" role="img" aria-label="q8run">
-  <g stroke="#FF4F1F" stroke-width="20" stroke-linecap="round">
-    <circle cx="128" cy="92" r="34"/>
-    <circle cx="128" cy="156" r="34"/>
-    <path d="M162 156v52"/>
-  </g>
-  <circle cx="162" cy="214" r="13" fill="#FF4F1F"/>
-</svg>

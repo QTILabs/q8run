@@ -19,10 +19,6 @@
 :root {
   --brand: #ff4f1f;
   --brand-foreground: #0b0b0c;
-  /* Near-black of the logo; the mark on light surfaces. */
-  --brand-ink: #0b0b0c;
-  /* The mark is vermilion on the dark theme and near-black on the light one. */
-  --logo-mark: var(--brand-ink);
 
   /* Status: text-safe on the page and on a 12% tint of itself. */
   --success: oklch(0.5 0.13 150);
@@ -73,8 +69,6 @@
 }
 
 .dark {
-  --logo-mark: var(--brand);
-
   --success: oklch(0.82 0.15 150);
   --success-foreground: oklch(0.145 0 0);
   --warning: oklch(0.84 0.14 85);
