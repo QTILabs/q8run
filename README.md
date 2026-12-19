@@ -2,7 +2,7 @@
 
 <h3 align="center">Open-Source Visual Flow Engine</h3>
 
-<p align="center">q8run is a fork of <a href="https://github.com/q8run/q8run">q8run</a>.</p>
+<p align="center">q8run is a fork of <a href="https://github.com/z8run/z8run">z8run</a>.</p>
 
 <p align="center">
   Build, connect, and automate anything - visually.<br/>
