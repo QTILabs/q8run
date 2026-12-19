@@ -144,7 +144,7 @@ fn session_cookie(token: &str) -> String {
 async fn register(app: &Router, name: &str) -> (String, String) {
     let r = post_json(
         app,
-        "/auth/register",
+        "/api/v1/auth/register",
         json!({"email": format!("{name}@example.com"), "username": name, "password": "password123"}),
     )
     .await;
@@ -158,7 +158,7 @@ async fn register(app: &Router, name: &str) -> (String, String) {
 async fn local_login(app: &Router, name: &str, password: &str) -> Resp {
     post_json(
         app,
-        "/auth/login",
+        "/api/v1/auth/login",
         json!({"email": format!("{name}@example.com"), "password": password}),
     )
     .await
@@ -166,7 +166,7 @@ async fn local_login(app: &Router, name: &str, password: &str) -> Resp {
 
 /// The signed-in user for a session token (`null` when not signed in).
 async fn session_user(app: &Router, token: &str) -> Value {
-    let r = get(app, "/auth/session", &[session_cookie(token)]).await;
+    let r = get(app, "/api/v1/auth/session", &[session_cookie(token)]).await;
     assert_eq!(r.status, StatusCode::OK);
     r.body["user"].clone()
 }
@@ -196,7 +196,7 @@ async fn start(
     let r = match link_token {
         None => {
             let uri = format!(
-                "/auth/oidc/start?return_to={}",
+                "/api/v1/auth/oidc/login?return_to={}",
                 url::form_urlencoded::byte_serialize(return_to.as_bytes()).collect::<String>()
             );
             get(app, &uri, &[]).await
@@ -204,7 +204,7 @@ async fn start(
         Some(token) => {
             call(
                 app,
-                base_request("POST", "/auth/oidc/link", &[session_cookie(token)])
+                base_request("POST", "/api/v1/auth/oidc/link", &[session_cookie(token)])
                     .header("origin", BASE)
                     .body(Body::empty())
                     .unwrap(),
@@ -222,7 +222,10 @@ async fn start(
     let q: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
     assert_eq!(q["response_type"], "code");
     assert_eq!(q["client_id"], CLIENT_ID);
-    assert_eq!(q["redirect_uri"], format!("{BASE}/auth/oidc/callback"));
+    assert_eq!(
+        q["redirect_uri"],
+        format!("{BASE}/api/v1/auth/oidc/callback")
+    );
     assert_eq!(q["code_challenge_method"], "S256");
     if link_token.is_some() {
         assert_eq!(q.get("prompt").map(String::as_str), Some("login"));
@@ -309,7 +312,7 @@ async fn check_mock_enforces_pkce(mock: &MockOidc) {
             let mut q = url.query_pairs_mut();
             q.append_pair("response_type", "code")
                 .append_pair("client_id", CLIENT_ID)
-                .append_pair("redirect_uri", &format!("{BASE}/auth/oidc/callback"))
+                .append_pair("redirect_uri", &format!("{BASE}/api/v1/auth/oidc/callback"))
                 .append_pair("state", "s")
                 .append_pair("nonce", "n");
             if let Some(c) = challenge {
@@ -319,7 +322,7 @@ async fn check_mock_enforces_pkce(mock: &MockOidc) {
         }
         url.to_string()
     };
-    let redirect = format!("{BASE}/auth/oidc/callback");
+    let redirect = format!("{BASE}/api/v1/auth/oidc/callback");
     let exchange = |code: String, verifier: String, secret: &'static str| {
         let http = http.clone();
         let redirect = redirect.clone();
@@ -419,23 +422,27 @@ async fn oidc_sign_in_scenarios() {
     // --- OIDC not configured: local accounts keep working -------------------
     let mut state = app_state(&pool).await;
     let plain = build_router(Arc::clone(&state));
-    let r = get(&plain, "/auth/providers", &[]).await;
+    let r = get(&plain, "/api/v1/auth/config", &[]).await;
     assert_eq!(
         (r.status, &r.body),
         (
             StatusCode::OK,
-            &json!({"oidc_enabled": false, "local_enabled": true, "oidc_only": false, "oidc_button_label": null})
+            &json!({"oidcEnabled": false, "localEnabled": true, "oidcOnly": false, "oidcButtonLabel": null})
         )
     );
     assert_eq!(
-        get(&plain, "/auth/oidc/start", &[]).await.status,
+        get(&plain, "/auth/providers", &[]).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        get(&plain, "/api/v1/auth/oidc/login", &[]).await.status,
         StatusCode::NOT_FOUND
     );
     register(&plain, "plainuser").await;
 
     let reserved = post_json(
         &plain,
-        "/auth/register",
+        "/api/v1/auth/register",
         json!({"email": "reserved@example.com", "username": "oidc-reserved", "password": "password123"}),
     )
     .await;
@@ -461,7 +468,7 @@ async fn oidc_sign_in_scenarios() {
         MockConfig {
             client_id: CLIENT_ID.into(),
             client_secret: CLIENT_SECRET.into(),
-            redirect_uri: format!("{BASE}/auth/oidc/callback"),
+            redirect_uri: format!("{BASE}/api/v1/auth/oidc/callback"),
         },
     )
     .await;
@@ -471,7 +478,10 @@ async fn oidc_sign_in_scenarios() {
     std::env::set_var("Z8_OIDC_CLIENT_ID", CLIENT_ID);
     std::env::set_var("Z8_OIDC_CLIENT_SECRET", CLIENT_SECRET);
     std::env::set_var("Z8_PUBLIC_BASE_URL", BASE);
-    std::env::set_var("Z8_OIDC_REDIRECT_URI", format!("{BASE}/auth/oidc/callback"));
+    std::env::set_var(
+        "Z8_OIDC_REDIRECT_URI",
+        format!("{BASE}/api/v1/auth/oidc/callback"),
+    );
     let provider = OidcProvider::discover(OidcConfig::from_env().unwrap().unwrap())
         .await
         .expect("discover mock provider");
@@ -480,14 +490,14 @@ async fn oidc_sign_in_scenarios() {
         .oidc = Some(Arc::new(provider));
     let app = build_router(Arc::clone(&state));
 
-    let r = get(&app, "/auth/providers", &[]).await;
+    let r = get(&app, "/api/v1/auth/config", &[]).await;
     assert_eq!(
         r.body,
         json!({
-            "oidc_enabled": true,
-            "local_enabled": true,
-            "oidc_only": false,
-            "oidc_button_label": "Continue with single sign-on",
+            "oidcEnabled": true,
+            "localEnabled": true,
+            "oidcOnly": false,
+            "oidcButtonLabel": "Continue with single sign-on",
         })
     );
     // Local login still works next to SSO.
@@ -496,7 +506,7 @@ async fn oidc_sign_in_scenarios() {
         StatusCode::OK
     );
 
-    // --- New verified identity: user, session, /auth/session ----------------
+    // --- New verified identity: user, session, /api/v1/auth/session ----------------
     let alice = Identity::new("sub-alice", "alice@idp.example");
     let before = mock.successful_exchanges();
     let s = start(&app, &mock, "/", None).await;
@@ -521,7 +531,7 @@ async fn oidc_sign_in_scenarios() {
     assert_eq!(
         post_json(
             &app,
-            "/auth/login",
+            "/api/v1/auth/login",
             json!({"email": "alice@idp.example", "password": "password123"})
         )
         .await
@@ -583,7 +593,7 @@ async fn oidc_sign_in_scenarios() {
     let (local_token, local_id) = register(&app, "localuser").await;
     let duplicate_case_variant = post_json(
         &app,
-        "/auth/register",
+        "/api/v1/auth/register",
         json!({"email": "LOCALUSER@example.com", "username": "anotheruser", "password": "password123"}),
     )
     .await;
@@ -601,7 +611,7 @@ async fn oidc_sign_in_scenarios() {
     // Start requires a browser session, an allowed Origin and a cookie (not bearer).
     let r = call(
         &app,
-        base_request("POST", "/auth/oidc/link", &[])
+        base_request("POST", "/api/v1/auth/oidc/link", &[])
             .body(Body::empty())
             .unwrap(),
     )
@@ -609,7 +619,7 @@ async fn oidc_sign_in_scenarios() {
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     let r = call(
         &app,
-        base_request("POST", "/auth/oidc/link", &[])
+        base_request("POST", "/api/v1/auth/oidc/link", &[])
             .header("authorization", format!("Bearer {local_token}"))
             .body(Body::empty())
             .unwrap(),
@@ -618,10 +628,14 @@ async fn oidc_sign_in_scenarios() {
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     let r = call(
         &app,
-        base_request("POST", "/auth/oidc/link", &[session_cookie(&local_token)])
-            .header("origin", "http://evil.test")
-            .body(Body::empty())
-            .unwrap(),
+        base_request(
+            "POST",
+            "/api/v1/auth/oidc/link",
+            &[session_cookie(&local_token)],
+        )
+        .header("origin", "http://evil.test")
+        .body(Body::empty())
+        .unwrap(),
     )
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
@@ -629,9 +643,13 @@ async fn oidc_sign_in_scenarios() {
     // Linking also requires an Origin when the session cookie is present.
     let r = call(
         &app,
-        base_request("POST", "/auth/oidc/link", &[session_cookie(&local_token)])
-            .body(Body::empty())
-            .unwrap(),
+        base_request(
+            "POST",
+            "/api/v1/auth/oidc/link",
+            &[session_cookie(&local_token)],
+        )
+        .body(Body::empty())
+        .unwrap(),
     )
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
@@ -703,7 +721,7 @@ async fn oidc_sign_in_scenarios() {
         .into_owned();
     let with_state = |state: &str| {
         format!(
-            "{BASE}/auth/oidc/callback?code={code}&state={}",
+            "{BASE}/api/v1/auth/oidc/callback?code={code}&state={}",
             url::form_urlencoded::byte_serialize(state.as_bytes()).collect::<String>()
         )
     };
@@ -719,7 +737,12 @@ async fn oidc_sign_in_scenarios() {
     let r = callback(&app, &cb, &[]).await;
     assert_denied(&r, "/login?sso_error=failed");
     // Missing state.
-    let r = callback(&app, &format!("{BASE}/auth/oidc/callback?code={code}"), &[]).await;
+    let r = callback(
+        &app,
+        &format!("{BASE}/api/v1/auth/oidc/callback?code={code}"),
+        &[],
+    )
+    .await;
     assert_denied(&r, "/login?sso_error=failed");
     // None of that consumed the real attempt.
     let r = callback(&app, &cb, std::slice::from_ref(&s.state_cookie)).await;
@@ -783,7 +806,7 @@ async fn oidc_sign_in_scenarios() {
     let r = callback(
         &app,
         &format!(
-            "{BASE}/auth/oidc/callback?error=access_denied&state={}",
+            "{BASE}/api/v1/auth/oidc/callback?error=access_denied&state={}",
             s.state
         ),
         std::slice::from_ref(&s.state_cookie),
@@ -831,14 +854,14 @@ async fn oidc_sign_in_scenarios() {
         .expect("router dropped, so the AppState has a single owner")
         .oidc = Some(Arc::new(provider));
     let app = build_router(Arc::clone(&state));
-    let r = get(&app, "/auth/providers", &[]).await;
+    let r = get(&app, "/api/v1/auth/config", &[]).await;
     assert_eq!(
         r.body,
         json!({
-            "oidc_enabled": true,
-            "local_enabled": false,
-            "oidc_only": true,
-            "oidc_button_label": "Sign in with Keycloak",
+            "oidcEnabled": true,
+            "localEnabled": false,
+            "oidcOnly": true,
+            "oidcButtonLabel": "Sign in with Keycloak",
         })
     );
     let r = local_login(&app, "plainuser", "password123").await;
@@ -849,7 +872,7 @@ async fn oidc_sign_in_scenarios() {
     );
     let r = post_json(
         &app,
-        "/auth/register",
+        "/api/v1/auth/register",
         json!({"email": "new@example.com", "username": "newuser", "password": "password123"}),
     )
     .await;

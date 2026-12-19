@@ -15,7 +15,7 @@ interface AuthState {
   activeWorkspaceSlug: string | null;
   loading: boolean;
   error: string | null;
-  /** True once the initial session check (/auth/session) has completed. */
+  /** True once the initial session check (/api/v1/auth/session) has completed. */
   initialized: boolean;
 
   login: (email: string, password: string) => Promise<void>;
@@ -95,7 +95,7 @@ function applyUser(user: UserInfo | null) {
 }
 
 // The session lives in an HttpOnly cookie set by the server (SEC-009); the
-// token is never stored in JS. Auth state is derived from /auth/session.
+// token is never stored in JS. Auth state is derived from /api/v1/auth/session.
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   workspaces: [],

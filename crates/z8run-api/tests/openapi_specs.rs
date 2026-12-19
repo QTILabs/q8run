@@ -81,7 +81,7 @@ async fn send(
 async fn register(app: &Router, name: &str) -> (String, String) {
     let req = Request::builder()
         .method("POST")
-        .uri("/auth/register")
+        .uri("/api/v1/auth/register")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({"email": format!("{name}@example.com"), "username": name, "password": "password123"})

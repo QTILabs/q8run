@@ -71,7 +71,7 @@ async fn example_flows_import_with_the_blueprint_node_chain() {
         &app,
         Request::builder()
             .method("POST")
-            .uri("/auth/register")
+            .uri("/api/v1/auth/register")
             .header("content-type", "application/json")
             .body(Body::from(
                 json!({"email":"examples@example.com","username":"examples","password":"password123"})

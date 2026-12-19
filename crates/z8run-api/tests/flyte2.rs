@@ -383,7 +383,7 @@ async fn stopping_a_flow_aborts_its_active_flyte_runs_best_effort() {
         app.clone(),
         axum::http::Request::builder()
             .method("POST")
-            .uri("/auth/register")
+            .uri("/api/v1/auth/register")
             .header("content-type", "application/json")
             .body(axum::body::Body::from(
                 json!({"email":"stop@example.com","username":"stopper","password":"password123"})

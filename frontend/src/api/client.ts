@@ -2,7 +2,7 @@ import ky from "ky";
 
 // Auth is carried by the HttpOnly session cookie (SEC-009): `credentials:
 // "include"` sends it with every request, so no Authorization header or
-// localStorage token is needed. Both /api and /auth are same-origin (the dev
+// localStorage token is needed. /api is same-origin (the dev
 // server proxies them), so the SameSite=Lax cookie is sent.
 
 let activeWorkspaceSlug: string | null = null;

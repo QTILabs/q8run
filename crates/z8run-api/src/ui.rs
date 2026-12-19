@@ -195,7 +195,7 @@ mod tests {
         for path in [
             "/api",
             "/api/v1/nope",
-            "/auth/x",
+            "/api/v1/auth/x",
             "/hook/abc/def",
             "/ws/engine",
         ] {

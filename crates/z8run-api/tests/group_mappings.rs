@@ -71,7 +71,7 @@ async fn sso_login(app: &Router, mock: &MockOidc, id: &Identity) -> String {
     let (status, headers, _) = call(
         app,
         "GET",
-        "/auth/oidc/start?return_to=%2F",
+        "/api/v1/auth/oidc/login?return_to=%2F",
         None,
         None,
         None,
@@ -160,7 +160,7 @@ async fn group_mapping_grants_and_revokes_access() {
         MockConfig {
             client_id: CLIENT_ID.into(),
             client_secret: CLIENT_SECRET.into(),
-            redirect_uri: format!("{BASE}/auth/oidc/callback"),
+            redirect_uri: format!("{BASE}/api/v1/auth/oidc/callback"),
         },
     )
     .await;
@@ -171,7 +171,7 @@ async fn group_mapping_grants_and_revokes_access() {
         ("Z8_PUBLIC_BASE_URL", BASE),
         (
             "Z8_OIDC_REDIRECT_URI",
-            &format!("{BASE}/auth/oidc/callback"),
+            &format!("{BASE}/api/v1/auth/oidc/callback"),
         ),
     ] {
         std::env::set_var(k, v);
@@ -186,7 +186,7 @@ async fn group_mapping_grants_and_revokes_access() {
     let (s, _, body) = call(
         &app,
         "POST",
-        "/auth/register",
+        "/api/v1/auth/register",
         None,
         None,
         Some(json!({"email": "owner@example.com", "username": "owner", "password": "password123"})),
@@ -201,7 +201,7 @@ async fn group_mapping_grants_and_revokes_access() {
         let (_, h, _) = call(
             &app,
             "POST",
-            "/auth/login",
+            "/api/v1/auth/login",
             None,
             None,
             Some(json!({"email":"owner@example.com","password":"password123"})),

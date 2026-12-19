@@ -312,7 +312,7 @@ pub async fn origin_guard(req: Request<Body>, next: Next) -> Result<Response, Ap
 }
 
 /// Registers a new user.
-/// POST /auth/register
+/// POST /api/v1/auth/register
 async fn register(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<RegisterRequest>,
@@ -393,7 +393,7 @@ async fn register(
 }
 
 /// Authenticates a user and returns a JWT token.
-/// POST /auth/login
+/// POST /api/v1/auth/login
 async fn login(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<LoginRequest>,
@@ -430,7 +430,7 @@ async fn login(
 }
 
 /// Returns the authenticated user's information.
-/// GET /auth/me
+/// GET /api/v1/auth/me
 async fn me(
     State(state): State<Arc<AppState>>,
     axum::Extension(claims): axum::Extension<Claims>,
@@ -440,7 +440,7 @@ async fn me(
 }
 
 /// Public session probe used on app load.
-/// GET /auth/session
+/// GET /api/v1/auth/session
 ///
 /// An absent, invalid, or expired token returns `200` with `{ "user": null }`.
 /// A valid token for a deleted user remains `401`, like every other JWT path;
@@ -470,7 +470,7 @@ async fn session(
 }
 
 /// Clears the session cookie.
-/// POST /auth/logout
+/// POST /api/v1/auth/logout
 async fn logout() -> Result<(HeaderMap, Json<serde_json::Value>), ApiError> {
     let mut headers = HeaderMap::new();
     headers.insert(
@@ -515,7 +515,8 @@ pub async fn jwt_middleware(
 }
 
 #[derive(Serialize)]
-struct ProvidersResponse {
+#[serde(rename_all = "camelCase")]
+struct AuthConfigResponse {
     oidc_enabled: bool,
     local_enabled: bool,
     oidc_only: bool,
@@ -534,9 +535,9 @@ struct OidcCallbackQuery {
     error: Option<String>,
 }
 
-async fn oidc_providers(State(state): State<Arc<AppState>>) -> Json<ProvidersResponse> {
+async fn auth_config(State(state): State<Arc<AppState>>) -> Json<AuthConfigResponse> {
     let mode = state.oidc.as_ref().map(|provider| provider.login_mode());
-    Json(ProvidersResponse {
+    Json(AuthConfigResponse {
         oidc_enabled: mode.is_some(),
         local_enabled: !mode.as_ref().is_some_and(|mode| mode.only),
         oidc_only: mode.as_ref().is_some_and(|mode| mode.only),
@@ -594,7 +595,7 @@ async fn start_oidc(
 
     let secure = if cookie_secure() { "; Secure" } else { "" };
     let cookie = HeaderValue::from_str(&format!(
-        "{}=1; HttpOnly; SameSite=Lax; Path=/auth/oidc/callback; Max-Age=600{secure}",
+        "{}=1; HttpOnly; SameSite=Lax; Path=/api/v1/auth/oidc/callback; Max-Age=600{secure}",
         oidc_state_cookie_name(&state_hash)
     ))
     .map_err(|_| ApiError::internal("Could not create OIDC state cookie"))?;
@@ -646,7 +647,7 @@ async fn oidc_callback(
     if let Some(name) = cookie_name {
         let secure = if cookie_secure() { "; Secure" } else { "" };
         let cookie = match HeaderValue::from_str(&format!(
-            "{name}=; HttpOnly; SameSite=Lax; Path=/auth/oidc/callback; Max-Age=0{secure}"
+            "{name}=; HttpOnly; SameSite=Lax; Path=/api/v1/auth/oidc/callback; Max-Age=0{secure}"
         )) {
             Ok(cookie) => cookie,
             Err(_) => {
@@ -931,8 +932,8 @@ pub fn auth_routes() -> Router<Arc<AppState>> {
         .route("/login", post(login))
         .route("/logout", post(logout))
         .route("/session", get(session))
-        .route("/providers", get(oidc_providers))
-        .route("/oidc/start", get(oidc_start))
+        .route("/config", get(auth_config))
+        .route("/oidc/login", get(oidc_start))
         .route("/oidc/callback", get(oidc_callback))
 }
 

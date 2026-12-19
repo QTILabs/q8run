@@ -30,7 +30,7 @@ async fn main() -> std::io::Result<()> {
         client_secret: env_or("Z8_OIDC_CLIENT_SECRET", "mock-only-value"),
         redirect_uri: env_or(
             "Z8_OIDC_REDIRECT_URI",
-            "http://localhost:5173/auth/oidc/callback",
+            "http://localhost:5173/api/v1/auth/oidc/callback",
         ),
     };
     let listener = tokio::net::TcpListener::bind(ADDR).await?;
