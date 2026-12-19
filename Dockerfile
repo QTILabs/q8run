@@ -69,14 +69,14 @@ WORKDIR /app
 COPY --from=backend-builder /build/target/release/z8run /app/z8run
 
 # Data directory
-RUN mkdir -p /app/data /app/data/plugins && chown -R z8run:z8run /app
+RUN mkdir -p /data/plugins && chown -R 10001:10001 /app /data
 
 USER z8run
 
 # Defaults
 ENV Z8_PORT=7700 \
     Z8_BIND=0.0.0.0 \
-    Z8_DATA_DIR=/app/data \
+    Z8_DATA_DIR=/data \
     Z8_LOG_LEVEL=info
 
 EXPOSE 7700
