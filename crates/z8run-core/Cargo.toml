@@ -36,3 +36,7 @@ zen-engine = "2"
 
 [dev-dependencies]
 tokio-test = { workspace = true }
+
+[[bench]]
+name = "zen_decision"
+harness = false
