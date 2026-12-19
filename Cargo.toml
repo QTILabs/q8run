@@ -92,7 +92,6 @@ thiserror = "2"
 anyhow = "1.0"
 
 # Config
-config = "0.15"
 dotenvy = "0.15"
 
 # Testing
