@@ -45,6 +45,7 @@ import { hasPendingFlowJob, useEngine } from "~/state/engine";
 import { useRunControls } from "~/state/runControls";
 import { type CanvasApi, FlowCanvas } from "./canvas/FlowCanvas";
 import { deleteSelection } from "./canvas/deleteActions";
+import { markOpenNodeHintShown, shouldShowOpenNodeHint } from "./nodeHint";
 import { ConfigPanel } from "./panels/ConfigPanel";
 import { ExecutionLog } from "./panels/ExecutionLog";
 import { NodePalette } from "./toolbar/NodePalette";
@@ -82,6 +83,24 @@ export function EditorPage() {
   const [paletteOpen, setPaletteOpen] = createSignal(true);
   const [pickerOpen, setPickerOpen] = createSignal(false);
   const [renaming, setRenaming] = createSignal(false);
+  // One-time hint that nodes open with a double-click; gone after 8 s or on first open.
+  const [hintOpen, setHintOpen] = createSignal(false);
+  createEffect(
+    () => editable() && editor.nodes.length > 0 && !editor.meta.configOpen,
+    (ready) => {
+      if (!ready || hintOpen() || !shouldShowOpenNodeHint()) return;
+      markOpenNodeHintShown();
+      setHintOpen(true);
+      const timer = setTimeout(() => setHintOpen(false), 8000);
+      return () => clearTimeout(timer);
+    },
+  );
+  createEffect(
+    () => editor.meta.configOpen,
+    (open) => {
+      if (open) setHintOpen(false);
+    },
+  );
   let canvasArea: HTMLDivElement | undefined;
 
   // ── Loading ────────────────────────────────────────────
@@ -213,13 +232,16 @@ export function EditorPage() {
     }
     const nodeId = editor.addNode(def, position);
     editor.selectNode(nodeId);
+    editor.openConfig(nodeId);
   };
 
   const dropNode = (type: string, screen: { x: number; y: number }) => {
     const def = findNodeDefinitionIn(type, definitions());
     const api = canvas();
     if (!def || !api) return;
-    editor.addNode(def, api.screenToFlowPosition(screen));
+    const nodeId = editor.addNode(def, api.screenToFlowPosition(screen));
+    editor.selectNode(nodeId);
+    editor.openConfig(nodeId);
   };
 
   const reload = async () => {
@@ -254,6 +276,16 @@ export function EditorPage() {
         void save();
         return;
       }
+      if (e.key === "Escape" && editor.meta.configOpen) {
+        // Dialogs, menus and pickers consume Escape themselves; this is the bare canvas case.
+        const overlay = document.querySelector(
+          '[role="dialog"],[role="menu"],[role="listbox"],[data-open]',
+        );
+        if (!e.defaultPrevented && !overlay) {
+          editor.closeConfig();
+          return;
+        }
+      }
       if (!editable()) return;
       if (mod && key === "k") {
         e.preventDefault();
@@ -268,6 +300,16 @@ export function EditorPage() {
       } else if (mod && key === "y") {
         e.preventDefault();
         editor.redo();
+      } else if (
+        e.key === "Enter" &&
+        !mod &&
+        editor.meta.selectedNodeId &&
+        !editor.meta.configOpen &&
+        // Enter on a focused button or link means "press it", not "open the node".
+        !(e.target as HTMLElement | null)?.closest?.("button,a,[role=button]")
+      ) {
+        e.preventDefault();
+        editor.openConfig(editor.meta.selectedNodeId);
       } else if (mod && key === "d") {
         e.preventDefault();
         editor.duplicateNodes(
@@ -507,6 +549,11 @@ export function EditorPage() {
                 when={flowId() === id()}
                 fallback={<PageLoading label="Loading flow…" />}
               >
+                <Show when={hintOpen()}>
+                  <output class="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full border bg-popover px-3 py-1.5 text-xs text-popover-foreground shadow-md">
+                    Double-click a node to configure it
+                  </output>
+                </Show>
                 <FlowCanvas
                   onApi={setCanvas}
                   onAddNode={() => setPickerOpen(true)}

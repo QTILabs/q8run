@@ -198,6 +198,28 @@ describe("connections and node deletion", () => {
     expect(editor.edges).toHaveLength(1);
   });
 
+  it("opens a node for configuration right after it is chained or inserted", () => {
+    const { editor, a } = chain();
+    editor.closeConfig();
+    const next = editor.addNodeAfter(a, "out", def("next")) as string;
+    flush();
+    expect(editor.meta).toMatchObject({
+      selectedNodeId: next,
+      configOpen: true,
+    });
+
+    editor.closeConfig();
+    const inserted = editor.insertNodeOnEdge(
+      editor.edges[0]?.id as string,
+      def("mid"),
+    ) as string;
+    flush();
+    expect(editor.meta).toMatchObject({
+      selectedNodeId: inserted,
+      configOpen: true,
+    });
+  });
+
   it("duplicates nodes with the connections between them", () => {
     const { editor } = chain();
     const ids = editor.nodes.map((n) => n.id);

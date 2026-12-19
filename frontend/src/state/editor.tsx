@@ -354,8 +354,10 @@ export function createEditorState(deps: EditorDeps) {
       target: id,
       targetHandle: target?.id ?? null,
     });
+    // A new node is opened for configuration straight away.
     setMeta((m) => {
       m.selectedNodeId = id;
+      m.configOpen = true;
       m.addAfter = null;
     });
     return id;
@@ -437,6 +439,7 @@ export function createEditorState(deps: EditorDeps) {
       });
       setMeta((m) => {
         m.selectedNodeId = id;
+        m.configOpen = true;
         m.insertOn = null;
       });
       return id;

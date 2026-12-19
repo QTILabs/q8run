@@ -86,6 +86,7 @@ export function FlowCanvas(props: {
     const picked = editor.nodes.filter((n) => n.selected).map((n) => n.id);
     return picked.includes(t.id) ? picked : [t.id];
   };
+  let justDragged = false;
   const [target, setTarget] = createSignal<ContextTarget>({ kind: "pane" });
 
   /** Finds the node or connection under a right-click from the DOM. */
@@ -175,12 +176,29 @@ export function FlowCanvas(props: {
           }}
           onEdgePointerEnter={({ edge }) => hoveredEdge.enter(edge.id)}
           onEdgePointerLeave={() => hoveredEdge.leave()}
-          onNodeDragStart={() => editor.beginMove()}
-          onNodeDragStop={() => editor.endMove()}
+          onNodeDragStart={() => {
+            justDragged = true;
+            editor.beginMove();
+          }}
+          onNodeDragStop={() => {
+            editor.endMove();
+            // The click that follows a drag arrives right after the pointer is released.
+            setTimeout(() => {
+              justDragged = false;
+            }, 80);
+          }}
           onNodeClick={({ node, event }) => {
             // Modifier clicks build a multi-selection; the canvas owns that.
             if (isMultiKey(event)) return;
+            // A click on the node that is already selected opens it — unless it
+            // ended a drag, which also lands here.
+            const open =
+              editable() &&
+              !justDragged &&
+              editor.meta.selectedNodeId === node.id &&
+              !editor.meta.configOpen;
             editor.selectNode(node.id);
+            if (open) editor.openConfig(node.id);
           }}
           onNodeDoubleClick={({ node }) => {
             if (editable()) editor.openConfig(node.id);
