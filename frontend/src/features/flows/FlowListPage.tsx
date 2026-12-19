@@ -1,25 +1,27 @@
 import { Field, Form, createForm, reset } from "@formisch/solid/v2";
 import {
-  Clock,
   Download,
-  Play,
+  LayoutGrid,
+  List,
   Plus,
-  Square,
+  Search,
   Trash2,
   Upload,
   Workflow,
+  X,
 } from "@lucide/solid";
 import { useNavigate, useSearchParams } from "@solidjs/router";
 import { useMutation, useQueryClient } from "@tanstack/solid-query";
-import { Errored, For, Loading, Show, createSignal } from "solid-js";
+import { Errored, Loading, Show, createMemo, createSignal } from "solid-js";
 import { flowsApi } from "~/api/flows";
 import { ConfirmDialog } from "~/components/common/ConfirmDialog";
 import { FormField } from "~/components/common/FormField";
+import { OptionSelect } from "~/components/common/OptionSelect";
 import { PageLoading, Spinner } from "~/components/common/Spinner";
 import { notifyError, notifySuccess } from "~/components/common/notify";
 import { PageShell } from "~/components/layout/AppShell";
+import { PageHeader } from "~/components/layout/PageHeader";
 import { Alert, AlertDescription } from "~/components/ui/alert";
-import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -38,24 +40,27 @@ import {
   EmptyTitle,
 } from "~/components/ui/empty";
 import { Input } from "~/components/ui/input";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import {
+  type FlowSort,
+  SORT_OPTIONS,
+  filterByStatus,
+  searchFlows,
+  sortFlows,
+  statusesOf,
+  toggleSelected,
+} from "~/lib/flowList";
 import { CreateFlowFormSchema } from "~/lib/formSchemas";
 import { formInput } from "~/lib/formisch";
 import { canEdit, ssoErrorMessage } from "~/lib/returnTo";
 import type { FlowSummary } from "~/lib/schemas";
-import { cn } from "~/lib/utils";
 import { useFlows } from "~/queries/hooks";
 import { qk } from "~/queries/keys";
 import { useAuth } from "~/state/auth";
 import { hasPendingFlowJob, useEngine } from "~/state/engine";
+import { type FlowView, flowView, setFlowView } from "~/state/preferences";
 import { useRunControls } from "~/state/runControls";
-
-/** Badge colors per (last-execution) status. */
-const STATUS_BADGE: Record<string, string> = {
-  running: "bg-blue-500/15 text-blue-500",
-  completed: "bg-emerald-500/15 text-emerald-500",
-  error: "bg-red-500/15 text-red-500",
-  interrupted: "bg-rose-500/15 text-rose-400",
-};
+import { FlowCollection } from "./FlowCollection";
 
 const first = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
@@ -84,7 +89,29 @@ export function FlowListPage() {
   const [deleteTarget, setDeleteTarget] = createSignal<FlowSummary | null>(
     null,
   );
+  const [query, setQuery] = createSignal("");
+  const [statusFilter, setStatusFilter] = createSignal("all");
+  const [sort, setSort] = createSignal<FlowSort>("updated");
+  const [selected, setSelected] = createSignal<ReadonlySet<string>>(new Set());
+  const [bulkDelete, setBulkDelete] = createSignal(false);
   let fileInput: HTMLInputElement | undefined;
+
+  const allFlows = () => (flows.status === "success" ? flows.data.flows : []);
+  const visible = createMemo(() =>
+    sortFlows(
+      filterByStatus(searchFlows(allFlows(), query()), statusFilter()),
+      sort(),
+    ),
+  );
+  // Only flows that still exist and are shown count as selected.
+  const chosen = createMemo(() =>
+    visible().filter((f) => selected().has(f.id)),
+  );
+  const statusOptions = () => [
+    { value: "all", label: "All statuses" },
+    ...statusesOf(allFlows()).map((s) => ({ value: s, label: s })),
+  ];
+  const filtering = () => query().trim() !== "" || statusFilter() !== "all";
 
   const editable = () => canEdit(auth.activeRole());
   const ssoError = () => ssoErrorMessage(first(searchParams.sso_error) ?? null);
@@ -123,6 +150,33 @@ export function FlowListPage() {
     onSuccess: ({ flow, data }) => downloadJson(flow.name, data),
     onError: (err) => notifyError(err, "Export failed"),
   }));
+
+  const removeMany = useMutation(() => ({
+    mutationFn: async (list: FlowSummary[]) => {
+      const results = await Promise.allSettled(
+        list.map((f) => flowsApi.delete(f.id)),
+      );
+      return {
+        total: list.length,
+        failed: results.filter((r) => r.status === "rejected").length,
+      };
+    },
+    onSuccess: ({ total, failed }) => {
+      refresh();
+      setSelected(new Set<string>());
+      if (failed === 0)
+        notifySuccess(`Deleted ${total} flow${total === 1 ? "" : "s"}`);
+      else
+        notifyError(
+          new Error(`${failed} of ${total} flows could not be deleted`),
+          "Bulk delete incomplete",
+        );
+    },
+  }));
+
+  const exportMany = (list: FlowSummary[]) => {
+    for (const flow of list) exportFlow.mutate(flow);
+  };
 
   const importFlow = useMutation(() => ({
     mutationFn: async (file: File) => {
@@ -176,25 +230,23 @@ export function FlowListPage() {
         onChange={onImportChosen}
       />
 
-      <div class="mb-6 flex items-center justify-between gap-4">
-        <div>
-          <h1 class="text-lg font-semibold">Flows</h1>
-          <p class="text-xs text-muted-foreground">
-            Build, run and monitor automations in this workspace.
-          </p>
-        </div>
-        <div class="flex items-center gap-2">
-          <Button
-            variant="outline"
-            disabled={!editable() || importFlow.isPending}
-            onClick={() => fileInput?.click()}
-            title="Import a .q8flow.json export"
-          >
-            {importFlow.isPending ? <Spinner /> : <Upload />} Import
-          </Button>
-          <NewFlowButton />
-        </div>
-      </div>
+      <PageHeader
+        title="Flows"
+        description="Build, run and monitor automations in this workspace."
+        actions={
+          <>
+            <Button
+              variant="outline"
+              disabled={!editable() || importFlow.isPending}
+              onClick={() => fileInput?.click()}
+              title="Import a .q8flow.json export"
+            >
+              {importFlow.isPending ? <Spinner /> : <Upload />} Import
+            </Button>
+            <NewFlowButton />
+          </>
+        }
+      />
 
       <Show when={ssoError()}>
         <Alert variant="destructive" class="mb-4" role="alert">
@@ -243,94 +295,137 @@ export function FlowListPage() {
               </Empty>
             }
           >
-            <ul class="grid gap-3">
-              <For each={flows.data.flows}>
-                {(flow) => (
-                  <li class="group relative flex items-center justify-between gap-4 rounded-lg border bg-card p-4 transition-colors hover:border-ring/50">
-                    {/* Full-card link; the action buttons sit above it. */}
-                    <a
-                      href={`/flow/${flow.id}`}
-                      class="absolute inset-0 rounded-lg"
+            <div class="mb-4 flex flex-wrap items-center gap-2">
+              <div class="relative min-w-48 flex-1 sm:max-w-xs">
+                <Search class="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  type="search"
+                  aria-label="Search flows"
+                  placeholder="Search flows…"
+                  class="pl-7"
+                  value={query()}
+                  onValueChange={setQuery}
+                />
+              </div>
+              <OptionSelect
+                aria-label="Filter by status"
+                class="w-40"
+                value={statusFilter()}
+                options={statusOptions()}
+                onChange={setStatusFilter}
+              />
+              <OptionSelect
+                aria-label="Sort flows"
+                class="w-44"
+                value={sort()}
+                options={SORT_OPTIONS}
+                onChange={(next) => setSort(next as FlowSort)}
+              />
+              <ToggleGroup
+                aria-label="List layout"
+                variant="outline"
+                class="ml-auto"
+                value={[flowView()]}
+                deselectable={false}
+                onValueChange={(v: string[]) =>
+                  v[0] && setFlowView(v[0] as FlowView)
+                }
+              >
+                <ToggleGroupItem value="table" aria-label="Table view">
+                  <List />
+                </ToggleGroupItem>
+                <ToggleGroupItem value="cards" aria-label="Card view">
+                  <LayoutGrid />
+                </ToggleGroupItem>
+              </ToggleGroup>
+            </div>
+
+            <Show when={chosen().length > 0}>
+              <div
+                role="toolbar"
+                aria-label="Bulk actions"
+                class="mb-3 flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm"
+              >
+                <span class="font-medium">{chosen().length} selected</span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => exportMany(chosen())}
+                >
+                  <Download /> Export
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  class="text-destructive"
+                  disabled={!editable() || removeMany.isPending}
+                  onClick={() => setBulkDelete(true)}
+                >
+                  <Trash2 /> Delete
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  class="ml-auto"
+                  onClick={() => setSelected(new Set<string>())}
+                >
+                  <X /> Clear
+                </Button>
+              </div>
+            </Show>
+
+            <Show
+              when={visible().length > 0}
+              fallback={
+                <Empty class="border">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <Search />
+                    </EmptyMedia>
+                    <EmptyTitle>No flows match</EmptyTitle>
+                    <EmptyDescription>
+                      Nothing matches the current search or status filter.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        setQuery("");
+                        setStatusFilter("all");
+                      }}
                     >
-                      <span class="sr-only">Open flow {flow.name}</span>
-                    </a>
-                    <div class="pointer-events-none relative min-w-0">
-                      <h2 class="truncate text-sm font-medium">{flow.name}</h2>
-                      <div class="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                        <span>
-                          {flow.nodes} nodes · {flow.edges} edges
-                        </span>
-                        <span class="flex items-center gap-1">
-                          <Clock class="size-3" />
-                          {new Date(flow.updated_at).toLocaleDateString()}
-                        </span>
-                        <Show when={flow.last_run_at}>
-                          <span class="flex items-center gap-1">
-                            <Play class="size-3" />
-                            ran{" "}
-                            {new Date(flow.last_run_at ?? "").toLocaleString()}
-                          </span>
-                        </Show>
-                      </div>
-                    </div>
-                    <div class="relative flex shrink-0 items-center gap-1">
-                      <Show when={isQueued(flow.id)}>
-                        <Badge class="bg-amber-500/15 text-amber-500">
-                          queued
-                        </Badge>
-                      </Show>
-                      <Badge
-                        class={cn(
-                          "bg-muted text-muted-foreground",
-                          STATUS_BADGE[flow.status],
-                        )}
-                      >
-                        {flow.status}
-                      </Badge>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        aria-label={`Run flow ${flow.name}`}
-                        title="Run (deploy) this flow"
-                        disabled={!editable() || start.isPending}
-                        onClick={() => start.mutate(flow.id)}
-                      >
-                        <Play />
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        aria-label={`Stop flow ${flow.name}`}
-                        title="Stop running, queued and live hooks"
-                        disabled={!editable() || stop.isPending}
-                        onClick={() => stop.mutate(flow.id)}
-                      >
-                        <Square />
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        aria-label={`Export flow ${flow.name}`}
-                        title="Export flow"
-                        onClick={() => exportFlow.mutate(flow)}
-                      >
-                        <Download />
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        class="text-destructive"
-                        aria-label={`Delete flow ${flow.name}`}
-                        disabled={!editable()}
-                        onClick={() => setDeleteTarget(flow)}
-                      >
-                        <Trash2 />
-                      </Button>
-                    </div>
-                  </li>
-                )}
-              </For>
-            </ul>
+                      Clear filters
+                    </Button>
+                  </EmptyContent>
+                </Empty>
+              }
+            >
+              <FlowCollection
+                flows={visible()}
+                view={flowView()}
+                selected={selected()}
+                onToggle={(id) => setSelected(toggleSelected(selected(), id))}
+                onToggleAll={(all) =>
+                  setSelected(
+                    all ? new Set(visible().map((f) => f.id)) : new Set(),
+                  )
+                }
+                editable={editable()}
+                isQueued={isQueued}
+                actions={{
+                  run: (f) => start.mutate(f.id),
+                  stop: (f) => stop.mutate(f.id),
+                  export: (f) => exportFlow.mutate(f),
+                  remove: (f) => setDeleteTarget(f),
+                }}
+              />
+              <p class="mt-3 text-xs text-muted-foreground" aria-live="polite">
+                {filtering()
+                  ? `${visible().length} of ${allFlows().length} flows`
+                  : `${allFlows().length} flow${allFlows().length === 1 ? "" : "s"}`}
+              </p>
+            </Show>
           </Show>
         </Loading>
       </Errored>
@@ -403,6 +498,18 @@ export function FlowListPage() {
           “{deleteTarget()?.name}”
         </span>
         ?
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={bulkDelete()}
+        title={`Delete ${chosen().length} flows`}
+        confirmLabel="Delete"
+        onConfirm={() => {
+          setBulkDelete(false);
+          removeMany.mutate(chosen());
+        }}
+        onCancel={() => setBulkDelete(false)}
+      >
+        This permanently deletes the selected flows and their run history.
       </ConfirmDialog>
     </PageShell>
   );
