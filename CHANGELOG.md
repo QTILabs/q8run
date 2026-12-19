@@ -65,8 +65,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 - WASM plugins run with a CPU budget, a time limit and an enforced memory cap (`Q8_PLUGIN_FUEL`, `Q8_PLUGIN_TIMEOUT_MS`, `Q8_PLUGIN_MAX_MEMORY_MB`), off the async runtime; a manifest can no longer raise its own memory limit (A-10)
 
 ### Removed
-- `q8run-protocol` crate: its binary WebSocket format was never used (the WebSocket has always sent JSON), and it pulled in the unmaintained `bincode`. The README no longer lists a binary protocol
-- `bins/q8run-server` placeholder, superseded by `--features embed-ui`
+- `z8run-protocol` crate: its binary WebSocket format was never used (the WebSocket has always sent JSON), and it pulled in the unmaintained `bincode`. The README no longer lists a binary protocol
+- `bins/z8run-server` placeholder, superseded by `--features embed-ui`
 
 ---
 
@@ -110,7 +110,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ## z8run 0.1.0 (upstream) - 2026-03-06
 
-Initial release of q8run.
+Initial release of z8run.
 
 ### Core Engine
 - Flow engine with DAG validation and topological scheduling
