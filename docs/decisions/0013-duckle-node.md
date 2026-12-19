@@ -1,6 +1,6 @@
 # 0013: Duckle pipeline execution node
 
-Status: proposed
+Status: accepted
 
 ## Context
 

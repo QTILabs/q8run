@@ -1,6 +1,6 @@
 # 0009: OpenAPI operation node and workspace spec library
 
-Status: proposed
+Status: accepted
 
 ## Context
 

@@ -85,7 +85,7 @@ The Flyte database belongs to the Flyte deployment, outside this chart: point Fl
 
 ## Row-level security
 
-q8run enforces workspace isolation with PostgreSQL row-level security ([ADR 0019](../decisions/0019-postgres-row-level-security.md), proposed). The role in `Q8_DB_URL` (for example `q8run_app`) must be `NOSUPERUSER NOBYPASSRLS`; q8run refuses to start otherwise. Owning the database is fine because policies are forced. To run the PostgreSQL tests locally, connect as such a role:
+q8run enforces workspace isolation with PostgreSQL row-level security ([ADR 0019](../decisions/0019-postgres-row-level-security.md), accepted). The role in `Q8_DB_URL` (for example `q8run_app`) must be `NOSUPERUSER NOBYPASSRLS`; q8run refuses to start otherwise. Owning the database is fine because policies are forced. To run the PostgreSQL tests locally, connect as such a role:
 
 ```sql
 CREATE ROLE q8run_app LOGIN PASSWORD '<password>' NOSUPERUSER NOBYPASSRLS;

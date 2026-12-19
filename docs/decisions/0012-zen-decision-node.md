@@ -1,6 +1,6 @@
 # 0012: Local ZEN decision node
 
-Status: proposed
+Status: accepted
 
 ## Context
 
@@ -20,4 +20,4 @@ Status: proposed
 - An executing `zen_decision` node owns one worker thread and one compiled decision. Dropping the executor closes the worker channel; cancellation drops the active evaluation when its response receiver closes.
 - Decision changes require saving a new flow revision and use the immutable snapshot selected for that execution.
 - JDM syntax and graph structure are validated by `zen-engine`; this does not add a general-purpose schema/type checker for every expression or prove a throughput target.
-- This decision remains proposed; it records implementation direction, not a claim about deployment or benchmark performance.
+- This decision is accepted; it records implementation direction, not a claim about deployment or benchmark performance.

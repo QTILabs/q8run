@@ -1,6 +1,6 @@
 # Blueprint alignment
 
-Source: "q8run Fork Master Architecture & Implementation Guide" (internal PDF blueprint, phases 1–4). The table shows the state after ADR 0020–0024. Every ADR named here is proposed until accepted. "Kept different" means the blueprint text is obsolete or the current design is safer; the reason column says which.
+Source: "q8run Fork Master Architecture & Implementation Guide" (internal PDF blueprint, phases 1–4). The table shows the state after ADR 0020–0024. Every ADR named here is accepted. "Kept different" means the blueprint text is obsolete or the current design is safer; the reason column says which.
 
 | Blueprint item | Status | Reason / anchor |
 |---|---|---|

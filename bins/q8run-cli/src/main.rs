@@ -5,6 +5,7 @@
 
 mod desktop;
 mod init;
+mod migrate_z8run;
 mod secrets;
 
 use clap::{Parser, Subcommand};
@@ -77,6 +78,26 @@ enum Commands {
     Plugin {
         #[command(subcommand)]
         action: PluginAction,
+    },
+
+    /// Migrate a z8run database (and optionally an env file) to q8run
+    ///
+    /// SQLite: copies z8run.db to q8run.db next to it (the original stays) and
+    /// renames integration_bindings.z8_binding_id. PostgreSQL: renames the column
+    /// in place (back up first, then pass --yes). See docs/guides/migrate-from-z8run.md.
+    MigrateFromZ8run {
+        /// SQLite data directory, file or URL, or a postgres:// URL
+        #[arg(long)]
+        db_url: String,
+        /// Also write <file>.q8 with Z8_ variables renamed to Q8_
+        #[arg(long)]
+        env_file: Option<std::path::PathBuf>,
+        /// Show what would change without changing anything
+        #[arg(long)]
+        dry_run: bool,
+        /// Confirm an in-place PostgreSQL change after a backup
+        #[arg(long)]
+        yes: bool,
     },
 
     /// Show system information
@@ -182,6 +203,14 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         }
         Some(Commands::Migrate { db_url }) => {
             cmd_migrate(db_url, &data_dir).await?;
+        }
+        Some(Commands::MigrateFromZ8run {
+            db_url,
+            env_file,
+            dry_run,
+            yes,
+        }) => {
+            migrate_z8run::run(&db_url, env_file.as_deref(), dry_run, yes).await?;
         }
         Some(Commands::Plugin { action }) => {
             cmd_plugin(action, &data_dir).await?;

@@ -1,6 +1,6 @@
 # 0018: Duckle MCP transport and vault params
 
-Status: proposed
+Status: accepted
 
 ## Context
 

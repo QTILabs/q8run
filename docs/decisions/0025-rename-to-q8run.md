@@ -1,6 +1,6 @@
 # 0025: Rename z8run to q8run
 
-Status: proposed
+Status: accepted
 
 ## Context
 

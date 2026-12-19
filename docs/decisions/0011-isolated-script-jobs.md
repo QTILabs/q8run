@@ -1,6 +1,6 @@
 # 0011: Isolated script jobs
 
-Status: proposed
+Status: accepted
 
 ## Context
 
@@ -20,4 +20,4 @@ Status: proposed
 - Operators provide and maintain the runner images and a Kubernetes cluster whose NetworkPolicy implementation enforces the deny rules. There is no host-process fallback.
 - Python runs offline without dependency downloads; TypeScript denies permissions by default and does not resolve remote modules. User code must fit the declared resource and I/O limits.
 - Fake Kubernetes API tests and local restricted-container smoke tests do not establish scheduling behavior or policy enforcement on a live cluster. A disposable-namespace smoke remains an operational check.
-- This decision remains proposed; it records implementation direction, not a claim that the external Kubernetes environment is deployed or validated.
+- This decision is accepted; it records implementation direction, not a claim that the external Kubernetes environment is deployed or validated.

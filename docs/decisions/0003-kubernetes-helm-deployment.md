@@ -1,6 +1,6 @@
 # 0003: Kubernetes deployment with a Helm chart
 
-Status: proposed
+Status: accepted
 
 ## Context
 

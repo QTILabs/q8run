@@ -1,6 +1,6 @@
 # 0019: PostgreSQL row-level security for workspace isolation
 
-Status: proposed
+Status: accepted
 
 ## Context
 

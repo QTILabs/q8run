@@ -1,6 +1,6 @@
 # 0008: MCP client node and tool inspector
 
-Status: proposed
+Status: accepted
 
 ## Context
 

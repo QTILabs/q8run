@@ -1,6 +1,6 @@
 # 0023: Swagger 2.0 import for the OpenAPI spec library
 
-Status: proposed
+Status: accepted
 
 ## Context
 

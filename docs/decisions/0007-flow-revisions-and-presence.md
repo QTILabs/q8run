@@ -1,6 +1,6 @@
 # 0007: Flow revisions and editor presence
 
-Status: proposed
+Status: accepted
 
 ## Context
 

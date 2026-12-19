@@ -1,6 +1,6 @@
 # 0010: Resonate durable-promise bridge
 
-Status: proposed
+Status: accepted
 
 ## Context
 
