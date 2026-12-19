@@ -14,7 +14,6 @@ edition = "2021"
 rust-version = "1.94"
 license = "Apache-2.0 OR MIT"
 repository = "https://github.com/QTILabs/q8run"
-homepage = "https://github.com/QTILabs/q8run"
 authors = ["q8run <q8run@qti.co.id>"]
 
 [workspace.dependencies]
