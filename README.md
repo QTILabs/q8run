@@ -11,9 +11,9 @@
 
 <p align="center">
   <a href="https://github.com/QTILabs/q8run/actions/workflows/ci.yml"><img src="https://github.com/QTILabs/q8run/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://github.com/QTILabs/q8run/releases"><img src="https://img.shields.io/github/v/release/q8run/q8run?style=flat-square&color=06B6D4" alt="Release" /></a>
+  <a href="https://github.com/QTILabs/q8run/releases"><img src="https://img.shields.io/github/v/release/QTILabs/q8run?style=flat-square&color=06B6D4" alt="Release" /></a>
   <a href="https://github.com/QTILabs/q8run/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0%20%2F%20MIT-blue?style=flat-square" alt="License" /></a>
-  <a href="https://github.com/QTILabs/q8run/stargazers"><img src="https://img.shields.io/github/stars/q8run/q8run?style=flat-square" alt="Stars" /></a>
+  <a href="https://github.com/QTILabs/q8run/stargazers"><img src="https://img.shields.io/github/stars/QTILabs/q8run?style=flat-square" alt="Stars" /></a>
   <a href="https://crates.io/crates/q8run"><img src="https://img.shields.io/crates/v/q8run?style=flat-square&color=e6522c" alt="Crates.io" /></a>
   <a href="https://github.com/QTILabs/q8run/pkgs/container/q8run-api"><img src="https://img.shields.io/badge/ghcr.io-q8run--api-2496ED?style=flat-square&logo=docker" alt="Docker" /></a>
 </p>
