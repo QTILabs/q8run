@@ -1,6 +1,6 @@
 # 0004: OIDC groups claim and login modes
 
-Status: proposed
+Status: accepted
 
 ## Context
 

@@ -1,6 +1,6 @@
 # 0016: Helm service URLs and OIDC provisioning
 
-Status: proposed
+Status: accepted
 
 ## Context
 

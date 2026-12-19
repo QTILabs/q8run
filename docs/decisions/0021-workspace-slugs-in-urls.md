@@ -1,6 +1,6 @@
 # 0021: Workspace slugs in URLs
 
-Status: proposed
+Status: accepted
 
 ## Context
 

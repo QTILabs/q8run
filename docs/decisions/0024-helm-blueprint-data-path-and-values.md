@@ -1,6 +1,6 @@
 # 0024: Helm data path `/data` and `oidc.issuerUrl`
 
-Status: proposed
+Status: accepted
 
 ## Context
 

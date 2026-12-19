@@ -1,6 +1,6 @@
 # 0006: Workspace member list and invite links
 
-Status: proposed
+Status: accepted
 
 ## Context
 

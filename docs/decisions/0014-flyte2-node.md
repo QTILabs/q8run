@@ -1,6 +1,6 @@
 # 0014: Flyte 2 task execution node
 
-Status: proposed
+Status: accepted
 
 ## Context
 

@@ -1,6 +1,6 @@
 # 0022: Auth routes under /api/v1/auth
 
-Status: proposed
+Status: accepted
 
 ## Context
 Auth routes lived at `/auth/*`, outside the versioned API. The blueprint §2.2 puts them under `/api/v1/auth` and asks for `GET /api/v1/auth/config`. Earlier ADRs chose `/auth/providers` (ADR 0004) and the `/auth/oidc/callback` path.

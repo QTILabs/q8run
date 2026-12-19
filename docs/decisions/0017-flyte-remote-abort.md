@@ -1,6 +1,6 @@
 # 0017: Flyte remote abort
 
-Status: proposed
+Status: accepted
 
 ## Context
 

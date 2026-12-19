@@ -1,6 +1,6 @@
 # 0001: Identity — local accounts with OAuth 2.0 / OIDC sign-in
 
-Status: proposed
+Status: accepted
 
 ## Context
 
@@ -23,4 +23,3 @@ z8run remains a standalone product with its own users, workspaces, memberships, 
 ## Consequences
 
 - The configured provider limit is one. OIDC login and explicit linking are implemented as recorded in [status](../status.md).
-- This ADR remains proposed; implementation facts do not imply the decision has been accepted.

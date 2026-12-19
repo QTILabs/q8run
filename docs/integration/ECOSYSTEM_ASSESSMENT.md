@@ -21,6 +21,6 @@ Before proposing an integration, establish:
 - One explicit owner for retries and idempotency, including protection against repeating external side effects.
 - Immutable or version-pinned rules and inputs wherever replay or reproducibility matters.
 - Defined error/status semantics, observability, and operational ownership for failures and upgrades.
-- Capability and governance review before any third-party plugin release, consistent with the proposed [ADR 0002](../decisions/0002-generic-connectors-and-capability-plugins.md#decision).
+- Capability and governance review before any third-party plugin release, consistent with [ADR 0002](../decisions/0002-generic-connectors-and-capability-plugins.md#decision).
 
 This assessment selects no integration and does not change product status. Any future proposal needs a concrete ownership boundary and evidence for tenant authorization, secret handling, and execution behavior before implementation or support claims.

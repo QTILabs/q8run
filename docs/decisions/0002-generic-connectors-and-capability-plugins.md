@@ -1,6 +1,6 @@
 # 0002: Capability-based plugins and generic connectors
 
-Status: proposed
+Status: accepted
 
 ## Context
 
@@ -25,4 +25,4 @@ z8run owns flows, immutable deployment revisions, runs, workspace authorization,
 - Installed plugins that request capabilities require `z8run plugin approve` after review; approved host I/O remains limited to the declared import and capability set.
 - The generic connector boundary is implemented in z8run; no specific external connector or local-environment integration is currently shipped.
 - High-availability execution and third-party plugin governance remain release gates for broader production use.
-- This ADR remains proposed; current implementation facts and roadmap items are tracked separately in [status](../status.md).
+- This ADR is accepted; current implementation facts and roadmap items are tracked separately in [status](../status.md).

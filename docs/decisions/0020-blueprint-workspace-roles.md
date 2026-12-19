@@ -1,6 +1,6 @@
 # 0020: Blueprint workspace roles
 
-Status: proposed
+Status: accepted
 
 ## Context
 

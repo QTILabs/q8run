@@ -1,6 +1,6 @@
 # 0015: Cluster plugin store
 
-Status: proposed
+Status: accepted
 
 ## Context
 

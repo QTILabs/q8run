@@ -1,6 +1,6 @@
 # 0005: OIDC group to workspace role mapping
 
-Status: proposed
+Status: accepted
 
 ## Context
 
