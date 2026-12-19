@@ -18,6 +18,47 @@ use crate::repository::{
 };
 use crate::{conflict_or_db, oidc_username, StorageError};
 
+type Tx = sqlx::Transaction<'static, sqlx::Postgres>;
+type Conn = sqlx::pool::PoolConnection<sqlx::Postgres>;
+
+/// Transaction that sees only `workspace_id`'s rows under row-level security.
+pub async fn tenant_tx(pool: &PgPool, workspace_id: Uuid) -> Result<Tx, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT set_config('z8run.workspace_id', $1, true)")
+        .bind(workspace_id.to_string())
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+/// Transaction for cross-workspace system work (workers, scheduler, ingress lookup, sign-in).
+pub async fn system_tx(pool: &PgPool) -> Result<Tx, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT set_config('z8run.rls_bypass', 'on', true)")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+/// Connection that sees only `workspace_id`'s rows; the context is cleared when it is released.
+pub async fn tenant_conn(pool: &PgPool, workspace_id: Uuid) -> Result<Conn, sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SELECT set_config('z8run.workspace_id', $1, false)")
+        .bind(workspace_id.to_string())
+        .execute(&mut *conn)
+        .await?;
+    Ok(conn)
+}
+
+/// Connection for cross-workspace system work; the context is cleared when it is released.
+pub async fn system_conn(pool: &PgPool) -> Result<Conn, sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    sqlx::query("SELECT set_config('z8run.rls_bypass', 'on', false)")
+        .execute(&mut *conn)
+        .await?;
+    Ok(conn)
+}
+
 #[derive(sqlx::FromRow)]
 struct PgExecutionHistoryRow {
     id: String,
@@ -104,6 +145,20 @@ impl PgStorage {
     pub async fn new(database_url: &str) -> Result<Self, StorageError> {
         let pool = PgPoolOptions::new()
             .max_connections(10)
+            // Row-level-security context is session-scoped on pooled connections; clear it on
+            // release so a connection never carries a tenant or system context to its next user.
+            // An error here closes the connection instead of returning it to the pool.
+            .after_release(|conn, _| {
+                Box::pin(async move {
+                    sqlx::query(
+                        "SELECT set_config('z8run.workspace_id', '', false), \
+                                set_config('z8run.rls_bypass', '', false)",
+                    )
+                    .execute(conn)
+                    .await?;
+                    Ok(true)
+                })
+            })
             .connect(database_url)
             .await
             .map_err(|e| {
@@ -118,8 +173,21 @@ impl PgStorage {
         &self.pool
     }
 
-    /// Runs migrations on this pool.
+    /// Runs migrations on this pool. Refuses roles that row-level security cannot constrain.
     pub async fn migrate(&self) -> Result<(), StorageError> {
+        let bypasses: bool = sqlx::query_scalar(
+            "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        if bypasses {
+            return Err(StorageError::Database(
+                "PostgreSQL role is a superuser or has BYPASSRLS, so row-level security cannot \
+                 isolate workspaces; connect z8run with a non-superuser role without BYPASSRLS \
+                 (see docs/knowledge/SHARED_POSTGRES.md)"
+                    .into(),
+            ));
+        }
         crate::migration::run_pg_migrations(&self.pool).await
     }
 
@@ -184,6 +252,7 @@ impl PgStorage {
         flow_id: Uuid,
         limit: usize,
     ) -> Result<Vec<ExecutionRecord>, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let flow_id_str = flow_id.to_string();
         let limit_i64 = limit as i64;
 
@@ -198,7 +267,7 @@ impl PgStorage {
         )
         .bind(&flow_id_str)
         .bind(limit_i64)
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *conn)
         .await?;
 
         let mut records = Vec::with_capacity(rows.len());
@@ -240,6 +309,7 @@ impl FlowRepository for PgStorage {
         flow: &Flow,
         created_by: Option<Uuid>,
     ) -> Result<(), StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let data =
             serde_json::to_value(flow).map_err(|e| StorageError::Serialization(e.to_string()))?;
         let created_by = created_by.map(|user_id| user_id.to_string());
@@ -271,8 +341,15 @@ impl FlowRepository for PgStorage {
         .bind(workspace_id.to_string())
         .bind(flow.created_at)
         .bind(created_by.as_deref())
-        .execute(&self.pool)
-        .await?;
+        .execute(&mut *conn)
+        .await;
+        // Row-level security rejects the upsert of a row owned by another workspace.
+        let result = match result {
+            Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some("42501") => {
+                return Err(StorageError::FlowNotFound(flow.id));
+            }
+            other => other?,
+        };
 
         if result.rows_affected() == 0 {
             return Err(StorageError::FlowNotFound(flow.id));
@@ -287,6 +364,7 @@ impl FlowRepository for PgStorage {
         expected_revision: i64,
         updated_by: Uuid,
     ) -> Result<i64, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let data =
             serde_json::to_value(flow).map_err(|e| StorageError::Serialization(e.to_string()))?;
         let updated: Option<(i64,)> = sqlx::query_as(
@@ -308,7 +386,7 @@ impl FlowRepository for PgStorage {
         .bind(flow.id.to_string())
         .bind(workspace_id.to_string())
         .bind(expected_revision)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
 
         if let Some((revision,)) = updated {
@@ -318,7 +396,7 @@ impl FlowRepository for PgStorage {
             sqlx::query_as("SELECT 1 FROM flows WHERE id = $1 AND workspace_id = $2")
                 .bind(flow.id.to_string())
                 .bind(workspace_id.to_string())
-                .fetch_optional(&self.pool)
+                .fetch_optional(&mut *conn)
                 .await?;
         if exists.is_some() {
             Err(StorageError::Conflict("flow revision changed".to_string()))
@@ -332,13 +410,14 @@ impl FlowRepository for PgStorage {
         workspace_id: Uuid,
         id: Uuid,
     ) -> Result<FlowWithRevision, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let (data, revision, updated_by): (serde_json::Value, i64, Option<String>) =
             sqlx::query_as(
                 "SELECT data, revision, updated_by FROM flows WHERE id = $1 AND workspace_id = $2",
             )
             .bind(id.to_string())
             .bind(workspace_id.to_string())
-            .fetch_optional(&self.pool)
+            .fetch_optional(&mut *conn)
             .await?
             .ok_or(StorageError::FlowNotFound(id))?;
 
@@ -355,12 +434,13 @@ impl FlowRepository for PgStorage {
         workspace_id: Uuid,
         id: Uuid,
     ) -> Result<(i64, Option<Uuid>), StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let (revision, updated_by): (i64, Option<String>) = sqlx::query_as(
             "SELECT revision, updated_by FROM flows WHERE id = $1 AND workspace_id = $2",
         )
         .bind(id.to_string())
         .bind(workspace_id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?
         .ok_or(StorageError::FlowNotFound(id))?;
 
@@ -375,11 +455,12 @@ impl FlowRepository for PgStorage {
         workspace_id: Uuid,
         id: Uuid,
     ) -> Result<Flow, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let row: (serde_json::Value,) =
             sqlx::query_as("SELECT data FROM flows WHERE id = $1 AND workspace_id = $2")
                 .bind(id.to_string())
                 .bind(workspace_id.to_string())
-                .fetch_optional(&self.pool)
+                .fetch_optional(&mut *conn)
                 .await?
                 .ok_or(StorageError::FlowNotFound(id))?;
 
@@ -390,11 +471,12 @@ impl FlowRepository for PgStorage {
         &self,
         workspace_id: Uuid,
     ) -> Result<Vec<FlowWithRevision>, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let rows: Vec<(serde_json::Value, i64, Option<String>)> = sqlx::query_as(
             "SELECT data, revision, updated_by FROM flows WHERE workspace_id = $1 ORDER BY updated_at DESC",
         )
         .bind(workspace_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *conn)
         .await?;
         parse_flows(rows)
     }
@@ -405,7 +487,7 @@ impl FlowRepository for PgStorage {
         id: Uuid,
     ) -> Result<(), StorageError> {
         let id_str = id.to_string();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = tenant_tx(&self.pool, workspace_id).await?;
 
         let bound: Option<(i32,)> = sqlx::query_as(
             "SELECT 1 FROM integration_bindings WHERE workspace_id = $1 AND flow_id = $2",
@@ -446,9 +528,10 @@ impl FlowRepository for PgStorage {
     }
 
     async fn get_flow_workspace(&self, id: Uuid) -> Result<Uuid, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let row: (String,) = sqlx::query_as("SELECT workspace_id FROM flows WHERE id = $1")
             .bind(id.to_string())
-            .fetch_optional(&self.pool)
+            .fetch_optional(&mut *conn)
             .await?
             .ok_or(StorageError::FlowNotFound(id))?;
         parse_uuid(&row.0)
@@ -470,7 +553,7 @@ impl FlowRepository for PgStorage {
 
         // Snapshot and routes change together or not at all, so a hook can
         // never match a route whose snapshot is missing or stale.
-        let mut tx = self.pool.begin().await?;
+        let mut tx = tenant_tx(&self.pool, workspace_id).await?;
 
         let owned: Option<(i32,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = $1 AND workspace_id = $2 FOR UPDATE")
@@ -548,7 +631,7 @@ impl FlowRepository for PgStorage {
         let user_id_str = deployed_by.map(|u| u.to_string());
         let snapshot_json = serde_json::to_value(snapshot)
             .map_err(|e| StorageError::Serialization(e.to_string()))?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = tenant_tx(&self.pool, workspace_id).await?;
         let owned: Option<(i32,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = $1 AND workspace_id = $2 FOR UPDATE")
                 .bind(&flow_id_str)
@@ -640,6 +723,7 @@ impl FlowRepository for PgStorage {
         method: &str,
         path: &str,
     ) -> Result<Option<WorkspaceHookMatch>, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let row: Option<(String, Option<String>, String)> = sqlx::query_as(
             r#"SELECT r.workspace_id, r.user_id, r.node_id FROM hook_routes r
                JOIN flow_deployments d ON d.flow_id = r.flow_id AND d.workspace_id = r.workspace_id AND d.revision_id IS NOT NULL
@@ -649,7 +733,7 @@ impl FlowRepository for PgStorage {
         .bind(flow_id.to_string())
         .bind(method)
         .bind(path)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
 
         row.map(|(ws, uid, node_id)| {
@@ -667,6 +751,7 @@ impl FlowRepository for PgStorage {
         workspace_id: Uuid,
         flow_id: Uuid,
     ) -> Result<Option<Flow>, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let row: Option<(serde_json::Value,)> = sqlx::query_as(
             r#"SELECT r.snapshot FROM flow_deployments d
                JOIN deployment_revisions r ON r.revision_id = d.revision_id AND r.flow_id = d.flow_id AND r.workspace_id = d.workspace_id
@@ -675,7 +760,7 @@ impl FlowRepository for PgStorage {
         )
         .bind(flow_id.to_string())
         .bind(workspace_id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
 
         row.map(|(json,)| {
@@ -690,7 +775,7 @@ impl FlowRepository for PgStorage {
         flow_id: Uuid,
     ) -> Result<(), StorageError> {
         let flow_id_str = flow_id.to_string();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = tenant_tx(&self.pool, workspace_id).await?;
         let owned: Option<(i32,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = $1 AND workspace_id = $2 FOR UPDATE")
                 .bind(&flow_id_str)
@@ -722,13 +807,14 @@ impl FlowRepository for PgStorage {
         flow_id: Uuid,
         revision_id: Uuid,
     ) -> Result<Option<Flow>, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let row: Option<(serde_json::Value,)> = sqlx::query_as(
             "SELECT snapshot FROM deployment_revisions WHERE revision_id = $1 AND flow_id = $2 AND workspace_id = $3",
         )
         .bind(revision_id.to_string())
         .bind(flow_id.to_string())
         .bind(workspace_id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
         row.map(|(json,)| {
             serde_json::from_value(json).map_err(|e| StorageError::Serialization(e.to_string()))
@@ -748,7 +834,7 @@ impl FlowRepository for PgStorage {
         binding_id: Uuid,
         key_id: Uuid,
     ) -> Result<(), StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = tenant_tx(&self.pool, workspace_id).await?;
         let account_workspace: Option<(String,)> = sqlx::query_as(
             "SELECT workspace_id FROM integration_accounts WHERE connector = $1 AND external_account_id = $2 FOR UPDATE",
         )
@@ -812,7 +898,7 @@ impl FlowRepository for PgStorage {
         binding_id: Uuid,
         new_key_id: Uuid,
     ) -> Result<Uuid, StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = tenant_tx(&self.pool, workspace_id).await?;
         let status: Option<(String,)> = sqlx::query_as(
             "SELECT status FROM integration_bindings WHERE workspace_id = $1 AND connector = $2 AND z8_binding_id = $3 FOR UPDATE",
         )
@@ -868,6 +954,7 @@ impl FlowRepository for PgStorage {
         binding_id: Uuid,
         key_id: Uuid,
     ) -> Result<(), StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let result = sqlx::query(
             "UPDATE integration_keys SET state = 'disabled' WHERE key_id = $1 AND binding_id = $2 AND state IN ('retiring', 'disabled') AND binding_id IN (SELECT z8_binding_id FROM integration_bindings WHERE workspace_id = $3 AND connector = $4)",
         )
@@ -875,7 +962,7 @@ impl FlowRepository for PgStorage {
         .bind(binding_id.to_string())
         .bind(workspace_id.to_string())
         .bind(connector)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?;
         if result.rows_affected() == 0 {
             return Err(StorageError::IntegrationKeyNotFound(key_id));
@@ -888,7 +975,7 @@ impl FlowRepository for PgStorage {
         connector: &str,
         binding_id: Uuid,
     ) -> Result<Vec<Uuid>, StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = tenant_tx(&self.pool, workspace_id).await?;
         let exists: Option<(i32,)> = sqlx::query_as(
             "SELECT 1 FROM integration_bindings WHERE workspace_id = $1 AND connector = $2 AND z8_binding_id = $3 FOR UPDATE",
         )
@@ -925,6 +1012,7 @@ impl FlowRepository for PgStorage {
         binding_id: Uuid,
         key_id: Uuid,
     ) -> Result<Option<IntegrationIngressContext>, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let row: Option<(String, String, String, String, String, String, String, Option<String>)> = sqlx::query_as(
             "SELECT b.workspace_id, b.connector, b.external_account_id, b.source_kind, b.source_ref, b.flow_id, b.deployment_revision_id, k.state
              FROM integration_bindings b
@@ -933,7 +1021,7 @@ impl FlowRepository for PgStorage {
         )
         .bind(binding_id.to_string())
         .bind(key_id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
         row.map(
             |(workspace, connector, account, source_kind, source_ref, flow, revision, key)| {
@@ -968,7 +1056,7 @@ impl FlowRepository for PgStorage {
     ) -> Result<IntegrationReceiptOutcome, StorageError> {
         use IntegrationReceiptOutcome as O;
         let binding = binding_id.to_string();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = system_tx(&self.pool).await?;
         let workspace: Option<(String,)> = sqlx::query_as(
             "SELECT workspace_id FROM integration_bindings WHERE z8_binding_id = $1",
         )
@@ -1082,6 +1170,7 @@ impl FlowRepository for PgStorage {
         now: chrono::DateTime<chrono::Utc>,
         lease_until: chrono::DateTime<chrono::Utc>,
     ) -> Result<Option<IntegrationRunClaim>, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let row: Option<(String, String, String, String, serde_json::Value)> = sqlx::query_as(
             "UPDATE integration_runs
              SET status = 'running', worker_id = $1, started_at = $2, lease_until = $3
@@ -1093,7 +1182,7 @@ impl FlowRepository for PgStorage {
         .bind(worker_id)
         .bind(now)
         .bind(lease_until)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
         let Some((run, workspace, binding, revision, event_body)) = row else {
             return Ok(None);
@@ -1104,7 +1193,7 @@ impl FlowRepository for PgStorage {
             )
             .bind(&binding)
             .bind(&workspace)
-            .fetch_one(&self.pool)
+            .fetch_one(&mut *conn)
             .await?;
         Ok(Some(IntegrationRunClaim {
             run_id: parse_uuid(&run)?,
@@ -1126,6 +1215,7 @@ impl FlowRepository for PgStorage {
         now: chrono::DateTime<chrono::Utc>,
         lease_until: chrono::DateTime<chrono::Utc>,
     ) -> Result<bool, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         Ok(sqlx::query(
             "UPDATE integration_runs SET lease_until = $4
              WHERE run_id = $1 AND worker_id = $2 AND status = 'running' AND lease_until > $3",
@@ -1134,7 +1224,7 @@ impl FlowRepository for PgStorage {
         .bind(worker_id)
         .bind(now)
         .bind(lease_until)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?
         .rows_affected()
             == 1)
@@ -1149,6 +1239,7 @@ impl FlowRepository for PgStorage {
         error: Option<&str>,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<bool, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         if !matches!(
             status,
             IntegrationRunState::Completed | IntegrationRunState::Failed
@@ -1165,7 +1256,7 @@ impl FlowRepository for PgStorage {
         .bind(finished_at)
         .bind(error)
         .bind(now)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?
         .rows_affected()
             == 1)
@@ -1175,13 +1266,14 @@ impl FlowRepository for PgStorage {
         &self,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<u64, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         Ok(sqlx::query(
             "UPDATE integration_runs
              SET status = 'indeterminate', finished_at = $1, error = 'lease expired while running'
              WHERE status = 'running' AND (lease_until IS NULL OR lease_until <= $1)",
         )
         .bind(now)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?
         .rows_affected())
     }
@@ -1189,7 +1281,7 @@ impl FlowRepository for PgStorage {
     async fn enqueue_flow_job(&self, job: NewFlowJob) -> Result<(), StorageError> {
         let snapshot = serde_json::to_value(&job.snapshot)
             .map_err(|e| StorageError::Serialization(e.to_string()))?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = tenant_tx(&self.pool, job.workspace_id).await?;
         let owned: Option<(i32,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = $1 AND workspace_id = $2 FOR UPDATE")
                 .bind(job.flow_id.to_string())
@@ -1234,6 +1326,7 @@ impl FlowRepository for PgStorage {
         now: chrono::DateTime<chrono::Utc>,
         lease_until: chrono::DateTime<chrono::Utc>,
     ) -> Result<Option<FlowJobClaim>, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         type Row = (
             String,
             String,
@@ -1256,7 +1349,7 @@ impl FlowRepository for PgStorage {
         .bind(worker_id)
         .bind(now)
         .bind(lease_until)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
         row.map(
             |(
@@ -1295,6 +1388,7 @@ impl FlowRepository for PgStorage {
         now: chrono::DateTime<chrono::Utc>,
         lease_until: chrono::DateTime<chrono::Utc>,
     ) -> Result<bool, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         Ok(sqlx::query(
             "UPDATE flow_jobs SET lease_until = $4 WHERE job_id = $1 AND worker_id = $2 AND status = 'running' AND lease_until > $3",
         )
@@ -1302,7 +1396,7 @@ impl FlowRepository for PgStorage {
         .bind(worker_id)
         .bind(now)
         .bind(lease_until)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?
         .rows_affected() == 1)
     }
@@ -1312,12 +1406,13 @@ impl FlowRepository for PgStorage {
         job_id: Uuid,
         worker_id: &str,
     ) -> Result<bool, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         Ok(sqlx::query_scalar::<_, bool>(
             "SELECT cancel_requested FROM flow_jobs WHERE job_id = $1 AND worker_id = $2 AND status = 'running'",
         )
         .bind(job_id.to_string())
         .bind(worker_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?
         .unwrap_or(false))
     }
@@ -1331,6 +1426,7 @@ impl FlowRepository for PgStorage {
         error: Option<&str>,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<bool, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         if !matches!(
             status,
             FlowJobState::Completed | FlowJobState::Failed | FlowJobState::Stopped
@@ -1346,7 +1442,7 @@ impl FlowRepository for PgStorage {
         .bind(finished_at)
         .bind(error)
         .bind(now)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?
         .rows_affected() == 1)
     }
@@ -1359,6 +1455,7 @@ impl FlowRepository for PgStorage {
         next_poll_at: chrono::DateTime<chrono::Utc>,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<bool, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         Ok(sqlx::query(
             "UPDATE flow_jobs SET status = 'waiting_external', checkpoint_ciphertext = $3, checkpoint_nonce = $4, next_poll_at = $5, worker_id = NULL, lease_until = NULL WHERE job_id = $1 AND worker_id = $2 AND status = 'running' AND cancel_requested = FALSE AND lease_until > $6",
         )
@@ -1368,7 +1465,7 @@ impl FlowRepository for PgStorage {
         .bind(checkpoint.nonce)
         .bind(next_poll_at)
         .bind(now)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?
         .rows_affected() == 1)
     }
@@ -1379,6 +1476,7 @@ impl FlowRepository for PgStorage {
         now: chrono::DateTime<chrono::Utc>,
         lease_until: chrono::DateTime<chrono::Utc>,
     ) -> Result<Option<FlowJobClaim>, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         type Row = (
             String,
             String,
@@ -1403,7 +1501,7 @@ impl FlowRepository for PgStorage {
         .bind(worker_id)
         .bind(now)
         .bind(lease_until)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
         row.map(
             |(
@@ -1443,6 +1541,7 @@ impl FlowRepository for PgStorage {
         next_poll_at: chrono::DateTime<chrono::Utc>,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<bool, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         Ok(sqlx::query(
             "UPDATE flow_jobs SET checkpoint_ciphertext = $3, checkpoint_nonce = $4, next_poll_at = $5, external_worker_id = NULL, external_lease_until = NULL WHERE job_id = $1 AND external_worker_id = $2 AND status = 'waiting_external' AND external_lease_until > $6",
         )
@@ -1452,7 +1551,7 @@ impl FlowRepository for PgStorage {
         .bind(checkpoint.nonce)
         .bind(next_poll_at)
         .bind(now)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?
         .rows_affected() == 1)
     }
@@ -1464,6 +1563,7 @@ impl FlowRepository for PgStorage {
         checkpoint: EncryptedFlowCheckpoint,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<bool, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         Ok(sqlx::query(
             "UPDATE flow_jobs SET status = 'queued', checkpoint_ciphertext = $3, checkpoint_nonce = $4, next_poll_at = NULL, external_worker_id = NULL, external_lease_until = NULL, error = NULL WHERE job_id = $1 AND external_worker_id = $2 AND status = 'waiting_external' AND cancel_requested = FALSE AND external_lease_until > $5",
         )
@@ -1472,7 +1572,7 @@ impl FlowRepository for PgStorage {
         .bind(checkpoint.ciphertext)
         .bind(checkpoint.nonce)
         .bind(now)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?
         .rows_affected() == 1)
     }
@@ -1486,6 +1586,7 @@ impl FlowRepository for PgStorage {
         error: Option<&str>,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<bool, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         if !matches!(
             status,
             FlowJobState::Failed | FlowJobState::Stopped | FlowJobState::Indeterminate
@@ -1501,7 +1602,7 @@ impl FlowRepository for PgStorage {
         .bind(finished_at)
         .bind(error)
         .bind(now)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?
         .rows_affected() == 1)
     }
@@ -1510,11 +1611,12 @@ impl FlowRepository for PgStorage {
         &self,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<u64, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         Ok(sqlx::query(
             "UPDATE flow_jobs SET status = 'indeterminate', finished_at = $1, error = 'lease expired while running' WHERE status = 'running' AND (lease_until IS NULL OR lease_until <= $1)",
         )
         .bind(now)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?
         .rows_affected())
     }
@@ -1525,7 +1627,7 @@ impl FlowRepository for PgStorage {
         flow_id: Uuid,
         finished_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<u64, StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = tenant_tx(&self.pool, workspace_id).await?;
         let flow_exists: Option<(i32,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = $1 AND workspace_id = $2 FOR UPDATE")
                 .bind(flow_id.to_string())
@@ -1578,9 +1680,10 @@ impl FlowRepository for PgStorage {
         Ok(queued + waiting + running)
     }
     async fn flow_scheduler_now(&self) -> Result<chrono::DateTime<chrono::Utc>, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         Ok(
             sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>("SELECT NOW()")
-                .fetch_one(&self.pool)
+                .fetch_one(&mut *conn)
                 .await?,
         )
     }
@@ -1589,6 +1692,7 @@ impl FlowRepository for PgStorage {
         &self,
         _now: chrono::DateTime<chrono::Utc>,
     ) -> Result<Vec<FlowSchedule>, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         type Row = (
             String,
             String,
@@ -1601,7 +1705,7 @@ impl FlowRepository for PgStorage {
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT workspace_id, flow_id, trigger_node_id, trigger_type, flow_snapshot, config, next_fire_at FROM flow_schedules WHERE next_fire_at <= NOW() ORDER BY next_fire_at LIMIT 100",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *conn)
         .await?;
         rows.into_iter()
             .map(
@@ -1626,6 +1730,7 @@ impl FlowRepository for PgStorage {
         schedule: &FlowSchedule,
         next_fire_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<bool, StorageError> {
+        let mut conn = tenant_conn(&self.pool, schedule.workspace_id).await?;
         if next_fire_at <= schedule.next_fire_at {
             return Err(StorageError::Serialization(
                 "next schedule time must advance".into(),
@@ -1639,7 +1744,7 @@ impl FlowRepository for PgStorage {
         .bind(schedule.flow_id.to_string())
         .bind(&schedule.trigger_node_id)
         .bind(schedule.next_fire_at)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?
         .rows_affected() == 1)
     }
@@ -1660,7 +1765,7 @@ impl FlowRepository for PgStorage {
                 "scheduled job does not match schedule".into(),
             ));
         }
-        let mut tx = self.pool.begin().await?;
+        let mut tx = tenant_tx(&self.pool, schedule.workspace_id).await?;
         let got_lock: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
             .bind(0x7a38_7363_6864_i64)
             .fetch_one(&mut *tx)
@@ -1705,6 +1810,7 @@ impl FlowRepository for PgStorage {
         &self,
         continuation: NewFlowContinuation,
     ) -> Result<(), StorageError> {
+        let mut conn = tenant_conn(&self.pool, continuation.workspace_id).await?;
         let snapshot = serde_json::to_value(&continuation.snapshot)
             .map_err(|error| StorageError::Serialization(error.to_string()))?;
         sqlx::query(
@@ -1720,7 +1826,7 @@ impl FlowRepository for PgStorage {
         .bind(continuation.checkpoint.nonce)
         .bind(continuation.next_poll_at)
         .bind(continuation.integration_run_id.map(|id| id.to_string()))
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?;
         Ok(())
     }
@@ -1736,7 +1842,7 @@ impl FlowRepository for PgStorage {
         })?;
         let snapshot = serde_json::to_value(&continuation.snapshot)
             .map_err(|error| StorageError::Serialization(error.to_string()))?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = tenant_tx(&self.pool, continuation.workspace_id).await?;
         let released = sqlx::query(
             "UPDATE integration_runs SET status = 'completed', finished_at = $3, error = NULL WHERE run_id = $1 AND worker_id = $2 AND status = 'running' AND lease_until > $4",
         )
@@ -1774,7 +1880,7 @@ impl FlowRepository for PgStorage {
         &self,
         run: NewFlyteRun,
     ) -> Result<FlyteRunCreateOutcome, StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = tenant_tx(&self.pool, run.workspace_id).await?;
         let owned: Option<(i32,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = $1 AND workspace_id = $2 FOR UPDATE")
                 .bind(run.flow_id.to_string())
@@ -1851,12 +1957,13 @@ impl FlowRepository for PgStorage {
         workspace_id: Uuid,
         flow_id: Uuid,
     ) -> Result<Vec<FlyteRunRecord>, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let rows: Vec<PgFlyteRunRow> = sqlx::query_as(
             "SELECT workspace_id, flow_id, trace_id, node_id, run_id, server_url, vault_key, org, project, domain, task_name, task_version, input_hash, status, phase, output_uri, poll_seconds, max_wait_at, created_at FROM flyte_runs WHERE workspace_id = $1 AND flow_id = $2 AND status IN ('creating', 'running')",
         )
         .bind(workspace_id.to_string())
         .bind(flow_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *conn)
         .await?;
         rows.into_iter().map(PgFlyteRunRow::into_record).collect()
     }
@@ -1866,17 +1973,19 @@ impl FlowRepository for PgStorage {
         workspace_id: Uuid,
         run_id: &str,
     ) -> Result<Option<FlyteRunRecord>, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let row: Option<PgFlyteRunRow> = sqlx::query_as(
             "SELECT workspace_id, flow_id, trace_id, node_id, run_id, server_url, vault_key, org, project, domain, task_name, task_version, input_hash, status, phase, output_uri, poll_seconds, max_wait_at, created_at FROM flyte_runs WHERE workspace_id = $1 AND run_id = $2",
         )
         .bind(workspace_id.to_string())
         .bind(run_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
         row.map(PgFlyteRunRow::into_record).transpose()
     }
 
     async fn update_flyte_run(&self, update: FlyteRunUpdate<'_>) -> Result<bool, StorageError> {
+        let mut conn = tenant_conn(&self.pool, update.workspace_id).await?;
         let FlyteRunUpdate {
             workspace_id,
             flow_id,
@@ -1896,7 +2005,7 @@ impl FlowRepository for PgStorage {
         .bind(status.as_str())
         .bind(phase)
         .bind(output_uri)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?
         .rows_affected() == 1)
     }
@@ -1904,6 +2013,7 @@ impl FlowRepository for PgStorage {
         &self,
         binding: ResonatePromiseBinding,
     ) -> Result<bool, StorageError> {
+        let mut conn = tenant_conn(&self.pool, binding.workspace_id).await?;
         let inserted = sqlx::query(
             "INSERT INTO resonate_promises (workspace_id, promise_id, server_url, vault_key, flow_id, parent_promise_id, function_name, target_group, request_hash, settlement_state, settlement_hash) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (workspace_id, promise_id) DO NOTHING",
         )
@@ -1918,7 +2028,7 @@ impl FlowRepository for PgStorage {
         .bind(&binding.request_hash)
         .bind(&binding.settlement_state)
         .bind(&binding.settlement_hash)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?
         .rows_affected()
             == 1;
@@ -1950,6 +2060,7 @@ impl FlowRepository for PgStorage {
         workspace_id: Uuid,
         promise_id: &str,
     ) -> Result<Option<ResonatePromiseBinding>, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         type Row = (
             String,
             String,
@@ -1968,7 +2079,7 @@ impl FlowRepository for PgStorage {
         )
         .bind(workspace_id.to_string())
         .bind(promise_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
         row.map(
             |(
@@ -2009,6 +2120,7 @@ impl FlowRepository for PgStorage {
         state: &str,
         result_hash: &str,
     ) -> Result<(), StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         if !matches!(state, "resolved" | "rejected") {
             return Err(StorageError::Conflict(
                 "Invalid Resonate settlement state".into(),
@@ -2021,7 +2133,7 @@ impl FlowRepository for PgStorage {
         .bind(result_hash)
         .bind(workspace_id.to_string())
         .bind(promise_id)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?
         .rows_affected();
         if changed == 1 {
@@ -2049,7 +2161,7 @@ impl FlowRepository for PgStorage {
         expires_at: chrono::DateTime<chrono::Utc>,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<bool, StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = tenant_tx(&self.pool, workspace_id).await?;
         sqlx::query("DELETE FROM resonate_callback_nonces WHERE expires_at <= $1")
             .bind(now)
             .execute(&mut *tx)
@@ -2074,6 +2186,7 @@ impl FlowRepository for PgStorage {
         workspace_id: Uuid,
         run_id: Uuid,
     ) -> Result<Option<IntegrationRunStatus>, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         type Row = (
             String,
             String,
@@ -2088,7 +2201,7 @@ impl FlowRepository for PgStorage {
         )
         .bind(workspace_id.to_string())
         .bind(run_id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
         row.map(
             |(binding, revision, status, started_at, finished_at, error)| {
@@ -2148,7 +2261,7 @@ impl WorkspaceRepository for PgStorage {
     ) -> Result<Workspace, StorageError> {
         let id = Uuid::now_v7();
         let now = chrono::Utc::now();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = system_tx(&self.pool).await?;
         sqlx::query("INSERT INTO workspaces (id, name, created_at) VALUES ($1, $2, $3)")
             .bind(id.to_string())
             .bind(name)
@@ -2175,13 +2288,14 @@ impl WorkspaceRepository for PgStorage {
         &self,
         user_id: Uuid,
     ) -> Result<Vec<WorkspaceMembership>, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let rows: Vec<(String, String, String)> = sqlx::query_as(
             r#"SELECT w.id, w.name, m.role FROM workspace_members m
                JOIN workspaces w ON w.id = m.workspace_id
                WHERE m.user_id = $1 ORDER BY w.created_at, w.id"#,
         )
         .bind(user_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *conn)
         .await?;
 
         rows.into_iter()
@@ -2200,12 +2314,13 @@ impl WorkspaceRepository for PgStorage {
         workspace_id: Uuid,
         user_id: Uuid,
     ) -> Result<Option<WorkspaceRole>, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let row: Option<(String,)> = sqlx::query_as(
             "SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2",
         )
         .bind(workspace_id.to_string())
         .bind(user_id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
         row.map(|(r,)| WorkspaceRole::parse(&r)).transpose()
     }
@@ -2216,6 +2331,7 @@ impl WorkspaceRepository for PgStorage {
         user_id: Uuid,
         role: WorkspaceRole,
     ) -> Result<(), StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         sqlx::query(
             "INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES ($1, $2, $3, $4)",
         )
@@ -2223,7 +2339,7 @@ impl WorkspaceRepository for PgStorage {
         .bind(user_id.to_string())
         .bind(role.as_str())
         .bind(chrono::Utc::now())
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await
         .map_err(|e| conflict_or_db(e, "already a workspace member"))?;
         Ok(())
@@ -2236,7 +2352,7 @@ impl WorkspaceRepository for PgStorage {
     ) -> Result<(), StorageError> {
         // The workspace row lock serializes concurrent removals, so the owner
         // count seen by the delete is current.
-        let mut tx = self.pool.begin().await?;
+        let mut tx = tenant_tx(&self.pool, workspace_id).await?;
         sqlx::query("SELECT id FROM workspaces WHERE id = $1 FOR UPDATE")
             .bind(workspace_id.to_string())
             .fetch_optional(&mut *tx)
@@ -2266,6 +2382,7 @@ impl WorkspaceRepository for PgStorage {
         &self,
         workspace_id: Uuid,
     ) -> Result<Vec<WorkspaceMember>, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
             r#"SELECT u.id, u.email, u.username, m.role, m.source
                FROM workspace_members m JOIN users u ON u.id = m.user_id
@@ -2273,7 +2390,7 @@ impl WorkspaceRepository for PgStorage {
                ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, u.username"#,
         )
         .bind(workspace_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *conn)
         .await?;
         rows.into_iter()
             .map(|(id, email, username, role, source)| {
@@ -2292,6 +2409,7 @@ impl WorkspaceRepository for PgStorage {
         &self,
         invite: NewInvite,
     ) -> Result<WorkspaceInvite, StorageError> {
+        let mut conn = tenant_conn(&self.pool, invite.workspace_id).await?;
         let now = chrono::Utc::now();
         sqlx::query(
             "INSERT INTO workspace_invites (id, workspace_id, token_hash, invited_email, role, created_by, max_uses, expires_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
@@ -2305,7 +2423,7 @@ impl WorkspaceRepository for PgStorage {
         .bind(invite.max_uses)
         .bind(invite.expires_at)
         .bind(now)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await
         .map_err(|e| conflict_or_db(e, "invite token collision"))?;
         Ok(WorkspaceInvite {
@@ -2326,6 +2444,7 @@ impl WorkspaceRepository for PgStorage {
         &self,
         workspace_id: Uuid,
     ) -> Result<Vec<WorkspaceInvite>, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         type Row = (
             String,
             Option<String>,
@@ -2341,7 +2460,7 @@ impl WorkspaceRepository for PgStorage {
             "SELECT id, invited_email, role, created_by, max_uses::BIGINT, uses_count::BIGINT, expires_at, revoked_at, created_at FROM workspace_invites WHERE workspace_id = $1 ORDER BY created_at DESC, id DESC",
         )
         .bind(workspace_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *conn)
         .await?;
         rows.into_iter()
             .map(|r| {
@@ -2367,13 +2486,14 @@ impl WorkspaceRepository for PgStorage {
         invite_id: Uuid,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<bool, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let result = sqlx::query(
             "UPDATE workspace_invites SET revoked_at = $3 WHERE id = $1 AND workspace_id = $2 AND revoked_at IS NULL",
         )
         .bind(invite_id.to_string())
         .bind(workspace_id.to_string())
         .bind(now)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?;
         Ok(result.rows_affected() == 1)
     }
@@ -2383,6 +2503,7 @@ impl WorkspaceRepository for PgStorage {
         token_hash: &str,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<Option<InvitePreview>, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let row: Option<(
             String,
             String,
@@ -2396,7 +2517,7 @@ impl WorkspaceRepository for PgStorage {
                  AND (i.max_uses IS NULL OR i.uses_count < i.max_uses)"#,
         )
         .bind(token_hash)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
         let Some((workspace_id, workspace_name, role, expires_at, invited_email)) = row else {
             return Ok(None);
@@ -2420,7 +2541,7 @@ impl WorkspaceRepository for PgStorage {
         user_email: &str,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<InviteAcceptOutcome, StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = system_tx(&self.pool).await?;
         let outcome = pg_accept_invite(&mut tx, token_hash, user_id, user_email, now).await?;
         if matches!(outcome, InviteAcceptOutcome::Accepted { .. }) {
             tx.commit().await?;
@@ -2434,11 +2555,12 @@ impl WorkspaceRepository for PgStorage {
         &self,
         workspace_id: Uuid,
     ) -> Result<Vec<WorkspaceGroupMapping>, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let rows: Vec<(String, String, String, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
             "SELECT id, oidc_group, role, created_at FROM workspace_group_mappings WHERE workspace_id = $1 ORDER BY created_at, id",
         )
         .bind(workspace_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *conn)
         .await?;
         rows.into_iter()
             .map(|(id, oidc_group, role, created_at)| {
@@ -2460,6 +2582,7 @@ impl WorkspaceRepository for PgStorage {
         role: WorkspaceRole,
         created_by: Option<Uuid>,
     ) -> Result<WorkspaceGroupMapping, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let id = Uuid::now_v7();
         let now = chrono::Utc::now();
         sqlx::query(
@@ -2471,7 +2594,7 @@ impl WorkspaceRepository for PgStorage {
         .bind(role.as_str())
         .bind(created_by.map(|u| u.to_string()))
         .bind(now)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await
         .map_err(|e| conflict_or_db(e, "group is already mapped in this workspace"))?;
         Ok(WorkspaceGroupMapping {
@@ -2488,11 +2611,12 @@ impl WorkspaceRepository for PgStorage {
         workspace_id: Uuid,
         mapping_id: Uuid,
     ) -> Result<(), StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let result =
             sqlx::query("DELETE FROM workspace_group_mappings WHERE id = $1 AND workspace_id = $2")
                 .bind(mapping_id.to_string())
                 .bind(workspace_id.to_string())
-                .execute(&self.pool)
+                .execute(&mut *conn)
                 .await?;
         if result.rows_affected() == 0 {
             return Err(StorageError::UserNotFound(mapping_id.to_string()));
@@ -2505,7 +2629,7 @@ impl WorkspaceRepository for PgStorage {
         user_id: Uuid,
         groups: &[String],
     ) -> Result<(), StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = system_tx(&self.pool).await?;
         let existing = pg_user_memberships(&mut tx, user_id).await?;
         let mappings = pg_mappings(&mut tx, None).await?;
         let changes = plan_group_memberships(&existing, &mappings, groups);
@@ -2518,7 +2642,7 @@ impl WorkspaceRepository for PgStorage {
         &self,
         workspace_id: Uuid,
     ) -> Result<(), StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = tenant_tx(&self.pool, workspace_id).await?;
         let mappings = pg_mappings(&mut tx, Some(workspace_id)).await?;
         let identities: Vec<(String, String)> =
             sqlx::query_as("SELECT user_id, groups_json FROM oidc_identities")
@@ -2558,6 +2682,7 @@ impl WorkspaceRepository for PgStorage {
         &self,
         new_spec: NewOpenApiSpec,
     ) -> Result<OpenApiSpecSummary, StorageError> {
+        let mut conn = tenant_conn(&self.pool, new_spec.workspace_id).await?;
         let id = Uuid::now_v7();
         let created_at = chrono::Utc::now();
         sqlx::query(
@@ -2572,7 +2697,7 @@ impl WorkspaceRepository for PgStorage {
         .bind(&new_spec.sha256)
         .bind(new_spec.created_by.map(|user_id| user_id.to_string()))
         .bind(created_at)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await
         .map_err(|error| conflict_or_db(error, "OpenAPI spec name already exists in this workspace"))?;
         Ok(OpenApiSpecSummary {
@@ -2588,6 +2713,7 @@ impl WorkspaceRepository for PgStorage {
         &self,
         workspace_id: Uuid,
     ) -> Result<Vec<OpenApiSpecSummary>, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let rows: Vec<(
             String,
             String,
@@ -2598,7 +2724,7 @@ impl WorkspaceRepository for PgStorage {
             "SELECT id, name, title, spec_version, created_at FROM workspace_openapi_specs WHERE workspace_id = $1 ORDER BY created_at DESC, id DESC",
         )
         .bind(workspace_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *conn)
         .await?;
         rows.into_iter()
             .map(|(id, name, title, spec_version, created_at)| {
@@ -2618,12 +2744,13 @@ impl WorkspaceRepository for PgStorage {
         workspace_id: Uuid,
         spec_id: Uuid,
     ) -> Result<Option<serde_json::Value>, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let spec: Option<serde_json::Value> = sqlx::query_scalar(
             "SELECT spec FROM workspace_openapi_specs WHERE workspace_id = $1 AND id = $2",
         )
         .bind(workspace_id.to_string())
         .bind(spec_id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
         Ok(spec)
     }
@@ -2633,11 +2760,12 @@ impl WorkspaceRepository for PgStorage {
         workspace_id: Uuid,
         spec_id: Uuid,
     ) -> Result<bool, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
         let result =
             sqlx::query("DELETE FROM workspace_openapi_specs WHERE workspace_id = $1 AND id = $2")
                 .bind(workspace_id.to_string())
                 .bind(spec_id.to_string())
-                .execute(&self.pool)
+                .execute(&mut *conn)
                 .await?;
         Ok(result.rows_affected() == 1)
     }
@@ -2729,6 +2857,7 @@ impl ExecutionRepository for PgStorage {
         trace_id: Uuid,
         owner_id: Uuid,
     ) -> Result<Uuid, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let id = Uuid::now_v7();
 
         sqlx::query(
@@ -2742,7 +2871,7 @@ impl ExecutionRepository for PgStorage {
         .bind(flow_id.to_string())
         .bind(trace_id.to_string())
         .bind(owner_id.to_string())
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?;
 
         Ok(id)
@@ -2756,6 +2885,7 @@ impl ExecutionRepository for PgStorage {
         duration_ms: u64,
         error: Option<&str>,
     ) -> Result<(), StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let dur = duration_ms as i64;
 
         sqlx::query(
@@ -2770,18 +2900,19 @@ impl ExecutionRepository for PgStorage {
         .bind(error)
         .bind(execution_id.to_string())
         .bind(owner_id.to_string())
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?;
 
         Ok(())
     }
 
     async fn heartbeat_running(&self, owner_id: Uuid) -> Result<u64, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let result = sqlx::query(
             "UPDATE executions SET owner_heartbeat_at = NOW() WHERE owner_id = $1 AND status = 'running'",
         )
         .bind(owner_id.to_string())
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?;
         Ok(result.rows_affected())
     }
@@ -2791,6 +2922,7 @@ impl ExecutionRepository for PgStorage {
         heartbeat_before: chrono::DateTime<chrono::Utc>,
         reason: &str,
     ) -> Result<u64, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let result = sqlx::query(
             r#"
             UPDATE executions
@@ -2802,7 +2934,7 @@ impl ExecutionRepository for PgStorage {
         )
         .bind(reason)
         .bind(heartbeat_before)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?;
         Ok(result.rows_affected())
     }
@@ -2812,6 +2944,7 @@ impl ExecutionRepository for PgStorage {
         started_before: chrono::DateTime<chrono::Utc>,
         reason: &str,
     ) -> Result<u64, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let result = sqlx::query(
             r#"
             UPDATE executions
@@ -2821,7 +2954,7 @@ impl ExecutionRepository for PgStorage {
         )
         .bind(reason)
         .bind(started_before)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?;
         Ok(result.rows_affected())
     }
@@ -2910,7 +3043,7 @@ async fn insert_user_with_workspace(
 #[async_trait::async_trait]
 impl UserRepository for PgStorage {
     async fn create_user(&self, user: &UserRecord) -> Result<(), StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = system_tx(&self.pool).await?;
         insert_user_with_workspace(&mut tx, user, Some(&user.password_hash)).await?;
         tx.commit().await?;
 
@@ -2934,7 +3067,7 @@ impl UserRepository for PgStorage {
             created_at: now,
             updated_at: now,
         };
-        let mut tx = self.pool.begin().await?;
+        let mut tx = system_tx(&self.pool).await?;
         insert_user_with_workspace(&mut tx, &user, None)
             .await
             .map_err(|e| conflict_or_db(e, "email or OIDC identity already exists"))?;
@@ -2958,6 +3091,7 @@ impl UserRepository for PgStorage {
         issuer: &str,
         subject: &str,
     ) -> Result<(), StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         sqlx::query(
             "INSERT INTO oidc_identities (issuer, subject, user_id, created_at) VALUES ($1, $2, $3, $4)",
         )
@@ -2965,7 +3099,7 @@ impl UserRepository for PgStorage {
         .bind(subject)
         .bind(user_id.to_string())
         .bind(chrono::Utc::now())
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await
         .map_err(|e| conflict_or_db(e, "OIDC identity already linked"))?;
         Ok(())
@@ -2978,6 +3112,7 @@ impl UserRepository for PgStorage {
         groups: &[String],
         at: chrono::DateTime<chrono::Utc>,
     ) -> Result<(), StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let json = serde_json::to_string(groups)
             .map_err(|e| StorageError::Serialization(e.to_string()))?;
         sqlx::query(
@@ -2987,7 +3122,7 @@ impl UserRepository for PgStorage {
         .bind(subject)
         .bind(json)
         .bind(at)
-        .execute(&self.pool)
+        .execute(&mut *conn)
         .await?;
         Ok(())
     }
@@ -2997,12 +3132,13 @@ impl UserRepository for PgStorage {
         issuer: &str,
         subject: &str,
     ) -> Result<Option<Vec<String>>, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let row: Option<(String,)> = sqlx::query_as(
             "SELECT groups_json FROM oidc_identities WHERE issuer = $1 AND subject = $2",
         )
         .bind(issuer)
         .bind(subject)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
         row.map(|(json,)| {
             serde_json::from_str(&json).map_err(|e| StorageError::Serialization(e.to_string()))
@@ -3015,13 +3151,14 @@ impl UserRepository for PgStorage {
         issuer: &str,
         subject: &str,
     ) -> Result<Option<UserRecord>, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let row: Option<UserRow> = sqlx::query_as(
             "SELECT u.id, u.email, u.username, COALESCE(u.password_hash, ''), u.roles, u.created_at, u.updated_at \
              FROM oidc_identities i JOIN users u ON u.id = i.user_id WHERE i.issuer = $1 AND i.subject = $2",
         )
         .bind(issuer)
         .bind(subject)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?;
         row.map(user_record).transpose()
     }
@@ -3034,7 +3171,7 @@ impl UserRepository for PgStorage {
         return_to: &str,
         expires_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<(), StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = system_tx(&self.pool).await?;
         sqlx::query("DELETE FROM oidc_attempts WHERE expires_at <= $1")
             .bind(chrono::Utc::now())
             .execute(&mut *tx)
@@ -3061,7 +3198,7 @@ impl UserRepository for PgStorage {
         state_hash: &str,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<Option<crate::repository::OidcAttempt>, StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = system_tx(&self.pool).await?;
         let row: Option<(String, String, Option<String>, String)> = sqlx::query_as(
             "DELETE FROM oidc_attempts WHERE state_hash = $1 AND expires_at > $2 \
              RETURNING nonce, pkce_verifier, link_user_id, return_to",
@@ -3094,41 +3231,45 @@ impl UserRepository for PgStorage {
     }
 
     async fn get_user_by_id(&self, id: Uuid) -> Result<UserRecord, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let row: UserRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {USER_COLUMNS} FROM users WHERE id = $1"
         )))
         .bind(id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?
         .ok_or(StorageError::UserNotFound(id.to_string()))?;
         user_record(row)
     }
 
     async fn email_exists_case_insensitive(&self, email: &str) -> Result<bool, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE LOWER(email) = LOWER($1))")
             .bind(email)
-            .fetch_one(&self.pool)
+            .fetch_one(&mut *conn)
             .await
             .map_err(Into::into)
     }
 
     async fn get_user_by_email(&self, email: &str) -> Result<UserRecord, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let row: UserRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {USER_COLUMNS} FROM users WHERE email = $1"
         )))
         .bind(email)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?
         .ok_or(StorageError::UserNotFound(email.to_string()))?;
         user_record(row)
     }
 
     async fn get_user_by_username(&self, username: &str) -> Result<UserRecord, StorageError> {
+        let mut conn = system_conn(&self.pool).await?;
         let row: UserRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {USER_COLUMNS} FROM users WHERE username = $1"
         )))
         .bind(username)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *conn)
         .await?
         .ok_or(StorageError::UserNotFound(username.to_string()))?;
         user_record(row)

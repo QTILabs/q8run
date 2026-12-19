@@ -96,7 +96,7 @@ jobs:
 
     env:
       # Disposable database; the tests wipe it (its name must contain "test").
-      Z8_TEST_POSTGRES_URL: postgres://z8run:z8run@localhost:5432/z8run_test
+      Z8_TEST_POSTGRES_URL: postgres://z8run_app:z8run_app@localhost:5432/z8run_test
 
     steps:
       - uses: actions/checkout@v7
@@ -107,11 +107,20 @@ jobs:
       - name: Cache Cargo registry & build
         uses: Swatinem/rust-cache@v2
 
+      - name: Create non-superuser test role (RLS does not apply to superusers)
+        env:
+          PGPASSWORD: z8run
+        run: >
+          psql -h localhost -U z8run -d z8run_test -v ON_ERROR_STOP=1
+          -c "CREATE ROLE z8run_app LOGIN PASSWORD 'z8run_app' NOSUPERUSER NOBYPASSRLS"
+          -c "ALTER DATABASE z8run_test OWNER TO z8run_app"
+          -c "ALTER SCHEMA public OWNER TO z8run_app"
+
       - name: Storage tests
         run: cargo test -p z8run-storage --test postgres
 
-      - name: Webhook and deploy integration tests
-        run: cargo test -p z8run-api --test hook_security
+      - name: Webhook, deploy and replica integration tests
+        run: cargo test -p z8run-api --test hook_security --test blueprint_pipeline --test replica_safety
 
   # Known vulnerabilities in dependencies (RustSec and npm). Reviewed
   # exceptions live in .cargo/audit.toml with their reasons.

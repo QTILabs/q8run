@@ -82,3 +82,13 @@ The `passwordSecret` Secrets are `kubernetes.io/basic-auth` Secrets with `userna
 - Resonate: the Secret named by `resonate.existingSecret` holds `RESONATE_STORAGE__POSTGRES__URL`, for example `postgres://resonate_app:<password>@shared-pg-rw.z8run.svc:5432/resonate`.
 
 The Flyte database belongs to the Flyte deployment, outside this chart: point Flyte's own configuration at the `flyte` database and the `flyte_app` role.
+
+## Row-level security
+
+z8run enforces workspace isolation with PostgreSQL row-level security ([ADR 0019](../decisions/0019-postgres-row-level-security.md), proposed). The role in `Z8_DB_URL` (for example `z8run_app`) must be `NOSUPERUSER NOBYPASSRLS`; z8run refuses to start otherwise. Owning the database is fine because policies are forced. To run the PostgreSQL tests locally, connect as such a role:
+
+```sql
+CREATE ROLE z8run_app LOGIN PASSWORD '<password>' NOSUPERUSER NOBYPASSRLS;
+ALTER DATABASE z8run_test OWNER TO z8run_app;
+ALTER SCHEMA public OWNER TO z8run_app;
+```
