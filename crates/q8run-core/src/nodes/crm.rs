@@ -59,6 +59,27 @@ macro_rules! checked {
     };
 }
 
+/// Escapes a value for a single-quoted SOQL string literal. Backslash has to
+/// go first: it is the escape character, so an input ending in `\` would
+/// otherwise cancel the escape of the quote that follows it.
+fn soql_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 pub struct CrmNode {
     name: String,
     provider: String, // "hubspot" or "salesforce"
@@ -69,13 +90,13 @@ pub struct CrmNode {
 }
 
 impl CrmNode {
-    /// Extract a value from payload using multiple possible field names
     /// The HubSpot API root: `baseUrl` when set (a mock or compatible
     /// endpoint), else `https://api.hubapi.com`. Requests still pass the egress policy.
     fn hubspot_base(&self) -> String {
         crate::utils::http_helpers::resolve_api_url(&self.base_url, "https://api.hubapi.com", "")
     }
 
+    /// Extract a value from payload using multiple possible field names
     fn extract_field(payload: &Value, keys: &[&str]) -> Option<String> {
         for key in keys {
             if let Some(val) = json_path_lookup(payload, key).as_str() {
@@ -276,7 +297,11 @@ impl CrmNode {
                 let resp = checked!(
                     self,
                     msg,
-                    client.patch(format!("{}/crm/v3/objects/contacts/{}", base, contact_id))
+                    client.patch(format!(
+                        "{}/crm/v3/objects/contacts/{}",
+                        base,
+                        urlencoding::encode(&contact_id)
+                    ))
                 )
                 .bearer_auth(&self.api_key)
                 .json(&body)
@@ -327,7 +352,7 @@ impl CrmNode {
 
                 let resp = checked!(self, msg, client.get(format!(
                         "{}/crm/v3/objects/contacts/{}?properties=email,firstname,lastname,phone,company",
-                        base, contact_id
+                        base, urlencoding::encode(&contact_id)
                     )))
                     .bearer_auth(&self.api_key)
                     .timeout(std::time::Duration::from_millis(self.timeout_ms))
@@ -603,7 +628,8 @@ impl CrmNode {
                     msg,
                     client.patch(format!(
                         "{}/services/data/v59.0/sobjects/Contact/{}",
-                        base, contact_id
+                        base,
+                        urlencoding::encode(&contact_id)
                     ))
                 )
                 .bearer_auth(&self.api_key)
@@ -658,7 +684,8 @@ impl CrmNode {
                     msg,
                     client.get(format!(
                         "{}/services/data/v59.0/sobjects/Contact/{}",
-                        base, contact_id
+                        base,
+                        urlencoding::encode(&contact_id)
                     ))
                 )
                 .bearer_auth(&self.api_key)
@@ -707,7 +734,7 @@ impl CrmNode {
 
                 let query = format!(
                     "SELECT Id,FirstName,LastName,Email FROM Contact WHERE Email='{}'",
-                    email.replace("'", "\\'")
+                    soql_escape(&email)
                 );
 
                 let resp = checked!(
@@ -1244,5 +1271,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(node.hubspot_base(), "http://crm.internal:8080");
+    }
+
+    #[test]
+    fn soql_literals_cannot_be_closed_by_the_value() {
+        // `\'` would turn into `\\'` (an escaped backslash, then a live quote).
+        assert_eq!(soql_escape("a\\' OR Name != '"), "a\\\\\\' OR Name != \\'");
+        assert_eq!(soql_escape("x\\"), "x\\\\");
+        assert_eq!(soql_escape("plain@example.com"), "plain@example.com");
+        assert_eq!(soql_escape("\"\n"), "\\\"\\n");
     }
 }
