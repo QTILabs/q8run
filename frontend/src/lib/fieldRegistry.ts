@@ -350,6 +350,13 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     step: 0.05,
   },
 
+  "tts:language": {
+    type: "text",
+    placeholder: "en-US",
+    mono: true,
+    hint: "Google Cloud only: BCP-47 language code (default en-US)",
+  },
+
   // ─── Function ──────────────────────────────────────────────────
   "function:template": {
     type: "code-editor",
@@ -420,13 +427,16 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     type: "select",
     defaultValue: "1024x1024",
     options: [
+      { value: "256x256", label: "256 x 256 (DALL-E 2)" },
+      { value: "512x512", label: "512 x 512 (DALL-E 2)" },
       { value: "1024x1024", label: "1024 x 1024 (Square)" },
-      { value: "1024x1792", label: "1024 x 1792 (Portrait)" },
-      { value: "1792x1024", label: "1792 x 1024 (Landscape)" },
+      { value: "1024x1792", label: "1024 x 1792 (Portrait, DALL-E 3)" },
+      { value: "1792x1024", label: "1792 x 1024 (Landscape, DALL-E 3)" },
     ],
   },
   "image-gen:quality": {
     type: "select",
+    hint: "DALL-E 3 only; ignored for other models",
     defaultValue: "standard",
     options: [
       { value: "standard", label: "Standard" },
@@ -435,6 +445,7 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
   },
   "image-gen:style": {
     type: "select",
+    hint: "DALL-E 3 only; ignored for other models",
     defaultValue: "vivid",
     options: [
       { value: "vivid", label: "Vivid" },

@@ -914,6 +914,7 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
       apiKey: "",
       baseUrl: "",
       voice: "alloy",
+      language: "",
       timeout: 30000,
     },
   },

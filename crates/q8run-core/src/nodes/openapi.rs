@@ -54,6 +54,8 @@ enum AuthMode {
     Bearer,
     ApiKeyHeader,
     ApiKeyQuery,
+    /// HTTP Basic: `name` is the user name, `token` the password.
+    Basic,
 }
 
 struct AuthConfig {
@@ -271,6 +273,7 @@ fn parse_auth(value: &Value) -> Result<AuthConfig, String> {
         "bearer" => AuthMode::Bearer,
         "apiKeyHeader" => AuthMode::ApiKeyHeader,
         "apiKeyQuery" => AuthMode::ApiKeyQuery,
+        "basic" => AuthMode::Basic,
         _ => return Err("OpenAPI auth type is unsupported".into()),
     };
     let token = object
@@ -297,9 +300,12 @@ fn parse_auth(value: &Value) -> Result<AuthConfig, String> {
     } else {
         None
     };
+    if mode == AuthMode::Basic && name.is_empty() {
+        return Err("OpenAPI basic auth user name is required".into());
+    }
     if matches!(
         mode,
-        AuthMode::Bearer | AuthMode::ApiKeyHeader | AuthMode::ApiKeyQuery
+        AuthMode::Bearer | AuthMode::ApiKeyHeader | AuthMode::ApiKeyQuery | AuthMode::Basic
     ) && token.is_empty()
     {
         return Err("OpenAPI auth token is required".into());
@@ -445,6 +451,9 @@ async fn execute_request(
     match request.auth.mode {
         AuthMode::None | AuthMode::ApiKeyQuery => {}
         AuthMode::Bearer => builder = builder.bearer_auth(&request.auth.token),
+        AuthMode::Basic => {
+            builder = builder.basic_auth(&request.auth.name, Some(&request.auth.token))
+        }
         AuthMode::ApiKeyHeader => {
             if let Some(name) = request.auth.header_name {
                 builder = builder.header(name, &request.auth.token);
@@ -635,6 +644,27 @@ mod tests {
         );
         assert_eq!(request.headers["x-trace"], "trace-1");
         assert_eq!(request.headers["authorization"], "Bearer test-token");
+    }
+
+    #[tokio::test]
+    async fn basic_auth_sends_user_and_password() {
+        let (port, log) = mock(|req| Some(respond(req, json!({"ok": true})))).await;
+        let node = node(
+            port,
+            json!({"type":"basic","token":"s3cret","name":"ada"}),
+            json!({"operationId":"listPets","method":"GET","path":"/pets",
+                   "parameters":[],"hasBody":false}),
+            json!({}),
+        );
+        let result = node.run(&client(), message()).await;
+        assert_eq!(result[0].source_port, "output", "{}", result[0].payload);
+        // base64("ada:s3cret")
+        assert_eq!(
+            log.lock().unwrap()[0].headers["authorization"],
+            "Basic YWRhOnMzY3JldA=="
+        );
+        // A missing user name is refused when the flow starts.
+        assert!(parse_auth(&json!({"type":"basic","token":"x"})).is_err());
     }
 
     #[tokio::test]

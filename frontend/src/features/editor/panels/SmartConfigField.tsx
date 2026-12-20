@@ -329,6 +329,53 @@ export function SmartConfigField(props: SmartFieldProps): JSX.Element {
     );
   }
 
+  // ── OpenAPI authentication: a form instead of raw JSON ──
+  if (t === "openapi" && k === "auth") {
+    const auth = () => (props.value ?? {}) as Record<string, unknown>;
+    const set = (patch: Record<string, unknown>) =>
+      props.onChange({ ...auth(), ...patch });
+    const mode = () => String(auth().type ?? "none");
+    return (
+      <div class="flex flex-col gap-2">
+        <SelectField
+          ariaLabel="OpenAPI auth type"
+          value={mode()}
+          options={[
+            o("none", "None"),
+            o("bearer", "Bearer token"),
+            o("basic", "Basic (user and password)"),
+            o("apiKeyHeader", "API key in a header"),
+            o("apiKeyQuery", "API key in the query string"),
+          ]}
+          onChange={(next) => set({ type: String(next) })}
+        />
+        <Show when={mode() !== "none" && mode() !== "bearer"}>
+          <TextField
+            ariaLabel="OpenAPI auth name"
+            value={auth().name}
+            placeholder={
+              mode() === "basic"
+                ? "User name"
+                : mode() === "apiKeyHeader"
+                  ? "X-API-Key"
+                  : "api_key"
+            }
+            onChange={(name) => set({ name })}
+          />
+        </Show>
+        <Show when={mode() !== "none"}>
+          <VaultCredentialField
+            value={String(auth().token ?? "")}
+            onChange={(token) => set({ token })}
+            placeholder={mode() === "basic" ? "Password" : "Token or key"}
+            suggestedKeyName="openapi-credential"
+            ariaLabel="OpenAPI auth credential"
+          />
+        </Show>
+      </div>
+    );
+  }
+
   // ── Registry-driven fields ──
   if (!COMPLEX_FIELDS.has(k) && !(t === "openapi" && k === "operation")) {
     const desc = lookupField(t, k);
@@ -827,8 +874,15 @@ export function SmartConfigField(props: SmartFieldProps): JSX.Element {
         onChange={(next) => {
           const provider = String(next);
           const model = STT_TTS_DEFAULT_MODELS[t]?.[provider] ?? "";
+          // A voice id belongs to one provider: moving to another needs its own.
+          const voice =
+            t === "tts" ? TTS_VOICES[provider]?.[0]?.value : undefined;
           if (props.onBatchConfigChange)
-            props.onBatchConfigChange({ provider, model });
+            props.onBatchConfigChange(
+              voice === undefined
+                ? { provider, model }
+                : { provider, model, voice },
+            );
           else props.onChange(provider);
         }}
       />

@@ -208,7 +208,11 @@ impl TtsNode {
             self.model.clone()
         };
 
-        let url = format!("https://api.elevenlabs.io/v1/text-to-speech/{}", voice_id);
+        // The voice can come from the message: it is one path segment, never more.
+        let url = format!(
+            "https://api.elevenlabs.io/v1/text-to-speech/{}",
+            urlencoding::encode(&voice_id)
+        );
 
         let body = serde_json::json!({
             "text": text,

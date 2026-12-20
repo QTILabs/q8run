@@ -32,4 +32,13 @@ describe("editor options match what the server runs", () => {
       field?.type === "select" ? (field.options ?? []).map((o) => o.value) : [];
     expect(values).toEqual(["postgres", "mysql", "sqlite"]);
   });
+
+  it("TTS has the language field Google reads and image-gen offers DALL-E 2 sizes", () => {
+    const tts = NODE_DEFINITIONS.find((n) => n.type === "tts");
+    expect(tts?.defaultConfig).toHaveProperty("language");
+    expect(lookupField("tts", "language")).toBeDefined();
+    const size = lookupField("image-gen", "size");
+    const sizes = (size?.options ?? []).map((o) => o.value);
+    expect(sizes).toContain("512x512");
+  });
 });
