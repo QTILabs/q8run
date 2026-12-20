@@ -66,6 +66,10 @@ impl SensitivePatterns {
                 r"\+\d{1,3}[\s-]?\(?\d{2,4}\)?[\s-]?\d{3,4}[\s-]?\d{3,4}\b",
                 r"|\b\d{1,3}[\s-]\(?\d{2,4}\)?[\s-]?\d{3,4}[\s-]?\d{3,4}\b",
                 r"|\(\d{2,4}\)[\s-]?\d{3,4}[\s-]?\d{3,4}\b",
+                // National numbers written in groups: 0812-3456-7890, 021 555 1234,
+                // 555-123-4567. Dates and bare digit runs do not fit these shapes.
+                r"|\b0\d{2,4}[\s-]\d{3,4}[\s-]\d{3,4}\b",
+                r"|\b\d{3}[\s-]\d{3}[\s-]\d{4}\b",
             ))
             .unwrap(),
             ip_address: Regex::new(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b").unwrap(),
@@ -509,6 +513,28 @@ mod tests {
             patterns.apply("call (555) 123 4567 now", &phone),
             "call (555) 123 4567 now"
         );
+    }
+
+    #[test]
+    fn national_numbers_in_groups_are_masked_but_ids_and_dates_are_not() {
+        let patterns = SensitivePatterns::new();
+        let phone = ["phone".to_string()];
+        for text in [
+            "call 0812-3456-7890",
+            "call 0812 3456 7890",
+            "call +62 812 3456 7890",
+            "call 021-555-1234",
+            "call 555-123-4567",
+        ] {
+            assert_ne!(patterns.apply(text, &phone), text, "{text}");
+        }
+        for text in [
+            "ts 1718000000 ok",
+            "order 1234567890",
+            "on 2024-01-15 at 10:30",
+        ] {
+            assert_eq!(patterns.apply(text, &phone), text, "{text}");
+        }
     }
 
     /// `\d` is Unicode-aware, so card/phone numbers can be multibyte digits

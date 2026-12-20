@@ -64,15 +64,15 @@ Cron and timer starts persist schedules; stopping the flow retires them. Schedul
 | `if-else` | Route on one condition (`==`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `starts_with`, `matches`, `is_empty`, `exists`, …) | condition fields, `trueExpression` / `falseExpression` (output mapping, see below) | `true`, `false` |
 | `switch` | First matching rule wins (`eq`, `neq`, `gt`, `lt`, `gte`, `lte`, `regex`, `contains`, `empty`, `notempty`) | `property`, `rules[] {type, value, port, transform}` (at least one rule; `contains`/`regex` also read numbers as text) | `out1`, `out2`, …, `default` |
 | `filter` | Pass or reject on one condition | `property`, `condition`, `value`, `passExpression` / `rejectExpression` | `pass`, `reject` |
-| `loop` | Emit one message per array element | array field, `itemExpression` | one message per item (`item`, `index`, `total`) |
+| `loop` | Emit one message per array element | array field, `itemExpression` | one message per item (`item`, `index`, `total`) `done` also carries `items`, the items after `itemExpression`. |
 | `batch` | Split an array into chunks | `size` (> 0), `field` | one message per chunk; an empty array gives one empty chunk |
 | `aggregator` | `count`, `sum`, `avg`, `min`, `max`, `group_by` over an array | `operation`, `field`, `groupBy` (sum, avg, min and max use the numeric values only, numeric strings included; `avg` of none is `null`) | result |
 | `delay` | Pause a message | `delayMs`, or `delay` with `unit` (`ms`, `s`, `m`) as the editor writes it; `delayMs` wins when both are set | passes through |
-| `function` | Template, static value or pass-through | `template` (JSON with `{path}` placeholders; a lone placeholder keeps its type and is `null` when missing, inside text a missing value renders as nothing; empty = pass through), `outputValue` | transformed payload |
+| `function` | Template, static value or pass-through | `template` (JSON with `{path}` placeholders; a lone placeholder keeps its type and is `null` when missing, inside text a missing value renders as nothing; empty = pass through), `outputValue` | transformed payload A JSON template in the older `code` field works as a template. |
 | `mapper` | Pick and rename fields | `mappings[] {from, to}`, `passThrough` | mapped payload |
 | `json` | JSON `parse`, `stringify`, `extract` | `action`, `path` | result |
 | `csv` | CSV `parse` or `stringify` | `action`, `delimiter`, `hasHeaders`, `columns` (parse keeps `007` and `+49…` as text; stringify writes the keys of every row) | result |
-| `sanitize` | Remove, mask, hash or redact sensitive fields and patterns | `fields`, `strategy`, `detectPatterns`, `patterns` (`phone` needs a `+`, a separator or an area code in parentheses; a bare digit run is not masked) | sanitized payload |
+| `sanitize` | Remove, mask, hash or redact sensitive fields and patterns | `fields`, `strategy`, `detectPatterns`, `patterns` (`phone` needs a `+`, a separator or an area code in parentheses; a bare digit run is not masked) | sanitized payload The `phone` pattern masks `+` numbers and numbers written in groups (`0812-3456-7890`, `555-123-4567`), not bare digit runs or dates. |
 | `debug` | Log the payload | `logPayload` | none |
 | `http-out` | Send the HTTP response for a waiting hook | none | terminal **statusCode** must be 200 to 599 (text digits accepted), else the flow does not start; 204 and 304 answer with no body. |
 
@@ -104,7 +104,7 @@ All use `provider` (`openai`, `anthropic`, `ollama` where listed in the node sou
 | `summarizer` | `simple` or `map-reduce` summary | `strategy`, `maxLength`, `language` An unknown `strategy` is refused at start. |
 | `structured-output` | Force JSON matching a JSON Schema: the reply is validated, a mismatch is retried (`retries` extra calls, so `retries: 2` is at most 3 calls) and then sent to `error`. A missing, empty (`{}`) or invalid schema is refused at start | outputs `output`, `error` |
 | `prompt-template` | `{{variable}}` rendering | `template` (`{{items.0}}` and `{{items[0]}}` name an array element, `{{ name }}` ignores the spaces, `{{user}}` renders an object as JSON), `strictMode` (a `{{variable}}` in the template that the input has no value for; braces inside a value are text and are never rendered) |
-| `text-splitter` | `fixed`, `sentences`, `paragraphs`, `tokens` | `strategy`, `chunkSize` (> 0, in characters), `overlap` (smaller than `chunkSize`); output `chunks` |
+| `text-splitter` | `fixed`, `sentences`, `paragraphs`, `tokens` | `strategy`, `chunkSize` (> 0, in characters), `overlap` (smaller than `chunkSize`); output `chunks` `separator` sets the paragraph boundary for `paragraphs` (default a blank line; `\n` allowed). |
 | `embeddings` | Vector embeddings (OpenAI, Ollama) | output `embedding` |
 | `vector-store` | In-memory cosine search; actions `store`, `search`, `delete`, `clear`. A collection belongs to the workspace of the flow: the same name in another workspace is another collection. Held in the process, lost on restart | outputs `stored`, `results`, `deleted`, `cleared` Storing an existing id replaces it; a different embedding length is an error; `topK` must be at least 1. |
 | `conversation-memory` | `save`, `load`, `clear`, `list` conversation history, kept in process memory per workspace and flow (a restart clears it) | outputs `saved`, `history`, `cleared`, `listed` |
