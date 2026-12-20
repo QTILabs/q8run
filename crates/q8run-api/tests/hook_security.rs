@@ -500,4 +500,66 @@ async fn hook_and_flow_ownership_security() {
     .await;
     let (status, body) = deploy(&app, &alice, &dup).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "duplicate routes: {body}");
+
+    // ── A disabled middle node is bypassed and a sticky note never runs; the
+    // run's per-node log (what the editor replays) names only real nodes.
+    let passthrough = create_flow(
+        &app,
+        &alice,
+        vec![
+            trigger("t", "/pass", json!({"authType": "none"})),
+            json!({"id": "mid", "data": {"type": "debug", "label": "mid", "disabled": true}}),
+            http_out("out", 201),
+            json!({"id": "note", "data": {"type": "sticky_note", "label": "note",
+                "config": {"content": "explains the flow"}}}),
+        ],
+        vec![edge("t", "mid"), edge("mid", "out"), edge("note", "out")],
+    )
+    .await;
+    let (status, body) = deploy(&app, &alice, &passthrough).await;
+    assert_eq!(status, StatusCode::OK, "deploy: {body}");
+    assert_eq!(
+        hook(&app, &passthrough, "/pass", None).await,
+        StatusCode::CREATED,
+        "data must flow past the disabled node to http-out"
+    );
+
+    let passthrough_id: uuid::Uuid = passthrough.parse().unwrap();
+    let workspace = state
+        .storage
+        .get_flow_workspace(passthrough_id)
+        .await
+        .unwrap();
+    let mut logs = Value::Null;
+    for _ in 0..80 {
+        let history = state
+            .executions
+            .get_history_in_workspace(workspace, passthrough_id, 1)
+            .await
+            .unwrap();
+        if let Some(run) = history.first() {
+            if run.status != "running" && run.node_logs["nodes"].is_object() {
+                logs = run.node_logs.clone();
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let engine_id = |canvas_id: &str| uuid::Uuid::new_v5(&passthrough_id, canvas_id.as_bytes());
+    let nodes = logs["nodes"].as_object().expect("node log recorded");
+    assert_eq!(nodes[&engine_id("t").to_string()]["status"], "completed");
+    assert_eq!(nodes[&engine_id("out").to_string()]["status"], "completed");
+    assert!(
+        !nodes.contains_key(&engine_id("mid").to_string()),
+        "a disabled node must not run: {logs}"
+    );
+    assert!(
+        !nodes.contains_key(&engine_id("note").to_string()),
+        "a note must not run: {logs}"
+    );
+    assert_eq!(
+        logs["edges"][format!("{}>{}", engine_id("t"), engine_id("out"))],
+        1,
+        "the bridged connection carried one message: {logs}"
+    );
 }
