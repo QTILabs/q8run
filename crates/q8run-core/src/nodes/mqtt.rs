@@ -360,6 +360,7 @@ impl MqttNode {
 /// rustls needs a process-wide crypto provider, and the build links two of them
 /// (ring and aws-lc), so it cannot pick one itself and `tls_with_default_config`
 /// panics. Install ring once; if something else already did, keep that.
+#[allow(deprecated)] // only the missing post-quantum key exchange; fine for a broker connection
 fn install_crypto_provider() {
     let _ = rumqttc::tokio_rustls::rustls::crypto::ring::default_provider().install_default();
 }
