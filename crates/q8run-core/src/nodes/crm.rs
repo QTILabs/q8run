@@ -925,7 +925,12 @@ impl NodeExecutor for CrmNode {
         if let Some(action) = config.get("action").and_then(|v| v.as_str()) {
             self.action = action.to_string();
         }
-        if let Some(timeout) = config.get("timeoutMs").and_then(|v| v.as_u64()) {
+        // The editor's field is `timeout` (milliseconds); `timeoutMs` is the older key.
+        if let Some(timeout) = config
+            .get("timeoutMs")
+            .or_else(|| config.get("timeout"))
+            .and_then(|v| v.as_u64())
+        {
             self.timeout_ms = timeout;
         }
         Ok(())
@@ -963,6 +968,26 @@ node_factory!(CrmNodeFactory, CrmNode, "crm", {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn the_editors_timeout_key_sets_the_request_timeout() {
+        let mut node = CrmNode {
+            name: String::new(),
+            provider: "hubspot".into(),
+            api_key: String::new(),
+            base_url: String::new(),
+            action: String::new(),
+            timeout_ms: 5000,
+        };
+        node.configure(serde_json::json!({"timeout": 1234}))
+            .await
+            .unwrap();
+        assert_eq!(node.timeout_ms, 1234);
+        node.configure(serde_json::json!({"timeoutMs": 4321}))
+            .await
+            .unwrap();
+        assert_eq!(node.timeout_ms, 4321);
+    }
+
     use super::*;
 
     #[tokio::test]
