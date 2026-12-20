@@ -87,10 +87,16 @@ pub fn user_routes() -> Router<Arc<AppState>> {
 
 /// Mounts public API routes (no authentication required).
 pub fn public_routes() -> Router<Arc<AppState>> {
+    Router::new().route("/info", get(server_info))
+}
+
+/// Liveness and readiness probes. They are mounted outside the per-IP API
+/// limiter: kubelet probes from one node address would otherwise share a
+/// bucket with real traffic and get 429, which restarts the pod.
+pub fn probe_routes() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/health", get(health_check))
-        .route("/ready", get(readiness_check))
-        .route("/info", get(server_info))
+        .route("/api/v1/health", get(health_check))
+        .route("/api/v1/ready", get(readiness_check))
 }
 
 /// Mounts hook routes: /hook/{workspace_slug}/{flow_id} and
@@ -1274,7 +1280,12 @@ async fn resolve_vault_refs(
     vault: &dyn CredentialVault,
 ) -> Result<serde_json::Value, ApiError> {
     match value {
-        serde_json::Value::String(s) if s.starts_with("vault:") => {
+        // A reference is `vault:` and a key; text with spaces after it is just text.
+        serde_json::Value::String(s)
+            if s.starts_with("vault:")
+                && !s[6..].is_empty()
+                && !s[6..].contains(char::is_whitespace) =>
+        {
             let key = &s[6..];
             if key.starts_with(crate::integrations::INTEGRATION_VAULT_PREFIX) {
                 return Err(ApiError::bad_request("Reserved vault reference"));
@@ -1282,8 +1293,12 @@ async fn resolve_vault_refs(
             match vault.retrieve_in_workspace(workspace_id, key).await {
                 Ok(secret) => Ok(serde_json::Value::String(secret)),
                 Err(e) => {
+                    // Never pass `vault:<key>` on as if it were the credential:
+                    // the node would send that text to the provider.
                     warn!(vault_key = key, error = %e, "Failed to resolve vault reference");
-                    Ok(serde_json::Value::String(s))
+                    Err(ApiError::bad_request(format!(
+                        "Vault credential '{key}' was not found in this workspace"
+                    )))
                 }
             }
         }
@@ -1590,6 +1605,21 @@ pub(crate) async fn canvas_to_flow(
             let object = config
                 .as_object_mut()
                 .ok_or_else(|| ApiError::bad_request("Script node config must be an object"))?;
+            object.insert(
+                "__q8_workspace".into(),
+                serde_json::Value::String(workspace_id.to_string()),
+            );
+            core_node = core_node.with_config(config);
+        } else if node_type_str == "vector-store" {
+            // Collections are scoped by the flow's workspace, taken from the
+            // server-side binding; a `__q8_workspace` typed into the config is overwritten.
+            let mut config = data
+                .get("config")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({}));
+            let object = config
+                .as_object_mut()
+                .ok_or_else(|| ApiError::bad_request("Vector store config must be an object"))?;
             object.insert(
                 "__q8_workspace".into(),
                 serde_json::Value::String(workspace_id.to_string()),

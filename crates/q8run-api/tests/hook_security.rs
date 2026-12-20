@@ -568,6 +568,9 @@ async fn hook_and_flow_ownership_security() {
 
     // ── A node that fails answers the caller at once with a generic error.
     failing_flow_answers_the_caller_without_waiting_for_the_timeout(&app, &alice).await;
+
+    // ── A vault reference to a key the workspace does not have is an error, not a literal credential.
+    missing_vault_reference_is_refused_at_deploy(&app, &alice).await;
 }
 
 /// POSTs `raw` to a hook exactly as given, optionally with a signature header.
@@ -769,4 +772,24 @@ async fn failing_flow_answers_the_caller_without_waiting_for_the_timeout(
         "the node's error text stays in the run history: {body}"
     );
     assert!(started.elapsed() < std::time::Duration::from_millis(900));
+}
+
+/// `vault:<key>` with no such key used to reach the provider as the literal
+/// text `vault:<key>` in the Authorization header.
+async fn missing_vault_reference_is_refused_at_deploy(app: &Router, alice: &str) {
+    let flow = create_flow(
+        app,
+        alice,
+        vec![
+            json!({"id": "h", "data": {"type": "http-in", "label": "h",
+                "config": {"method": "POST", "path": "/ai"}}}),
+            json!({"id": "l", "data": {"type": "llm", "label": "l",
+                "config": {"provider": "openai", "apiKey": "vault:no-such-key"}}}),
+        ],
+        vec![json!({"source": "h", "target": "l", "sourceHandle": "output"})],
+    )
+    .await;
+    let (status, body) = deploy(app, alice, &flow).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("no-such-key"), "{body}");
 }
