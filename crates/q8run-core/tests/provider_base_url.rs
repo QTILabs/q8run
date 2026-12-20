@@ -208,4 +208,38 @@ async fn twilio_and_hubspot_follow_base_url_through_the_egress_policy() {
             "{label}: expected the egress policy to be named, got {payload}"
         );
     }
+
+    // ── A base URL ending in "/" does not double the slash before /services.
+    for (action, payload) in [
+        (
+            "create_contact",
+            json!({"email": "a@example.com", "lastName": "L"}),
+        ),
+        (
+            "update_contact",
+            json!({"contactId": "003x", "lastName": "L"}),
+        ),
+        ("get_contact", json!({"contactId": "003x"})),
+        ("search_contacts", json!({"email": "a@example.com"})),
+        (
+            "create_deal",
+            json!({"name": "D", "stage": "Prospecting", "closeDate": "2030-01-01"}),
+        ),
+        ("list_deals", json!({})),
+    ] {
+        let (port, seen) = mock("200 OK", r#"{"id":"1","records":[]}"#).await;
+        run(
+            &CrmNodeFactory,
+            json!({"provider": "salesforce", "apiKey": "k", "action": action,
+                   "baseUrl": format!("http://127.0.0.1:{port}/")}),
+            payload,
+        )
+        .await
+        .unwrap();
+        let request = seen.lock().unwrap()[0].clone();
+        assert!(
+            request.contains(" /services/data/v59.0/"),
+            "salesforce {action}: {request}"
+        );
+    }
 }
