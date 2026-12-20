@@ -42,7 +42,7 @@ Hook requests (`webhook-trigger`, `http-in`, `webhook`) reach the flow with thei
 | `cron-trigger` | Starts the flow on a cron schedule | `cron` (5 or 6 fields, default `0 * * * *`), `timezone` (default `UTC`), `payload` | `output`: `{trigger: "cron", cron, timezone, …}` |
 | `timer` | Starts the flow on an interval | `interval` (default 5000), `unit` (`ms`, `s`, `m`) | `tick`: `{tick, timestamp, interval_ms}` |
 | `http-in` | Generic HTTP entry that restructures the request | `method`, `path` | `{req: {method, path, headers, query, body}}` |
-| `webhook` | Event webhook with HMAC-SHA256 signature check and event filtering; works as an entry node (the signature is checked over the bytes received) or behind HTTP In | `path`, `method`, `secret`, `signatureHeader`, `eventHeader`, `events` | event payload |
+| `webhook` | Event webhook with HMAC-SHA256 signature check and event filtering; works as an entry node (the signature is checked over the bytes received) or behind HTTP In, where it only checks what arrives and does not register a public route of its own (a hook node with an incoming connection is never an entry point) | `path`, `method`, `secret`, `signatureHeader`, `eventHeader`, `events` | event payload |
 
 Cron and timer starts persist schedules; stopping the flow retires them. Schedule occurrences are de-duplicated, and an expired worker lease becomes `indeterminate` instead of being retried. See [status](../status.md).
 
