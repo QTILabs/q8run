@@ -70,7 +70,6 @@ export const DB_TYPES: SelectOption[] = [
   { value: "postgres", label: "PostgreSQL" },
   { value: "mysql", label: "MySQL" },
   { value: "sqlite", label: "SQLite" },
-  { value: "mssql", label: "SQL Server" },
 ];
 
 export const HTTP_STATUS_CODES: SelectOption[] = [
@@ -199,9 +198,10 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
   },
   "database:port": {
     type: "number",
-    defaultValue: 5432,
-    min: 1,
+    defaultValue: 0,
+    min: 0,
     max: 65535,
+    hint: "0 uses the default of the database type (5432 PostgreSQL, 3306 MySQL)",
   },
   "database:database": {
     type: "text",

@@ -287,13 +287,6 @@ impl DatabaseNode {
                     format!("sqlite:{}", self.database)
                 }
             }
-            "mssql" => {
-                let port = if self.port == 0 { 1433 } else { self.port };
-                format!(
-                    "mssql://{}:{}@{}:{}/{}",
-                    self.user, self.password, self.host, port, self.database
-                )
-            }
             _ => {
                 // Fallback: try postgres-style
                 let port = if self.port == 0 { 5432 } else { self.port };
@@ -328,7 +321,7 @@ impl NodeExecutor for DatabaseNode {
             "sqlite" => self.execute_sqlite(&msg, &conn_str).await,
             other => {
                 let err = serde_json::json!({
-                    "error": format!("Unsupported database type: '{}'. Supported: postgres, mysql, sqlite, mssql", other),
+                    "error": format!("Unsupported database type: '{}'. Supported: postgres, mysql, sqlite", other),
                 });
                 let out = msg.derive(msg.source_node, "error", err);
                 Ok(vec![out])
@@ -472,7 +465,21 @@ impl DatabaseNode {
                 }
             };
 
-        let rows_json: Vec<Value> = result.iter().map(pg_row_to_json).collect();
+        let rows_json: Vec<Value> = match result
+            .iter()
+            .map(pg_row_to_json)
+            .collect::<Result<_, String>>()
+        {
+            Ok(rows) => rows,
+            Err(message) => {
+                pool.close().await;
+                return Ok(vec![msg.derive(
+                    msg.source_node,
+                    "error",
+                    serde_json::json!({"error": message}),
+                )]);
+            }
+        };
         let payload = serde_json::json!({
             "rows": rows_json,
             "count": rows_json.len(),
@@ -553,7 +560,21 @@ impl DatabaseNode {
                 }
             };
 
-        let rows_json: Vec<Value> = result.iter().map(mysql_row_to_json).collect();
+        let rows_json: Vec<Value> = match result
+            .iter()
+            .map(mysql_row_to_json)
+            .collect::<Result<_, String>>()
+        {
+            Ok(rows) => rows,
+            Err(message) => {
+                pool.close().await;
+                return Ok(vec![msg.derive(
+                    msg.source_node,
+                    "error",
+                    serde_json::json!({"error": message}),
+                )]);
+            }
+        };
         let payload = serde_json::json!({
             "rows": rows_json,
             "count": rows_json.len(),
@@ -618,7 +639,21 @@ impl DatabaseNode {
                 }
             };
 
-        let rows_json: Vec<Value> = result.iter().map(sqlite_row_to_json).collect();
+        let rows_json: Vec<Value> = match result
+            .iter()
+            .map(sqlite_row_to_json)
+            .collect::<Result<_, String>>()
+        {
+            Ok(rows) => rows,
+            Err(message) => {
+                pool.close().await;
+                return Ok(vec![msg.derive(
+                    msg.source_node,
+                    "error",
+                    serde_json::json!({"error": message}),
+                )]);
+            }
+        };
         let payload = serde_json::json!({
             "rows": rows_json,
             "count": rows_json.len(),
@@ -657,54 +692,108 @@ fn bind_pg_value<'q>(
     }
 }
 
-fn pg_row_to_json(row: &sqlx::postgres::PgRow) -> Value {
-    use sqlx::{Column, Row, TypeInfo};
+/// One column the node cannot turn into JSON. The query fails with this message
+/// instead of returning `null` for a value that exists.
+fn unsupported_column(name: &str, type_name: &str) -> String {
+    format!(
+        "Column '{name}' has type {type_name}, which the Database node cannot return as JSON; \
+         cast it to text in the query (for example `{name}::text`)"
+    )
+}
+
+/// A float as JSON; NaN and infinity have no JSON number and become text.
+fn json_float(v: f64) -> Value {
+    serde_json::Number::from_f64(v)
+        .map(Value::Number)
+        .unwrap_or_else(|| Value::String(v.to_string()))
+}
+
+/// A 32-bit float as the shortest decimal that reads back as the same f32
+/// (0.1f32 is 0.1, not 0.10000000149011612).
+fn json_f32(v: f32) -> Value {
+    json_float(v.to_string().parse::<f64>().unwrap_or(f64::from(v)))
+}
+
+fn pg_row_to_json(row: &sqlx::postgres::PgRow) -> Result<Value, String> {
+    use base64::Engine as _;
+    use sqlx::{Column, Row, TypeInfo, ValueRef};
     let mut obj = serde_json::Map::new();
-    for col in row.columns() {
+    for (idx, col) in row.columns().iter().enumerate() {
         let name = col.name().to_string();
-        let type_name = col.type_info().name();
-        let val: Value = match type_name {
-            "INT4" | "INT2" => row
-                .try_get::<i32, _>(name.as_str())
-                .map(|v| Value::Number(v.into()))
-                .unwrap_or(Value::Null),
-            "INT8" => row
-                .try_get::<i64, _>(name.as_str())
-                .map(|v| Value::Number(v.into()))
-                .unwrap_or(Value::Null),
-            "FLOAT4" | "FLOAT8" => row
-                .try_get::<f64, _>(name.as_str())
-                .map(|v| serde_json::json!(v))
-                .unwrap_or(Value::Null),
-            "BOOL" => row
-                .try_get::<bool, _>(name.as_str())
-                .map(Value::Bool)
-                .unwrap_or(Value::Null),
-            "JSON" | "JSONB" => row
-                .try_get::<Value, _>(name.as_str())
-                .unwrap_or(Value::Null),
-            "UUID" => row
-                .try_get::<uuid::Uuid, _>(name.as_str())
-                .map(|v| Value::String(v.to_string()))
-                .unwrap_or(Value::Null),
-            "TIMESTAMPTZ" | "TIMESTAMP" => row
-                .try_get::<chrono::NaiveDateTime, _>(name.as_str())
-                .map(|v| Value::String(v.to_string()))
-                .ok()
-                .or_else(|| {
-                    row.try_get::<chrono::DateTime<chrono::Utc>, _>(name.as_str())
-                        .map(|v| Value::String(v.to_rfc3339()))
-                        .ok()
-                })
-                .unwrap_or(Value::Null),
-            _ => row
-                .try_get::<String, _>(name.as_str())
-                .map(Value::String)
-                .unwrap_or(Value::Null),
+        let type_name = col.type_info().name().to_string();
+        let is_null = row
+            .try_get_raw(idx)
+            .map(|raw| raw.is_null())
+            .map_err(|e| e.to_string())?;
+        if is_null {
+            obj.insert(name, Value::Null);
+            continue;
+        }
+        macro_rules! get {
+            ($t:ty, $map:expr) => {
+                row.try_get::<$t, _>(idx)
+                    .map($map)
+                    .map_err(|_| unsupported_column(&name, &type_name))?
+            };
+        }
+        macro_rules! list {
+            ($t:ty, $map:expr) => {
+                Value::Array(
+                    row.try_get::<Vec<$t>, _>(idx)
+                        .map_err(|_| unsupported_column(&name, &type_name))?
+                        .into_iter()
+                        .map($map)
+                        .collect(),
+                )
+            };
+        }
+        let val: Value = match type_name.as_str() {
+            "INT2" => get!(i16, |v| Value::Number(v.into())),
+            "INT4" => get!(i32, |v| Value::Number(v.into())),
+            "INT8" => get!(i64, |v| Value::Number(v.into())),
+            "FLOAT4" => get!(f32, json_f32),
+            "FLOAT8" => get!(f64, json_float),
+            // Exact decimal text: a JSON number would round it through f64.
+            "NUMERIC" => get!(rust_decimal::Decimal, |v| Value::String(v.to_string())),
+            "BOOL" => get!(bool, Value::Bool),
+            "JSON" | "JSONB" => get!(Value, |v| v),
+            "UUID" => get!(uuid::Uuid, |v| Value::String(v.to_string())),
+            "TEXT" | "VARCHAR" | "CHAR" | "BPCHAR" | "NAME" => get!(String, Value::String),
+            "TIMESTAMP" => get!(chrono::NaiveDateTime, |v| Value::String(v.to_string())),
+            "TIMESTAMPTZ" => get!(chrono::DateTime<chrono::Utc>, |v| Value::String(
+                v.to_rfc3339()
+            )),
+            "DATE" => get!(chrono::NaiveDate, |v| Value::String(v.to_string())),
+            "TIME" => get!(chrono::NaiveTime, |v| Value::String(v.to_string())),
+            "INTERVAL" => get!(sqlx::postgres::types::PgInterval, |v| serde_json::json!({
+                "months": v.months, "days": v.days, "microseconds": v.microseconds
+            })),
+            "BYTEA" => get!(Vec<u8>, |v| Value::String(
+                base64::engine::general_purpose::STANDARD.encode(v)
+            )),
+            "INT2[]" => list!(i16, |v| Value::Number(v.into())),
+            "INT4[]" => list!(i32, |v| Value::Number(v.into())),
+            "INT8[]" => list!(i64, |v| Value::Number(v.into())),
+            "FLOAT4[]" => list!(f32, json_f32),
+            "FLOAT8[]" => list!(f64, json_float),
+            "NUMERIC[]" => list!(rust_decimal::Decimal, |v| Value::String(v.to_string())),
+            "BOOL[]" => list!(bool, Value::Bool),
+            "UUID[]" => list!(uuid::Uuid, |v| Value::String(v.to_string())),
+            "TEXT[]" | "VARCHAR[]" | "CHAR[]" | "BPCHAR[]" => list!(String, Value::String),
+            "DATE[]" => list!(chrono::NaiveDate, |v| Value::String(v.to_string())),
+            "TIMESTAMP[]" => list!(chrono::NaiveDateTime, |v| Value::String(v.to_string())),
+            "TIMESTAMPTZ[]" => {
+                list!(chrono::DateTime<chrono::Utc>, |v| Value::String(
+                    v.to_rfc3339()
+                ))
+            }
+            "JSON[]" | "JSONB[]" => list!(Value, |v| v),
+            // Anything else that is text underneath (enums, citext, ...).
+            _ => get!(String, Value::String),
         };
         obj.insert(name, val);
     }
-    Value::Object(obj)
+    Ok(Value::Object(obj))
 }
 
 // ---------- MySQL helpers ----------
@@ -730,44 +819,58 @@ fn bind_mysql_value<'q>(
     }
 }
 
-fn mysql_row_to_json(row: &sqlx::mysql::MySqlRow) -> Value {
-    use sqlx::{Column, Row, TypeInfo};
+fn mysql_row_to_json(row: &sqlx::mysql::MySqlRow) -> Result<Value, String> {
+    use base64::Engine as _;
+    use sqlx::{Column, Row, TypeInfo, ValueRef};
     let mut obj = serde_json::Map::new();
-    for col in row.columns() {
+    for (idx, col) in row.columns().iter().enumerate() {
         let name = col.name().to_string();
-        let type_name = col.type_info().name();
-        let val: Value = match type_name {
-            "INT" | "SMALLINT" | "MEDIUMINT" | "TINYINT" => row
-                .try_get::<i32, _>(name.as_str())
-                .map(|v| Value::Number(v.into()))
-                .unwrap_or(Value::Null),
-            "BIGINT" => row
-                .try_get::<i64, _>(name.as_str())
-                .map(|v| Value::Number(v.into()))
-                .unwrap_or(Value::Null),
-            "FLOAT" | "DOUBLE" | "DECIMAL" => row
-                .try_get::<f64, _>(name.as_str())
-                .map(|v| serde_json::json!(v))
-                .unwrap_or(Value::Null),
-            "BOOLEAN" => row
-                .try_get::<bool, _>(name.as_str())
-                .map(Value::Bool)
-                .unwrap_or(Value::Null),
-            "JSON" => row
-                .try_get::<Value, _>(name.as_str())
-                .unwrap_or(Value::Null),
-            "DATETIME" | "TIMESTAMP" => row
-                .try_get::<chrono::NaiveDateTime, _>(name.as_str())
-                .map(|v| Value::String(v.to_string()))
-                .unwrap_or(Value::Null),
-            _ => row
-                .try_get::<String, _>(name.as_str())
-                .map(Value::String)
-                .unwrap_or(Value::Null),
+        let type_name = col.type_info().name().to_string();
+        let is_null = row
+            .try_get_raw(idx)
+            .map(|raw| raw.is_null())
+            .map_err(|e| e.to_string())?;
+        if is_null {
+            obj.insert(name, Value::Null);
+            continue;
+        }
+        macro_rules! get {
+            ($t:ty, $map:expr) => {
+                row.try_get::<$t, _>(idx)
+                    .map($map)
+                    .map_err(|_| unsupported_column(&name, &type_name))?
+            };
+        }
+        let val: Value = match type_name.as_str() {
+            "TINYINT" => get!(i8, |v| Value::Number(v.into())),
+            "SMALLINT" => get!(i16, |v| Value::Number(v.into())),
+            "INT" | "MEDIUMINT" => get!(i32, |v| Value::Number(v.into())),
+            "BIGINT" => get!(i64, |v| Value::Number(v.into())),
+            "TINYINT UNSIGNED" => get!(u8, |v| Value::Number(v.into())),
+            "SMALLINT UNSIGNED" => get!(u16, |v| Value::Number(v.into())),
+            "INT UNSIGNED" | "MEDIUMINT UNSIGNED" => get!(u32, |v| Value::Number(v.into())),
+            "BIGINT UNSIGNED" => get!(u64, |v| Value::Number(v.into())),
+            "FLOAT" => get!(f32, json_f32),
+            "DOUBLE" => get!(f64, json_float),
+            "DECIMAL" => get!(rust_decimal::Decimal, |v| Value::String(v.to_string())),
+            "BOOLEAN" => get!(bool, Value::Bool),
+            "JSON" => get!(Value, |v| v),
+            "DATETIME" => get!(chrono::NaiveDateTime, |v| Value::String(v.to_string())),
+            "TIMESTAMP" => get!(chrono::DateTime<chrono::Utc>, |v| Value::String(
+                v.to_rfc3339()
+            )),
+            "DATE" => get!(chrono::NaiveDate, |v| Value::String(v.to_string())),
+            "TIME" => get!(chrono::NaiveTime, |v| Value::String(v.to_string())),
+            "BLOB" | "TINYBLOB" | "MEDIUMBLOB" | "LONGBLOB" | "BINARY" | "VARBINARY" => {
+                get!(Vec<u8>, |v| Value::String(
+                    base64::engine::general_purpose::STANDARD.encode(v)
+                ))
+            }
+            _ => get!(String, Value::String),
         };
         obj.insert(name, val);
     }
-    Value::Object(obj)
+    Ok(Value::Object(obj))
 }
 
 // ---------- SQLite helpers ----------
@@ -793,37 +896,43 @@ fn bind_sqlite_value<'q>(
     }
 }
 
-fn sqlite_row_to_json(row: &sqlx::sqlite::SqliteRow) -> Value {
-    use sqlx::{Column, Row, TypeInfo};
+fn sqlite_row_to_json(row: &sqlx::sqlite::SqliteRow) -> Result<Value, String> {
+    use base64::Engine as _;
+    use sqlx::{Column, Row, TypeInfo, ValueRef};
     let mut obj = serde_json::Map::new();
-    for col in row.columns() {
+    for (idx, col) in row.columns().iter().enumerate() {
         let name = col.name().to_string();
-        let type_name = col.type_info().name();
-        let val: Value = match type_name {
-            "INTEGER" => row
-                .try_get::<i64, _>(name.as_str())
-                .map(|v| Value::Number(v.into()))
-                .unwrap_or(Value::Null),
-            "REAL" => row
-                .try_get::<f64, _>(name.as_str())
-                .map(|v| serde_json::json!(v))
-                .unwrap_or(Value::Null),
-            "BOOLEAN" => row
-                .try_get::<bool, _>(name.as_str())
-                .map(Value::Bool)
-                .unwrap_or(Value::Null),
-            "TEXT" => row
-                .try_get::<String, _>(name.as_str())
-                .map(Value::String)
-                .unwrap_or(Value::Null),
-            _ => row
-                .try_get::<String, _>(name.as_str())
-                .map(Value::String)
-                .unwrap_or(Value::Null),
+        let declared = col.type_info().name().to_string();
+        let raw = row.try_get_raw(idx).map_err(|e| e.to_string())?;
+        if raw.is_null() {
+            obj.insert(name, Value::Null);
+            continue;
+        }
+        // The value's own storage class: columns computed by `count(*)`, `a + 1`,
+        // literals or comparisons declare no type at all.
+        let stored = raw.type_info().name().to_string();
+        macro_rules! get {
+            ($t:ty, $map:expr) => {
+                row.try_get::<$t, _>(idx)
+                    .map($map)
+                    .map_err(|_| unsupported_column(&name, &stored))?
+            };
+        }
+        let val: Value = if declared == "BOOLEAN" {
+            get!(bool, Value::Bool)
+        } else {
+            match stored.as_str() {
+                "INTEGER" => get!(i64, |v| Value::Number(v.into())),
+                "REAL" => get!(f64, json_float),
+                "BLOB" => get!(Vec<u8>, |v| Value::String(
+                    base64::engine::general_purpose::STANDARD.encode(v)
+                )),
+                _ => get!(String, Value::String),
+            }
         };
         obj.insert(name, val);
     }
-    Value::Object(obj)
+    Ok(Value::Object(obj))
 }
 
 // ---------- Factory ----------
@@ -832,7 +941,8 @@ node_factory!(DatabaseNodeFactory, DatabaseNode, "database", {
     name: "Database".to_string(),
     db_type: "postgres".to_string(),
     host: "localhost".to_string(),
-    port: 5432,
+    // 0: the default of the database type (5432 PostgreSQL, 3306 MySQL).
+    port: 0,
     database: String::new(),
     user: String::new(),
     password: String::new(),
@@ -966,6 +1076,18 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&sandbox);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn an_unset_port_is_the_default_of_the_database_type() {
+        let mut mysql = node("mysql", "app", "", "SELECT 1");
+        mysql.host = "db".into();
+        assert!(mysql.build_connection_string().contains("@db:3306/"));
+        let mut postgres = node("postgres", "app", "", "SELECT 1");
+        postgres.host = "db".into();
+        assert!(postgres.build_connection_string().contains("@db:5432/"));
+        postgres.port = 6000;
+        assert!(postgres.build_connection_string().contains("@db:6000/"));
     }
 
     #[test]

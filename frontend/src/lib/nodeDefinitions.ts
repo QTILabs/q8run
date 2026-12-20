@@ -508,7 +508,7 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     defaultConfig: {
       dbType: "postgres",
       host: "localhost",
-      port: 5432,
+      port: 0,
       database: "",
       user: "",
       password: "",
