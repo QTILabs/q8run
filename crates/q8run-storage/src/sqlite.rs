@@ -618,7 +618,9 @@ impl FlowRepository for SqliteStorage {
             r#"SELECT r.workspace_id, r.user_id, r.node_id FROM hook_routes r
                JOIN flow_deployments d ON d.flow_id = r.flow_id AND d.workspace_id = r.workspace_id AND d.revision_id IS NOT NULL
                JOIN flows f ON f.id = r.flow_id AND f.workspace_id = r.workspace_id
-               WHERE r.flow_id = ?1 AND r.method = ?2 AND r.path = ?3"#,
+               WHERE r.flow_id = ?1 AND (r.method = ?2 OR r.method = 'ANY') AND r.path = ?3
+               ORDER BY CASE WHEN r.method = ?2 THEN 0 ELSE 1 END
+               LIMIT 1"#,
         )
         .bind(flow_id.to_string())
         .bind(method)
@@ -4164,6 +4166,60 @@ mod tests {
             user_id,
             node_id: node_id.to_string(),
         })
+    }
+
+    /// A route declared for method ANY answers every method; a route for the
+    /// exact method on the same path wins over it.
+    #[tokio::test]
+    async fn any_method_route_matches_every_method_and_exact_wins() {
+        let storage = memory_storage().await;
+        let (owner, flow) = user_with_flow(&storage, "any-method").await;
+        let workspace_id = personal_workspace_id(owner);
+        storage
+            .deploy_flow_in_workspace(
+                workspace_id,
+                flow,
+                Some(owner),
+                &Flow::new("deployed"),
+                &[
+                    route("ANY", "/any", "any"),
+                    route("GET", "/mixed", "get"),
+                    route("ANY", "/mixed", "any"),
+                ],
+            )
+            .await
+            .unwrap();
+        for method in ["GET", "POST", "PUT", "DELETE"] {
+            assert_eq!(
+                storage
+                    .find_hook_route_scoped(flow, method, "/any")
+                    .await
+                    .unwrap(),
+                matched(workspace_id, Some(owner), "any"),
+                "{method}"
+            );
+        }
+        assert_eq!(
+            storage
+                .find_hook_route_scoped(flow, "GET", "/mixed")
+                .await
+                .unwrap(),
+            matched(workspace_id, Some(owner), "get")
+        );
+        assert_eq!(
+            storage
+                .find_hook_route_scoped(flow, "POST", "/mixed")
+                .await
+                .unwrap(),
+            matched(workspace_id, Some(owner), "any")
+        );
+        assert_eq!(
+            storage
+                .find_hook_route_scoped(flow, "POST", "/none")
+                .await
+                .unwrap(),
+            None
+        );
     }
 
     #[tokio::test]

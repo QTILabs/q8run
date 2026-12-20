@@ -114,10 +114,35 @@ async fn deploy_redeploy_and_undeploy() {
         flow.id,
         Some(owner),
         &flow,
-        &[route("POST", "/a", "n1"), route("GET", "/b", "n2")],
+        &[
+            route("POST", "/a", "n1"),
+            route("GET", "/b", "n2"),
+            route("ANY", "/any", "n3"),
+            route("ANY", "/mixed", "n4"),
+            route("GET", "/mixed", "n5"),
+        ],
     )
     .await
     .unwrap();
+    // ANY answers every method; the exact method wins on the same path.
+    assert_eq!(
+        pg.find_hook_route_scoped(flow.id, "DELETE", "/any")
+            .await
+            .unwrap(),
+        matched(workspace_id, Some(owner), "n3")
+    );
+    assert_eq!(
+        pg.find_hook_route_scoped(flow.id, "GET", "/mixed")
+            .await
+            .unwrap(),
+        matched(workspace_id, Some(owner), "n5")
+    );
+    assert_eq!(
+        pg.find_hook_route_scoped(flow.id, "POST", "/mixed")
+            .await
+            .unwrap(),
+        matched(workspace_id, Some(owner), "n4")
+    );
     assert_eq!(
         pg.find_hook_route_scoped(flow.id, "POST", "/a")
             .await

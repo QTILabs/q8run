@@ -1062,6 +1062,18 @@ pub(crate) fn collect_hook_routes(stored: &Flow) -> Result<Vec<HookRoute>, ApiEr
     Ok(routes)
 }
 
+/// True when the hook's trigger node is set to `responseMode: "immediate"`:
+/// the caller gets 202 Accepted at once instead of the flow's own response.
+fn responds_immediately(snapshot: &Flow, node_id: &str) -> bool {
+    snapshot
+        .metadata
+        .positions
+        .get("canvas_nodes")
+        .and_then(|v| v.as_array())
+        .and_then(|nodes| nodes.iter().find(|n| n["id"].as_str() == Some(node_id)))
+        .is_some_and(|node| node["data"]["config"]["responseMode"].as_str() == Some("immediate"))
+}
+
 /// True when a canvas edge from another node (not a sticky note) ends at `node_id`.
 fn has_incoming_edge(flow: &Flow, canvas_nodes: &[serde_json::Value], node_id: &str) -> bool {
     let is_note = |id: &str| {
@@ -2961,7 +2973,17 @@ async fn hook_handler(
                 trigger_node_id: hook.node_id.clone(),
             },
         ));
-        await_flow_response(flow_id, trace_id, rx, &state, lease_seconds).await
+        if responds_immediately(&snapshot, &hook.node_id) {
+            // The flow keeps running; nothing waits for it, and what an `http-out`
+            // node would answer has nowhere to go.
+            drop(rx);
+            (
+                StatusCode::ACCEPTED,
+                Json(serde_json::json!({"accepted": true, "traceId": trace_id})),
+            )
+        } else {
+            await_flow_response(flow_id, trace_id, rx, &state, lease_seconds).await
+        }
     }
     .await;
 

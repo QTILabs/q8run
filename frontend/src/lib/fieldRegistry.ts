@@ -245,7 +245,7 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
   "timer:interval": {
     type: "number-unit",
     defaultValue: 5000,
-    min: 100,
+    min: 1000,
     step: 500,
     unit: "ms",
   },

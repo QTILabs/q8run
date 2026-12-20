@@ -578,6 +578,9 @@ async fn hook_and_flow_ownership_security() {
     // ── A loop in the graph is refused when the flow starts.
     cycle_is_refused_at_start(&app, &alice).await;
 
+    // ── Method ANY and the immediate response mode promised by the editor.
+    any_method_and_immediate_response(&app, &alice).await;
+
     // ── A vault reference to a key the workspace does not have is an error, not a literal credential.
     missing_vault_reference_is_refused_at_deploy(&app, &alice).await;
 }
@@ -872,4 +875,47 @@ async fn cycle_is_refused_at_start(app: &Router, alice: &str) {
     let (status, body) = deploy(app, alice, &flow).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.to_string().contains("cycle"), "{body}");
+}
+
+async fn any_method_and_immediate_response(app: &Router, alice: &str) {
+    let flow = create_flow(
+        app,
+        alice,
+        vec![
+            json!({"id": "t", "data": {"type": "webhook-trigger", "label": "t",
+                "config": {"method": "ANY", "path": "/any", "authType": "none"}}}),
+            http_out("out", 201),
+            json!({"id": "t2", "data": {"type": "webhook-trigger", "label": "t2",
+                "config": {"method": "POST", "path": "/fast", "authType": "none",
+                           "responseMode": "immediate"}}}),
+            http_out("out2", 201),
+        ],
+        vec![
+            json!({"source": "t", "target": "out", "sourceHandle": "output"}),
+            json!({"source": "t2", "target": "out2", "sourceHandle": "output"}),
+        ],
+    )
+    .await;
+    let (status, body) = deploy(app, alice, &flow).await;
+    assert_eq!(status, StatusCode::OK, "deploy: {body}");
+
+    for method in ["GET", "POST", "PUT", "DELETE"] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(format!("/hook/u-alice/{flow}/any"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED, "ANY answers {method}");
+    }
+
+    // Immediate: 202 whatever the flow's http-out says.
+    let (status, body) = hook_signed(app, &flow, "/fast", "{}", None, &[]).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["accepted"], true);
 }
