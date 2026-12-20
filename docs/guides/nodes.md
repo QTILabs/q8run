@@ -41,6 +41,8 @@ Credentials are never typed into a flow. A config value of the form `vault:<key>
 
 ## Triggers
 
+Hook requests are matched on `/hook/{slug}/{flow_id}` with or without a trailing slash. The query reaches the flow as an object (a repeated key becomes an array); a body is parsed as JSON unless the request declares another content type (then it stays text). `Authorization` scheme names are case-insensitive and HMAC signatures may be upper-case hex. A `bearer`, `basic` or `hmac` trigger without an `authToken` is refused at deploy.
+
 Hook requests (`webhook-trigger`, `http-in`, `webhook`) reach the flow with their `headers` minus the caller's credentials: `Cookie`, `Set-Cookie`, `Authorization` and `Proxy-Authorization` are used at the route and never put into the payload, run logs or stored executions. A flow that needs a secret from the caller should use the `webhook` node's HMAC signature or a custom header.
 
 | Type | Purpose | Key config | Output |
@@ -72,17 +74,17 @@ Cron and timer starts persist schedules; stopping the flow retires them. Schedul
 | `csv` | CSV `parse` or `stringify` | `action`, `delimiter`, `hasHeaders`, `columns` (parse keeps `007` and `+49…` as text; stringify writes the keys of every row) | result |
 | `sanitize` | Remove, mask, hash or redact sensitive fields and patterns | `fields`, `strategy`, `detectPatterns`, `patterns` (`phone` needs a `+`, a separator or an area code in parentheses; a bare digit run is not masked) | sanitized payload |
 | `debug` | Log the payload | `logPayload` | none |
-| `http-out` | Send the HTTP response for a waiting hook | none | terminal |
+| `http-out` | Send the HTTP response for a waiting hook | none | terminal **statusCode** must be 200 to 599 (text digits accepted), else the flow does not start; 204 and 304 answer with no body. |
 
 ## Connectivity
 
 | Type | Purpose | Key config |
 |---|---|---|
-| `http-request` | Outbound HTTP call; `response` for any status, `error` for network/timeout/parse failures | `url` (`{path}` values after the host are percent-encoded as one path segment or query value; a placeholder in the scheme or host part is inserted as is), `method`, `headers`, `bodyPath`, `timeout` |
+| `http-request` | Outbound HTTP call; `response` for any status, `error` for network/timeout/parse failures | `url` (`{path}` values after the host are percent-encoded as one path segment or query value; a placeholder in the scheme or host part is inserted as is), `method`, `headers`, `bodyPath`, `timeout` Header values may be text, numbers or booleans; `timeout` may be text. |
 | `database` | SQL against PostgreSQL, MySQL or SQLite. Result types: integers and floats as numbers, `NUMERIC`/`DECIMAL` as exact decimal strings, dates and times as text, `bytea`/`BLOB` as base64, `interval` as `{months, days, microseconds}`, arrays as JSON arrays. A type the node cannot read fails the query on the error port (cast it to text) instead of returning `null` | `dbType`, `host`, `port` (0 = default of the type), `database`, `user`, `password`, `query`, `params`, or `connectionString` |
 | `mqtt` | `subscribe` (waits for one message) or `publish` | `action`, `broker`, `topic`, `clientId`, `username`, `password`, `useTls`, `keepAlive`, `timeout`. `publish` answers `published` only after the broker took the packet (written for QoS 0, PUBACK for 1, PUBCOMP for 2), otherwise `error`; `subscribe` returns the topic the message arrived on (`subscription` is the filter) |
 | `twilio` | SMS, call, number lookup | `action` (`sms`, `call`, `lookup`), `accountSid`, `authToken`, `fromNumber`, `baseUrl` (optional; replaces both `api.twilio.com` and `lookups.twilio.com`, and may be `http://` for a mock or internal host the egress policy allows) |
-| `whatsapp` | WhatsApp Business Cloud API messages | `action` (`send_text`, `send_template`, `send_media`), `phoneNumberId`, `accessToken`, `apiVersion` |
+| `whatsapp` | WhatsApp Business Cloud API messages | `action` (`send_text`, `send_template`, `send_media`), `phoneNumberId`, `accessToken`, `apiVersion` `phoneNumberId` must be numeric and `apiVersion` like `v18.0`; `send_template` fills body placeholders from `variables`; `send_media` honours `mediaType` (image, document, audio, video), `caption`, `filename`. |
 | `crm` | HubSpot or Salesforce contacts and deals | `provider`, `apiKey`, `baseUrl` (the Salesforce instance; for HubSpot an optional replacement of `https://api.hubapi.com`), `action`, `timeoutMs` |
 | `human-handoff` | Escalation tickets with optional webhook; tickets are kept in process memory per workspace and flow (a restart clears them). A failed webhook is reported in the output as `webhook: {delivered, error}` and the ticket is still created | `action`, `webhookUrl`, `priority`, `timeoutMs` |
 
@@ -98,16 +100,16 @@ All use `provider` (`openai`, `anthropic`, `ollama` where listed in the node sou
 |---|---|---|
 | `llm` | Prompt a model | `systemPrompt`, `temperature`, `maxTokens`, `vision`; outputs `response`, `error` |
 | `ai-agent` | Multi-turn tool-use loop. Each run is one model call; when the model asks for tools the node emits `tool_call` with `tool_calls` (all calls of the step; the first is repeated in `tool_name`/`arguments`/`tool_call_id`) and `conversation_history`. Feed the results back into a second `ai-agent` as `tool_result` (one call) or `tool_results: [{tool_call_id, tool_result}]`; calls left unanswered get a placeholder result. A tool needs a `name` and a `description` (otherwise the flow does not start). Flows cannot contain a cycle, so wiring `tool_call` back to the same agent is refused at start | outputs `response`, `tool_call`, `error`; bounded by `maxIterations` |
-| `classifier` | Classify text into categories | output `result` |
-| `summarizer` | `simple` or `map-reduce` summary | `strategy`, `maxLength`, `language` |
+| `classifier` | Classify text into categories | output `result` A category the model returns that is not in the list becomes `unknown` (case is corrected). |
+| `summarizer` | `simple` or `map-reduce` summary | `strategy`, `maxLength`, `language` An unknown `strategy` is refused at start. |
 | `structured-output` | Force JSON matching a JSON Schema: the reply is validated, a mismatch is retried (`retries` extra calls, so `retries: 2` is at most 3 calls) and then sent to `error`. A missing, empty (`{}`) or invalid schema is refused at start | outputs `output`, `error` |
 | `prompt-template` | `{{variable}}` rendering | `template` (`{{items.0}}` and `{{items[0]}}` name an array element, `{{ name }}` ignores the spaces, `{{user}}` renders an object as JSON), `strictMode` (a `{{variable}}` in the template that the input has no value for; braces inside a value are text and are never rendered) |
 | `text-splitter` | `fixed`, `sentences`, `paragraphs`, `tokens` | `strategy`, `chunkSize` (> 0, in characters), `overlap` (smaller than `chunkSize`); output `chunks` |
 | `embeddings` | Vector embeddings (OpenAI, Ollama) | output `embedding` |
-| `vector-store` | In-memory cosine search; actions `store`, `search`, `delete`, `clear`. A collection belongs to the workspace of the flow: the same name in another workspace is another collection. Held in the process, lost on restart | outputs `stored`, `results`, `deleted`, `cleared` |
+| `vector-store` | In-memory cosine search; actions `store`, `search`, `delete`, `clear`. A collection belongs to the workspace of the flow: the same name in another workspace is another collection. Held in the process, lost on restart | outputs `stored`, `results`, `deleted`, `cleared` Storing an existing id replaces it; a different embedding length is an error; `topK` must be at least 1. |
 | `conversation-memory` | `save`, `load`, `clear`, `list` conversation history, kept in process memory per workspace and flow (a restart clears it) | outputs `saved`, `history`, `cleared`, `listed` |
-| `image-gen` | DALL-E or Stability AI images | `size`, `quality`, `style`; output `image` |
-| `stt` | Speech to text | `language`, `baseUrl` (OpenAI-compatible endpoint for the `openai` provider; default `https://api.openai.com/v1`); output `transcript` |
+| `image-gen` | DALL-E or Stability AI images | `size`, `quality`, `style`; output `image` `quality` and `style` are sent for `dall-e-3` only. |
+| `stt` | Speech to text | `language`, `baseUrl` (OpenAI-compatible endpoint for the `openai` provider; default `https://api.openai.com/v1`); output `transcript` A field that is not base64 is reported as such; `data:` URLs are accepted. |
 | `tts` | Text to speech | `voice`, `language`, `baseUrl` (as for `stt`); output `audio` (base64) |
 
 ## MCP (`mcp`)
