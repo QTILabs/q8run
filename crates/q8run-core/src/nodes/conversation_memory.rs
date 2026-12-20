@@ -161,6 +161,11 @@ impl NodeExecutor for ConversationMemoryNode {
     }
 
     async fn validate(&self) -> Q8Result<()> {
+        crate::utils::node_helpers::require_one_of(
+            &self.action,
+            &["save", "load", "clear", "list"],
+            "Invalid conversation memory action",
+        )?;
         Ok(())
     }
 

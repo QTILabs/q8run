@@ -852,6 +852,26 @@ async fn start_flow(
     )
     .await?;
 
+    // A node whose configuration its own validate() rejects (batch size 0, an
+    // empty query, a bad timeout...) would fail on every run: say so now.
+    let problems = state.engine.validate_nodes(&exec_flow).await;
+    if !problems.is_empty() {
+        let detail = problems
+            .iter()
+            .map(|(node_id, node_type, error)| {
+                let label = exec_flow
+                    .find_node(*node_id)
+                    .map(|n| n.name.as_str())
+                    .unwrap_or(node_type.as_str());
+                format!("{label} ({node_type}): {error}")
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(ApiError::bad_request(format!(
+            "Invalid node configuration: {detail}"
+        )));
+    }
+
     info!(
         flow_id = %id,
         nodes = exec_flow.nodes.len(),

@@ -511,6 +511,35 @@ impl FlowEngine {
         types
     }
 
+    /// Builds every enabled node of `flow` from its configuration and runs
+    /// its `validate()`, without executing anything. Returns one
+    /// `(node id, node type, message)` per node that is misconfigured, so a
+    /// caller can refuse to deploy or start the flow instead of failing on
+    /// the first run.
+    pub async fn validate_nodes(&self, flow: &Flow) -> Vec<(Uuid, String, String)> {
+        let registry = self.node_registry.read().await;
+        let mut problems = Vec::new();
+        for node in flow.nodes.iter().filter(|n| n.enabled) {
+            let node_type = node.node_type.0.as_str();
+            let Some(factory) = registry.get(node_type) else {
+                problems.push((
+                    node.id,
+                    node_type.to_string(),
+                    format!("No executor registered for type '{node_type}'"),
+                ));
+                continue;
+            };
+            let checked = match factory.create(node.config.clone()).await {
+                Ok(executor) => executor.validate().await,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = checked {
+                problems.push((node.id, node_type.to_string(), error.to_string()));
+            }
+        }
+        problems
+    }
+
     /// Subscribes to engine events.
     pub fn subscribe_events(&self) -> broadcast::Receiver<EngineEvent> {
         self.event_tx.subscribe()
@@ -914,6 +943,7 @@ impl FlowEngine {
                             ))
                         })?;
                         let mut executor = factory.create(node_config).await?;
+                        executor.validate().await?;
                         executor.set_event_emitter(event_tx.clone());
 
                         let mut next = Some(first_msg);
@@ -960,6 +990,7 @@ impl FlowEngine {
                             ))
                         })?;
                         let mut executor = factory.create(node_config).await?;
+                        executor.validate().await?;
                         executor.set_event_emitter(event_tx.clone());
 
                         let root_msg = if let Some(ref tmsg) = trigger_clone {

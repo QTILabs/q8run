@@ -572,6 +572,9 @@ async fn hook_and_flow_ownership_security() {
     // ── Routing is by port: a flow saved by an older editor wires HTTP In from `response`.
     legacy_http_in_response_handle_still_routes(&app, &alice).await;
 
+    // ── A node its own validate() rejects stops the flow from starting.
+    invalid_node_configuration_is_refused_at_start(&app, &alice).await;
+
     // ── A vault reference to a key the workspace does not have is an error, not a literal credential.
     missing_vault_reference_is_refused_at_deploy(&app, &alice).await;
 }
@@ -820,4 +823,26 @@ async fn legacy_http_in_response_handle_still_routes(app: &Router, alice: &str) 
     assert_eq!(status, StatusCode::OK, "deploy: {body}");
     let (status, body) = hook_signed(app, &flow, "/legacy", "{}", None, &[]).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
+async fn invalid_node_configuration_is_refused_at_start(app: &Router, alice: &str) {
+    let flow = create_flow(
+        app,
+        alice,
+        vec![
+            json!({"id": "h", "data": {"type": "http-in", "label": "h",
+                "config": {"method": "POST", "path": "/batch"}}}),
+            json!({"id": "b", "data": {"type": "batch", "label": "My batch",
+                "config": {"size": 0}}}),
+        ],
+        vec![json!({"source": "h", "target": "b", "sourceHandle": "output"})],
+    )
+    .await;
+    let (status, body) = deploy(app, alice, &flow).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let error = body.to_string();
+    assert!(
+        error.contains("My batch") && error.contains("Batch size"),
+        "{error}"
+    );
 }
