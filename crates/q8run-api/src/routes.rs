@@ -899,7 +899,7 @@ pub(crate) fn collect_hook_routes(stored: &Flow) -> Result<Vec<HookRoute>, ApiEr
     for node in canvas_nodes {
         let data = &node["data"];
         let node_type = data["type"].as_str().unwrap_or("");
-        if !HOOK_NODE_TYPES.contains(&node_type) {
+        if !HOOK_NODE_TYPES.contains(&node_type) || is_disabled_canvas_node(node) {
             continue;
         }
 
@@ -1269,6 +1269,103 @@ async fn plugin_node_config(
     Ok(config)
 }
 
+/// Node types that exist only on the editor canvas (annotations): never part
+/// of a flow, never executed, and ignored by deploy, hooks and schedules.
+const CANVAS_ONLY_NODE_TYPES: &[&str] = &["sticky_note"];
+
+fn canvas_node_type(node: &serde_json::Value) -> &str {
+    node["data"]["type"]
+        .as_str()
+        .or_else(|| node["data"]["nodeType"].as_str())
+        .unwrap_or("")
+}
+
+fn is_canvas_only(node: &serde_json::Value) -> bool {
+    CANVAS_ONLY_NODE_TYPES.contains(&canvas_node_type(node))
+}
+
+/// A node the user switched off (`data.disabled`). A disabled trigger must not
+/// expose a hook route or a schedule, so those scans skip it as well.
+pub(crate) fn is_disabled_canvas_node(node: &serde_json::Value) -> bool {
+    node["data"]["disabled"].as_bool() == Some(true)
+}
+
+/// The canvas as the engine should see it.
+struct EffectiveCanvas {
+    nodes: Vec<serde_json::Value>,
+    edges: Vec<serde_json::Value>,
+    /// Disabled nodes with no incoming edge (triggers): kept with
+    /// `enabled = false` so they are never an entry node, and so the nodes
+    /// downstream of them keep their incoming edge instead of becoming entries.
+    inert: std::collections::HashSet<String>,
+}
+
+/// Removes canvas-only nodes and bridges every other disabled node: each
+/// incoming edge is joined to each outgoing edge, so data flows past it as if
+/// the node were not there (n8n "deactivate" semantics).
+fn effective_canvas(nodes: &[serde_json::Value], edges: &[serde_json::Value]) -> EffectiveCanvas {
+    let mut kept: Vec<serde_json::Value> = nodes
+        .iter()
+        .filter(|node| !is_canvas_only(node))
+        .cloned()
+        .collect();
+    let ids: std::collections::HashSet<String> = kept
+        .iter()
+        .filter_map(|node| node["id"].as_str().map(str::to_string))
+        .collect();
+    let mut edges: Vec<serde_json::Value> = edges
+        .iter()
+        .filter(|edge| {
+            edge["source"].as_str().is_some_and(|s| ids.contains(s))
+                && edge["target"].as_str().is_some_and(|t| ids.contains(t))
+        })
+        .cloned()
+        .collect();
+    let mut inert = std::collections::HashSet::new();
+
+    let disabled: Vec<String> = kept
+        .iter()
+        .filter(|node| is_disabled_canvas_node(node))
+        .filter_map(|node| node["id"].as_str().map(str::to_string))
+        .collect();
+    for id in disabled {
+        let (incoming, rest): (Vec<_>, Vec<_>) = edges
+            .iter()
+            .cloned()
+            .partition(|edge| edge["target"].as_str() == Some(id.as_str()));
+        if incoming.is_empty() {
+            inert.insert(id);
+            continue;
+        }
+        let (outgoing, mut rest): (Vec<_>, Vec<_>) = rest
+            .into_iter()
+            .partition(|edge| edge["source"].as_str() == Some(id.as_str()));
+        for inc in &incoming {
+            for out in &outgoing {
+                if inc["source"] == out["target"] {
+                    continue; // would loop a node onto itself
+                }
+                let label =
+                    |edge: &serde_json::Value| edge["id"].as_str().unwrap_or("").to_string();
+                rest.push(serde_json::json!({
+                    "id": format!("{}~{}", label(inc), label(out)),
+                    "source": inc["source"],
+                    "sourceHandle": inc["sourceHandle"],
+                    "target": out["target"],
+                    "targetHandle": out["targetHandle"],
+                }));
+            }
+        }
+        edges = rest;
+        kept.retain(|node| node["id"].as_str() != Some(id.as_str()));
+    }
+    EffectiveCanvas {
+        nodes: kept,
+        edges,
+        inert,
+    }
+}
+
 /// Converts the frontend canvas state (stored in metadata) into
 /// an executable core Flow with proper Nodes and Edges.
 pub(crate) async fn canvas_to_flow(
@@ -1277,20 +1374,27 @@ pub(crate) async fn canvas_to_flow(
     vault: &dyn CredentialVault,
     plugins: &[q8run_runtime::PluginManifest],
 ) -> Result<(Flow, std::collections::HashMap<String, Uuid>), ApiError> {
-    let canvas_nodes = stored
+    let stored_nodes = stored
         .metadata
         .positions
         .get("canvas_nodes")
         .and_then(|v| v.as_array())
         .ok_or_else(|| ApiError::bad_request("No canvas nodes found. Save the flow first."))?;
 
-    let canvas_edges = stored
+    let stored_edges = stored
         .metadata
         .positions
         .get("canvas_edges")
         .and_then(|v| v.as_array())
-        .unwrap_or(&Vec::new())
-        .clone();
+        .cloned()
+        .unwrap_or_default();
+
+    // Notes are dropped and disabled nodes bridged before conversion.
+    let EffectiveCanvas {
+        nodes: canvas_nodes,
+        edges: canvas_edges,
+        inert,
+    } = effective_canvas(stored_nodes, &stored_edges);
 
     let mut flow = Flow::new(&stored.name);
     flow.id = stored.id;
@@ -1304,7 +1408,7 @@ pub(crate) async fn canvas_to_flow(
     // Map canvas node IDs (strings like "node_123") to core UUIDs
     let mut id_map: std::collections::HashMap<String, Uuid> = std::collections::HashMap::new();
 
-    for canvas_node in canvas_nodes {
+    for canvas_node in &canvas_nodes {
         let canvas_id = canvas_node["id"].as_str().unwrap_or("unknown").to_string();
         let data = &canvas_node["data"];
 
@@ -1320,6 +1424,7 @@ pub(crate) async fn canvas_to_flow(
 
         // Override with deterministic UUID: same canvas_id always → same core UUID
         core_node.id = Uuid::new_v5(&namespace, canvas_id.as_bytes());
+        core_node.enabled = !inert.contains(&canvas_id);
 
         // Add input ports based on canvas data
         if let Some(inputs) = data["inputs"].as_array() {
@@ -3384,6 +3489,129 @@ header = "Authorization"
         .await
         .unwrap_or_else(|error| panic!("{}", error.message));
         assert_eq!(flow.nodes[0].config, json!({ "token": "secret-value" }));
+    }
+
+    fn canvas_flow(nodes: serde_json::Value, edges: serde_json::Value) -> Flow {
+        let mut flow = Flow::new("canvas");
+        flow.metadata
+            .positions
+            .insert("canvas_nodes".to_string(), nodes);
+        flow.metadata
+            .positions
+            .insert("canvas_edges".to_string(), edges);
+        flow
+    }
+
+    fn node(id: &str, node_type: &str) -> serde_json::Value {
+        json!({ "id": id, "data": { "type": node_type, "label": id } })
+    }
+
+    fn disabled(id: &str, node_type: &str) -> serde_json::Value {
+        json!({ "id": id, "data": { "type": node_type, "label": id, "disabled": true } })
+    }
+
+    fn edge(id: &str, source: &str, target: &str) -> serde_json::Value {
+        json!({
+            "id": id, "source": source, "sourceHandle": "output",
+            "target": target, "targetHandle": "input"
+        })
+    }
+
+    async fn compile_canvas(flow: &Flow) -> (Flow, std::collections::HashMap<String, Uuid>) {
+        use q8run_storage::credential_vault::SqliteCredentialVault;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let vault = SqliteCredentialVault::new(pool, "canvas-only-test");
+        canvas_to_flow(flow, Uuid::now_v7(), &vault, &[])
+            .await
+            .unwrap_or_else(|error| panic!("{}", error.message))
+    }
+
+    #[tokio::test]
+    async fn sticky_notes_never_become_engine_nodes() {
+        let stored = canvas_flow(
+            json!([node("a", "function"), node("note", "sticky_note")]),
+            json!([edge("e1", "a", "note")]),
+        );
+        let (flow, ids) = compile_canvas(&stored).await;
+        assert_eq!(flow.nodes.len(), 1);
+        assert!(flow.edges.is_empty());
+        assert!(!ids.contains_key("note"));
+    }
+
+    #[tokio::test]
+    async fn a_disabled_node_is_bridged_so_data_flows_past_it() {
+        let stored = canvas_flow(
+            json!([
+                node("a", "function"),
+                disabled("b", "function"),
+                node("c", "function")
+            ]),
+            json!([edge("e1", "a", "b"), edge("e2", "b", "c")]),
+        );
+        let (flow, ids) = compile_canvas(&stored).await;
+        assert_eq!(flow.nodes.len(), 2);
+        assert!(!ids.contains_key("b"));
+        assert_eq!(flow.edges.len(), 1);
+        assert_eq!(flow.edges[0].from_node, ids["a"]);
+        assert_eq!(flow.edges[0].to_node, ids["c"]);
+        assert!(flow.nodes.iter().all(|n| n.enabled));
+    }
+
+    #[tokio::test]
+    async fn chained_disabled_nodes_are_all_bridged() {
+        let stored = canvas_flow(
+            json!([
+                node("a", "function"),
+                disabled("b", "function"),
+                disabled("c", "function"),
+                node("d", "function")
+            ]),
+            json!([
+                edge("e1", "a", "b"),
+                edge("e2", "b", "c"),
+                edge("e3", "c", "d")
+            ]),
+        );
+        let (flow, ids) = compile_canvas(&stored).await;
+        assert_eq!(flow.nodes.len(), 2);
+        assert_eq!(flow.edges.len(), 1);
+        assert_eq!(flow.edges[0].from_node, ids["a"]);
+        assert_eq!(flow.edges[0].to_node, ids["d"]);
+    }
+
+    #[tokio::test]
+    async fn a_disabled_trigger_stays_inert_and_does_not_promote_its_successor() {
+        let stored = canvas_flow(
+            json!([disabled("t", "manual-trigger"), node("a", "function")]),
+            json!([edge("e1", "t", "a")]),
+        );
+        let (flow, ids) = compile_canvas(&stored).await;
+        let trigger = flow.nodes.iter().find(|n| n.id == ids["t"]).unwrap();
+        assert!(!trigger.enabled);
+        // `a` keeps its incoming edge, so it is not an entry node either.
+        assert_eq!(flow.edges.len(), 1);
+        assert!(flow.root_nodes().is_empty());
+    }
+
+    #[test]
+    fn disabled_webhook_triggers_expose_no_route() {
+        let webhook = |id: &str, disabled: bool| {
+            json!({ "id": id, "data": {
+                "type": "webhook-trigger", "disabled": disabled,
+                "config": { "method": "POST", "path": format!("/{id}") }
+            } })
+        };
+        let flow = canvas_flow(
+            json!([webhook("on", false), webhook("off", true)]),
+            json!([]),
+        );
+        let routes = collect_hook_routes(&flow).unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(routes.len(), 1);
+        assert_eq!(routes[0].node_id, "on");
     }
 
     #[tokio::test]

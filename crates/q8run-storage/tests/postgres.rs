@@ -325,12 +325,26 @@ async fn execution_terminal_states_and_startup_reconciliation() {
         .record_start(flow.id, Uuid::now_v7(), owner_id)
         .await
         .unwrap();
-    pg.record_completion(stopped, owner_id, "stopped", 5, None)
-        .await
-        .unwrap();
-    pg.record_completion(stopped, owner_id, "completed", 9, None)
-        .await
-        .unwrap();
+    pg.record_completion(
+        stopped,
+        owner_id,
+        "stopped",
+        5,
+        None,
+        &serde_json::json!({}),
+    )
+    .await
+    .unwrap();
+    pg.record_completion(
+        stopped,
+        owner_id,
+        "completed",
+        9,
+        None,
+        &serde_json::json!({}),
+    )
+    .await
+    .unwrap();
     assert_eq!(status(stopped).await.0, "stopped", "terminal state sticks");
 
     let stale = pg

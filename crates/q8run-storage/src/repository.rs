@@ -1225,7 +1225,8 @@ pub trait ExecutionRepository: Send + Sync {
         owner_id: Uuid,
     ) -> Result<Uuid, StorageError>;
 
-    /// Records the end of an execution (`completed`, `error` or `stopped`).
+    /// Records the end of an execution (`completed`, `error` or `stopped`)
+    /// together with its per-node log (`node_logs`, see the API recorder).
     /// Only the owning process can update a running execution.
     async fn record_completion(
         &self,
@@ -1234,6 +1235,7 @@ pub trait ExecutionRepository: Send + Sync {
         status: &str,
         duration_ms: u64,
         error: Option<&str>,
+        node_logs: &serde_json::Value,
     ) -> Result<(), StorageError>;
 
     /// Refreshes the heartbeat for this process's running executions.

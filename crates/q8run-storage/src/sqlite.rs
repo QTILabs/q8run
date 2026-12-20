@@ -2814,6 +2814,7 @@ impl ExecutionRepository for SqliteStorage {
         status: &str,
         duration_ms: u64,
         error: Option<&str>,
+        node_logs: &serde_json::Value,
     ) -> Result<(), StorageError> {
         let id_str = execution_id.to_string();
         let owner_id_str = owner_id.to_string();
@@ -2823,14 +2824,15 @@ impl ExecutionRepository for SqliteStorage {
         sqlx::query(
             r#"
             UPDATE executions
-            SET status = ?1, completed_at = ?2, duration_ms = ?3, error = ?4
-            WHERE id = ?5 AND status = 'running' AND owner_id = ?6
+            SET status = ?1, completed_at = ?2, duration_ms = ?3, error = ?4, node_logs = ?5
+            WHERE id = ?6 AND status = 'running' AND owner_id = ?7
             "#,
         )
         .bind(status)
         .bind(&completed_at)
         .bind(dur)
         .bind(error)
+        .bind(node_logs.to_string())
         .bind(&id_str)
         .bind(&owner_id_str)
         .execute(&self.pool)
@@ -4095,14 +4097,57 @@ mod tests {
             .await
             .unwrap();
         storage
-            .record_completion(stopped, owner_id, "stopped", 5, None)
+            .record_completion(
+                stopped,
+                owner_id,
+                "stopped",
+                5,
+                None,
+                &serde_json::json!({}),
+            )
             .await
             .unwrap();
         storage
-            .record_completion(stopped, owner_id, "completed", 9, None)
+            .record_completion(
+                stopped,
+                owner_id,
+                "completed",
+                9,
+                None,
+                &serde_json::json!({}),
+            )
             .await
             .unwrap();
         assert_eq!(status(stopped).await.0, "stopped");
+
+        // The per-node log written at completion is returned with the history,
+        // and a later (ignored) completion does not replace it.
+        let logged = storage
+            .record_start(flow.id, Uuid::now_v7(), owner_id)
+            .await
+            .unwrap();
+        let log = serde_json::json!({ "version": 1, "nodes": { "n": { "status": "completed" } } });
+        storage
+            .record_completion(logged, owner_id, "completed", 3, None, &log)
+            .await
+            .unwrap();
+        storage
+            .record_completion(
+                logged,
+                owner_id,
+                "error",
+                4,
+                Some("late"),
+                &serde_json::json!({}),
+            )
+            .await
+            .unwrap();
+        let history = storage
+            .get_history_in_workspace(workspace_id, flow.id, 10)
+            .await
+            .unwrap();
+        let record = history.iter().find(|e| e.id == logged).unwrap();
+        assert_eq!(record.node_logs, log);
 
         // Startup reconciliation closes only runs started before the cutoff.
         let stale = storage

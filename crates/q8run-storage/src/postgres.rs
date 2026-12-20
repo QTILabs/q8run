@@ -2911,6 +2911,7 @@ impl ExecutionRepository for PgStorage {
         status: &str,
         duration_ms: u64,
         error: Option<&str>,
+        node_logs: &serde_json::Value,
     ) -> Result<(), StorageError> {
         let mut conn = system_conn(&self.pool).await?;
         let dur = duration_ms as i64;
@@ -2918,13 +2919,14 @@ impl ExecutionRepository for PgStorage {
         sqlx::query(
             r#"
             UPDATE executions
-            SET status = $1, completed_at = NOW(), duration_ms = $2, error = $3
-            WHERE id = $4 AND status = 'running' AND owner_id = $5
+            SET status = $1, completed_at = NOW(), duration_ms = $2, error = $3, node_logs = $4
+            WHERE id = $5 AND status = 'running' AND owner_id = $6
             "#,
         )
         .bind(status)
         .bind(dur)
         .bind(error)
+        .bind(node_logs)
         .bind(execution_id.to_string())
         .bind(owner_id.to_string())
         .execute(&mut *conn)
