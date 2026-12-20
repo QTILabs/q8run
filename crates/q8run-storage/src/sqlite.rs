@@ -6,15 +6,16 @@ use uuid::Uuid;
 use q8run_core::flow::Flow;
 
 use crate::repository::{
-    personal_workspace_id, plan_group_memberships, EncryptedFlowCheckpoint, ExecutionRecord,
-    ExecutionRepository, FlowJobClaim, FlowJobState, FlowRepository, FlowSchedule,
-    FlowWithRevision, FlyteRunCreateOutcome, FlyteRunRecord, FlyteRunState, FlyteRunUpdate,
-    GroupMembershipChange, HookRoute, IntegrationIngressContext, IntegrationKeyState,
-    IntegrationReceiptOutcome, IntegrationRunClaim, IntegrationRunState, IntegrationRunStatus,
-    InviteAcceptOutcome, InvitePreview, MembershipSource, NewFlowContinuation, NewFlowJob,
-    NewFlyteRun, NewInvite, NewOpenApiSpec, OpenApiSpecSummary, ResonatePromiseBinding, UserRecord,
-    UserRepository, Workspace, WorkspaceGroupMapping, WorkspaceHookMatch, WorkspaceInvite,
-    WorkspaceMember, WorkspaceMembership, WorkspaceRepository, WorkspaceRole,
+    personal_workspace_id, plan_group_memberships, AuditEvent, AuditEventQuery,
+    EncryptedFlowCheckpoint, ExecutionRecord, ExecutionRepository, FlowJobClaim, FlowJobState,
+    FlowRepository, FlowSchedule, FlowWithRevision, FlyteRunCreateOutcome, FlyteRunRecord,
+    FlyteRunState, FlyteRunUpdate, GroupMembershipChange, HookRoute, IntegrationIngressContext,
+    IntegrationKeyState, IntegrationReceiptOutcome, IntegrationRunClaim, IntegrationRunState,
+    IntegrationRunStatus, InviteAcceptOutcome, InvitePreview, MembershipSource, NewAuditEvent,
+    NewFlowContinuation, NewFlowJob, NewFlyteRun, NewInvite, NewOpenApiSpec, OpenApiSpecSummary,
+    ResonatePromiseBinding, UserRecord, UserRepository, Workspace, WorkspaceGroupMapping,
+    WorkspaceHookMatch, WorkspaceInvite, WorkspaceMember, WorkspaceMembership, WorkspaceRepository,
+    WorkspaceRole,
 };
 use crate::{conflict_or_db, oidc_username, StorageError};
 
@@ -2137,6 +2138,95 @@ fn parse_checkpoint(
 }
 #[async_trait::async_trait]
 impl WorkspaceRepository for SqliteStorage {
+    async fn append_audit_event(&self, event: NewAuditEvent) -> Result<(), StorageError> {
+        let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+        sqlx::query(
+            r#"INSERT INTO audit_events
+               (id, workspace_id, actor_user_id, actor_name, action, target_type, target_id, target_name, metadata, created_at)
+               VALUES (?1, ?2, ?3, (SELECT username FROM users WHERE id = ?3), ?4, ?5, ?6, ?7, ?8, ?9)"#,
+        )
+        .bind(Uuid::now_v7().to_string())
+        .bind(event.workspace_id.to_string())
+        .bind(event.actor_user_id.map(|id| id.to_string()))
+        .bind(&event.action)
+        .bind(&event.target_type)
+        .bind(&event.target_id)
+        .bind(&event.target_name)
+        .bind(event.metadata.to_string())
+        .bind(created_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn list_audit_events_in_workspace(
+        &self,
+        workspace_id: Uuid,
+        query: &AuditEventQuery,
+    ) -> Result<Vec<AuditEvent>, StorageError> {
+        let before = query.before.map(|(at, id)| {
+            (
+                at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+                id.to_string(),
+            )
+        });
+        #[allow(clippy::type_complexity)]
+        let rows: Vec<(
+            String,
+            Option<String>,
+            Option<String>,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            String,
+            String,
+        )> = sqlx::query_as(
+            r#"SELECT id, actor_user_id, actor_name, action, target_type, target_id, target_name, metadata, created_at
+               FROM audit_events
+               WHERE workspace_id = ?1
+                 AND (?2 IS NULL OR substr(action, 1, length(?2)) = ?2)
+                 AND (?3 IS NULL OR (created_at, id) < (?3, ?4))
+               ORDER BY created_at DESC, id DESC
+               LIMIT ?5"#,
+        )
+        .bind(workspace_id.to_string())
+        .bind(&query.action)
+        .bind(before.as_ref().map(|(at, _)| at.clone()))
+        .bind(before.as_ref().map(|(_, id)| id.clone()))
+        .bind(query.limit)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(
+                |(
+                    id,
+                    actor_id,
+                    actor_name,
+                    action,
+                    target_type,
+                    target_id,
+                    target_name,
+                    metadata,
+                    created_at,
+                )| {
+                    Ok(AuditEvent {
+                        id: parse_uuid(&id)?,
+                        actor_user_id: actor_id.as_deref().map(parse_uuid).transpose()?,
+                        actor_name,
+                        action,
+                        target_type,
+                        target_id,
+                        target_name,
+                        metadata: serde_json::from_str(&metadata)
+                            .map_err(|e| StorageError::Serialization(e.to_string()))?,
+                        created_at: parse_time(&created_at)?,
+                    })
+                },
+            )
+            .collect()
+    }
+
     async fn create_workspace(
         &self,
         owner_id: Uuid,
@@ -3269,6 +3359,108 @@ mod tests {
             .await
             .expect("run migrations");
         SqliteStorage::from_pool(pool)
+    }
+
+    #[tokio::test]
+    async fn audit_events_list_newest_first_by_workspace_page_and_action() {
+        use crate::repository::{AuditEventQuery, NewAuditEvent};
+        let storage = memory_storage().await;
+        let alice = user(&storage, "alice").await;
+        let bob = user(&storage, "bob").await;
+        let (ws_a, ws_b) = (personal_workspace_id(alice), personal_workspace_id(bob));
+        let event = |ws: Uuid, actor: Option<Uuid>, action: &str| NewAuditEvent {
+            workspace_id: ws,
+            actor_user_id: actor,
+            action: action.to_owned(),
+            target_type: action.split('.').next().unwrap().to_owned(),
+            target_id: Some("t1".to_owned()),
+            target_name: Some("Target".to_owned()),
+            metadata: serde_json::json!({"n": action}),
+        };
+        for action in ["flow.create", "vault.store", "flow.deploy", "member.add"] {
+            storage
+                .append_audit_event(event(ws_a, Some(alice), action))
+                .await
+                .unwrap();
+        }
+        storage
+            .append_audit_event(event(ws_b, Some(bob), "flow.create"))
+            .await
+            .unwrap();
+        storage
+            .append_audit_event(event(ws_a, None, "flow.run"))
+            .await
+            .unwrap();
+
+        let all = |limit| AuditEventQuery {
+            limit,
+            ..Default::default()
+        };
+        let list = storage
+            .list_audit_events_in_workspace(ws_a, &all(50))
+            .await
+            .unwrap();
+        let actions: Vec<_> = list.iter().map(|e| e.action.as_str()).collect();
+        assert_eq!(
+            actions,
+            [
+                "flow.run",
+                "member.add",
+                "flow.deploy",
+                "vault.store",
+                "flow.create"
+            ],
+            "newest first, own workspace only"
+        );
+        assert_eq!(list[1].actor_name.as_deref(), Some("alice"));
+        assert_eq!(list[0].actor_user_id, None, "system events have no actor");
+        assert_eq!(list[1].metadata["n"], "member.add");
+
+        // Keyset paging follows the same order without gaps or repeats.
+        let first = storage
+            .list_audit_events_in_workspace(ws_a, &all(2))
+            .await
+            .unwrap();
+        let cursor = first.last().map(|e| (e.created_at, e.id));
+        let rest = storage
+            .list_audit_events_in_workspace(
+                ws_a,
+                &AuditEventQuery {
+                    limit: 10,
+                    before: cursor,
+                    action: None,
+                },
+            )
+            .await
+            .unwrap();
+        let paged: Vec<_> = first.iter().chain(&rest).map(|e| e.id).collect();
+        assert_eq!(paged, list.iter().map(|e| e.id).collect::<Vec<_>>());
+
+        // Prefix and exact action filters.
+        let flows = storage
+            .list_audit_events_in_workspace(
+                ws_a,
+                &AuditEventQuery {
+                    limit: 10,
+                    before: None,
+                    action: Some("flow.".to_owned()),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(flows.len(), 3);
+        let exact = storage
+            .list_audit_events_in_workspace(
+                ws_a,
+                &AuditEventQuery {
+                    limit: 10,
+                    before: None,
+                    action: Some("member.add".to_owned()),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(exact.len(), 1);
     }
 
     #[tokio::test]

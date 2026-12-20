@@ -2462,3 +2462,115 @@ async fn rls_context_does_not_leak_between_pooled_connections() {
         assert_eq!(n, 0);
     }
 }
+
+#[tokio::test]
+async fn overview_queries_and_audit_events_are_workspace_scoped() {
+    use q8run_storage::repository::{AuditEventQuery, NewAuditEvent};
+    let pg = pg_or_skip!();
+    let alice = owner(&pg).await;
+    let bob = owner(&pg).await;
+    let (alice_ws, bob_ws) = (personal_workspace_id(alice), personal_workspace_id(bob));
+
+    // Deployed flow ids follow deploy and undeploy, per workspace.
+    let flow = Flow::new("deployed");
+    pg.save_flow_in_workspace(alice_ws, &flow, Some(alice))
+        .await
+        .unwrap();
+    assert!(pg
+        .list_deployed_flow_ids_in_workspace(alice_ws)
+        .await
+        .unwrap()
+        .is_empty());
+    pg.deploy_flow_in_workspace(
+        alice_ws,
+        flow.id,
+        Some(alice),
+        &flow,
+        &[route("POST", "/", "n1")],
+    )
+    .await
+    .unwrap();
+    let deployed = pg
+        .list_deployed_flow_ids_in_workspace(alice_ws)
+        .await
+        .unwrap();
+    assert!(deployed.contains(&flow.id));
+    assert!(pg
+        .list_deployed_flow_ids_in_workspace(bob_ws)
+        .await
+        .unwrap()
+        .is_empty());
+    pg.undeploy_flow_in_workspace(alice_ws, flow.id)
+        .await
+        .unwrap();
+    assert!(pg
+        .list_deployed_flow_ids_in_workspace(alice_ws)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // Members carry the time the membership was created.
+    let members = pg.list_workspace_members(alice_ws).await.unwrap();
+    assert_eq!(members.len(), 1);
+    assert!(chrono::Utc::now() - members[0].joined_at < chrono::Duration::minutes(5));
+
+    // Audit events: newest first, paged, filtered, and invisible to other workspaces.
+    let event = |ws: Uuid, actor: Uuid, action: &str| NewAuditEvent {
+        workspace_id: ws,
+        actor_user_id: Some(actor),
+        action: action.to_owned(),
+        target_type: "flow".to_owned(),
+        target_id: Some("t".to_owned()),
+        target_name: None,
+        metadata: serde_json::json!({"k": action}),
+    };
+    for action in ["flow.create", "vault.store", "flow.deploy"] {
+        pg.append_audit_event(event(alice_ws, alice, action))
+            .await
+            .unwrap();
+    }
+    pg.append_audit_event(event(bob_ws, bob, "flow.create"))
+        .await
+        .unwrap();
+    let query = |limit, before, action: Option<&str>| AuditEventQuery {
+        limit,
+        before,
+        action: action.map(str::to_owned),
+    };
+    let all = pg
+        .list_audit_events_in_workspace(alice_ws, &query(50, None, None))
+        .await
+        .unwrap();
+    let actions: Vec<_> = all.iter().map(|e| e.action.as_str()).collect();
+    assert_eq!(actions, ["flow.deploy", "vault.store", "flow.create"]);
+    assert!(all[0]
+        .actor_name
+        .as_deref()
+        .is_some_and(|n| n.starts_with('u')));
+    assert_eq!(all[0].metadata["k"], "flow.deploy");
+
+    let first = pg
+        .list_audit_events_in_workspace(alice_ws, &query(1, None, None))
+        .await
+        .unwrap();
+    let rest = pg
+        .list_audit_events_in_workspace(
+            alice_ws,
+            &query(10, first.last().map(|e| (e.created_at, e.id)), None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.len() + rest.len(), 3);
+    assert_eq!(rest[0].id, all[1].id);
+
+    let flows = pg
+        .list_audit_events_in_workspace(alice_ws, &query(10, None, Some("flow.")))
+        .await
+        .unwrap();
+    assert_eq!(flows.len(), 2);
+    let bobs = pg
+        .list_audit_events_in_workspace(bob_ws, &query(10, None, None))
+        .await
+        .unwrap();
+    assert_eq!(bobs.len(), 1, "another workspace sees only its own events");
+}

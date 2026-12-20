@@ -6,15 +6,16 @@ use uuid::Uuid;
 use q8run_core::flow::Flow;
 
 use crate::repository::{
-    personal_workspace_id, plan_group_memberships, EncryptedFlowCheckpoint, ExecutionRecord,
-    ExecutionRepository, FlowJobClaim, FlowJobState, FlowRepository, FlowSchedule,
-    FlowWithRevision, FlyteRunCreateOutcome, FlyteRunRecord, FlyteRunState, FlyteRunUpdate,
-    GroupMembershipChange, HookRoute, IntegrationIngressContext, IntegrationKeyState,
-    IntegrationReceiptOutcome, IntegrationRunClaim, IntegrationRunState, IntegrationRunStatus,
-    InviteAcceptOutcome, InvitePreview, MembershipSource, NewFlowContinuation, NewFlowJob,
-    NewFlyteRun, NewInvite, NewOpenApiSpec, OpenApiSpecSummary, ResonatePromiseBinding,
-    StoredPlugin, UserRecord, UserRepository, Workspace, WorkspaceGroupMapping, WorkspaceHookMatch,
-    WorkspaceInvite, WorkspaceMember, WorkspaceMembership, WorkspaceRepository, WorkspaceRole,
+    personal_workspace_id, plan_group_memberships, AuditEvent, AuditEventQuery,
+    EncryptedFlowCheckpoint, ExecutionRecord, ExecutionRepository, FlowJobClaim, FlowJobState,
+    FlowRepository, FlowSchedule, FlowWithRevision, FlyteRunCreateOutcome, FlyteRunRecord,
+    FlyteRunState, FlyteRunUpdate, GroupMembershipChange, HookRoute, IntegrationIngressContext,
+    IntegrationKeyState, IntegrationReceiptOutcome, IntegrationRunClaim, IntegrationRunState,
+    IntegrationRunStatus, InviteAcceptOutcome, InvitePreview, MembershipSource, NewAuditEvent,
+    NewFlowContinuation, NewFlowJob, NewFlyteRun, NewInvite, NewOpenApiSpec, OpenApiSpecSummary,
+    ResonatePromiseBinding, StoredPlugin, UserRecord, UserRepository, Workspace,
+    WorkspaceGroupMapping, WorkspaceHookMatch, WorkspaceInvite, WorkspaceMember,
+    WorkspaceMembership, WorkspaceRepository, WorkspaceRole,
 };
 use crate::{conflict_or_db, oidc_username, StorageError};
 
@@ -2268,6 +2269,90 @@ fn parse_flows(
 
 #[async_trait::async_trait]
 impl WorkspaceRepository for PgStorage {
+    async fn append_audit_event(&self, event: NewAuditEvent) -> Result<(), StorageError> {
+        let mut conn = tenant_conn(&self.pool, event.workspace_id).await?;
+        sqlx::query(
+            r#"INSERT INTO audit_events
+               (id, workspace_id, actor_user_id, actor_name, action, target_type, target_id, target_name, metadata, created_at)
+               VALUES ($1, $2, $3::text, (SELECT username FROM users WHERE id = $3::text), $4, $5, $6, $7, $8, $9)"#,
+        )
+        .bind(Uuid::now_v7().to_string())
+        .bind(event.workspace_id.to_string())
+        .bind(event.actor_user_id.map(|id| id.to_string()))
+        .bind(&event.action)
+        .bind(&event.target_type)
+        .bind(&event.target_id)
+        .bind(&event.target_name)
+        .bind(event.metadata.to_string())
+        .bind(chrono::Utc::now())
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
+    }
+
+    async fn list_audit_events_in_workspace(
+        &self,
+        workspace_id: Uuid,
+        query: &AuditEventQuery,
+    ) -> Result<Vec<AuditEvent>, StorageError> {
+        let mut conn = tenant_conn(&self.pool, workspace_id).await?;
+        #[allow(clippy::type_complexity)]
+        let rows: Vec<(
+            String,
+            Option<String>,
+            Option<String>,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            String,
+            chrono::DateTime<chrono::Utc>,
+        )> = sqlx::query_as(
+            r#"SELECT id, actor_user_id, actor_name, action, target_type, target_id, target_name, metadata, created_at
+               FROM audit_events
+               WHERE workspace_id = $1
+                 AND ($2::text IS NULL OR substr(action, 1, length($2::text)) = $2::text)
+                 AND ($3::timestamptz IS NULL OR (created_at, id) < ($3::timestamptz, $4::text))
+               ORDER BY created_at DESC, id DESC
+               LIMIT $5"#,
+        )
+        .bind(workspace_id.to_string())
+        .bind(&query.action)
+        .bind(query.before.map(|(at, _)| at))
+        .bind(query.before.map(|(_, id)| id.to_string()))
+        .bind(query.limit)
+        .fetch_all(&mut *conn)
+        .await?;
+        rows.into_iter()
+            .map(
+                |(
+                    id,
+                    actor_id,
+                    actor_name,
+                    action,
+                    target_type,
+                    target_id,
+                    target_name,
+                    metadata,
+                    created_at,
+                )| {
+                    Ok(AuditEvent {
+                        id: parse_uuid(&id)?,
+                        actor_user_id: actor_id.as_deref().map(parse_uuid).transpose()?,
+                        actor_name,
+                        action,
+                        target_type,
+                        target_id,
+                        target_name,
+                        metadata: serde_json::from_str(&metadata)
+                            .map_err(|e| StorageError::Serialization(e.to_string()))?,
+                        created_at,
+                    })
+                },
+            )
+            .collect()
+    }
+
     async fn create_workspace(
         &self,
         owner_id: Uuid,

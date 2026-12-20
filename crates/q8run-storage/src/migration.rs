@@ -3278,6 +3278,118 @@ fn split_statements(sql: &str) -> Vec<String> {
         .collect()
 }
 
+/// PostgreSQL V24: workspace audit log (ADR 0027). Append-only by repository
+/// contract; row-level security scopes it like the other tenant tables.
+pub const PG_MIGRATION_V24: &str = r#"
+CREATE TABLE audit_events (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    actor_user_id TEXT,
+    actor_name TEXT,
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id TEXT,
+    target_name TEXT,
+    metadata TEXT NOT NULL DEFAULT '{}',
+    created_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX idx_audit_events_workspace_time ON audit_events(workspace_id, created_at DESC, id DESC);
+
+ALTER TABLE audit_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_events FORCE ROW LEVEL SECURITY;
+CREATE POLICY q8run_workspace_isolation ON audit_events FOR ALL
+  USING ((SELECT current_setting('q8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('q8run.workspace_id', true)))
+  WITH CHECK ((SELECT current_setting('q8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('q8run.workspace_id', true)));
+"#;
+
+/// SQLite V22: workspace audit log (ADR 0027).
+pub const SQLITE_MIGRATION_V22: &str = r#"
+CREATE TABLE audit_events (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    actor_user_id TEXT,
+    actor_name TEXT,
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id TEXT,
+    target_name TEXT,
+    metadata TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_audit_events_workspace_time ON audit_events(workspace_id, created_at DESC, id DESC);
+"#;
+
+const PG_V24_LOCK: i64 = 0x7a38_7275_6e18;
+
+async fn apply_pg_v24(pool: &sqlx::PgPool) -> Result<(), StorageError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(PG_V24_LOCK)
+        .execute(&mut *tx)
+        .await?;
+    let applied: Option<(i32,)> =
+        sqlx::query_as("SELECT version FROM schema_migrations WHERE version = 24")
+            .fetch_optional(&mut *tx)
+            .await?;
+    if applied.is_some() {
+        tx.rollback().await?;
+        return Ok(());
+    }
+    for stmt in &split_statements(PG_MIGRATION_V24) {
+        sqlx::query(migration_statement(stmt))
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| StorageError::Migration(format!("V24 failed: {error}")))?;
+    }
+    sqlx::query("INSERT INTO schema_migrations (version, applied_at) VALUES (24, NOW())")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn apply_sqlite_v22(pool: &sqlx::SqlitePool) -> Result<(), StorageError> {
+    let mut conn = pool.acquire().await?;
+    let applied: Option<(i64,)> =
+        sqlx::query_as("SELECT version FROM schema_migrations WHERE version = 22")
+            .fetch_optional(&mut *conn)
+            .await?;
+    if applied.is_some() {
+        return Ok(());
+    }
+    sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+    let outcome: Result<(), StorageError> = async {
+        let applied: Option<(i64,)> =
+            sqlx::query_as("SELECT version FROM schema_migrations WHERE version = 22")
+                .fetch_optional(&mut *conn)
+                .await?;
+        if applied.is_some() {
+            sqlx::query("ROLLBACK").execute(&mut *conn).await?;
+            return Ok(());
+        }
+        for stmt in &split_statements(SQLITE_MIGRATION_V22) {
+            sqlx::query(migration_statement(stmt))
+                .execute(&mut *conn)
+                .await
+                .map_err(|error| StorageError::Migration(format!("V22 failed: {error}")))?;
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        sqlx::query("INSERT INTO schema_migrations (version, applied_at) VALUES (22, ?1)")
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("COMMIT").execute(&mut *conn).await?;
+        Ok(())
+    }
+    .await;
+    if outcome.is_err() && sqlx::query("ROLLBACK").execute(&mut *conn).await.is_err() {
+        conn.close_on_drop();
+    }
+    outcome
+}
+
 /// Run migrations on a PostgreSQL pool.
 pub async fn run_pg_migrations(pool: &sqlx::PgPool) -> Result<(), StorageError> {
     tracing::info!("Checking PostgreSQL migrations...");
@@ -3429,6 +3541,7 @@ pub async fn run_pg_migrations(pool: &sqlx::PgPool) -> Result<(), StorageError> 
     apply_pg_v21(pool).await?;
     apply_pg_v22(pool).await?;
     apply_pg_v23(pool).await?;
+    apply_pg_v24(pool).await?;
 
     Ok(())
 }
@@ -3596,6 +3709,7 @@ pub async fn run_sqlite_migrations(pool: &sqlx::SqlitePool) -> Result<(), Storag
     apply_sqlite_v19(pool).await?;
     apply_sqlite_v20(pool).await?;
     apply_sqlite_v21(pool).await?;
+    apply_sqlite_v22(pool).await?;
 
     Ok(())
 }
@@ -3617,7 +3731,7 @@ mod integration_schema_tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(version, 21);
+        assert_eq!(version, 22);
 
         for table in [
             "integration_accounts",
@@ -3633,6 +3747,7 @@ mod integration_schema_tests {
             "workspace_presence",
             "resonate_promises",
             "resonate_callback_nonces",
+            "audit_events",
         ] {
             let exists: i64 = sqlx::query_scalar(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -3755,7 +3870,7 @@ mod integration_schema_tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(version, 21);
+        assert_eq!(version, 22);
         assert!(sqlx::query(
             "INSERT INTO workspaces (id, name, created_at, slug) VALUES ('x', 'x', 'x', NULL)"
         )
