@@ -107,6 +107,17 @@ export function EditorPage() {
   );
   let canvasArea: HTMLDivElement | undefined;
 
+  // A past run is shown with the log panel open, which shrinks the canvas;
+  // fit the nodes into what is left once the layout has settled.
+  createEffect(
+    () => engine.state.replay?.executionId,
+    (executionId) => {
+      if (!executionId) return;
+      const timer = setTimeout(() => canvas()?.fitView(), 120);
+      return () => clearTimeout(timer);
+    },
+  );
+
   // ── Loading ────────────────────────────────────────────
   // Plugin nodes load first so saved plugin nodes get enriched like built-ins.
   // A deep link may open under the wrong workspace: switch to the member

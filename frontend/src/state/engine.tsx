@@ -125,6 +125,8 @@ export function createEngineState(deps: EngineDeps) {
   /** Node events that arrived before any mapping could place them. */
   let pendingNodeEvents: EngineEvent[] = [];
   let resetTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Trace of the last `flow_started`: a resumed run (after an external wait) reuses it. */
+  let lastTrace: string | null = null;
 
   // The server gives each canvas node the engine id `uuid_v5(flow id, canvas
   // id)` (`canvas_to_flow`), so the mapping needs no start response: it holds
@@ -262,14 +264,27 @@ export function createEngineState(deps: EngineDeps) {
     }
 
     if (event.type === "flow_started") {
+      // A run that waited on something external resumes under the same trace.
+      // It carries on from what the run already did instead of starting over.
+      const resumed = !!event.trace_id && event.trace_id === lastTrace;
+      lastTrace = event.trace_id ?? null;
       setState((s) => {
         s.running = true;
-        s.edgeItems = {};
-        s.nodeRuns = [];
         s.replay = null;
+        if (!resumed) {
+          s.edgeItems = {};
+          s.nodeRuns = [];
+        }
       });
-      pendingNodeEvents = []; // clear any stale queue
-      deps.resetAllNodeStatus();
+      if (resumed) {
+        if (resetTimer) {
+          clearTimeout(resetTimer);
+          resetTimer = null;
+        }
+      } else {
+        pendingNodeEvents = []; // clear any stale queue
+        deps.resetAllNodeStatus();
+      }
     } else if (FLOW_END_EVENTS.includes(event.type)) {
       setState((s) => {
         s.running = false;
@@ -299,6 +314,7 @@ export function createEngineState(deps: EngineDeps) {
 
   /** Drops everything bound to the current socket/workspace. */
   const reset = () => {
+    lastTrace = null;
     logs = [];
     startedMap = {};
     streaming = {};
@@ -339,7 +355,11 @@ export function createEngineState(deps: EngineDeps) {
         unplaced++;
         continue;
       }
-      const status = nodeStatusFromLog(entry.status);
+      // Runs recorded before node errors were reported can show the failing
+      // node as still running; in a failed run that node is the one that failed.
+      const unfinished =
+        entry.status === "running" && record.status === "error";
+      const status = unfinished ? "error" : nodeStatusFromLog(entry.status);
       deps.setNodeStatus(node.canvasId, status);
       runs.push({
         canvasId: node.canvasId,
@@ -347,7 +367,8 @@ export function createEngineState(deps: EngineDeps) {
         status,
         durationUs: entry.duration_us,
         output: entry.output,
-        error: entry.error,
+        error:
+          entry.error ?? (unfinished ? (record.error ?? undefined) : undefined),
       });
     }
     const items: Record<string, number> = {};

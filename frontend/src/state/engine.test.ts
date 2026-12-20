@@ -179,6 +179,35 @@ describe("engine events for a loaded deployed flow", () => {
     expect(engine.state.edgeItems["node_a>node_b"]).toBeUndefined();
   });
 
+  it("keeps what a run did when it resumes under the same trace after a wait", () => {
+    const { editor, engine } = loadDeployed();
+    engine.addLog({ type: "flow_started", flow_id: FLOW_ID, trace_id: "t1" });
+    engine.addLog({ type: "node_started", node_id: ENGINE_A });
+    engine.addLog({ type: "node_completed", node_id: ENGINE_A });
+    engine.addLog({ type: "node_started", node_id: ENGINE_B });
+    engine.addLog({ type: "node_waiting_external", node_id: ENGINE_B });
+    flush();
+    expect(editor.meta.nodeStatus.node_b).toBe("waiting_external");
+
+    // The continuation: same trace, the waiting node resolves, the flow ends.
+    engine.addLog({ type: "flow_started", flow_id: FLOW_ID, trace_id: "t1" });
+    engine.addLog({ type: "node_external_resolved", node_id: ENGINE_B });
+    engine.addLog({ type: "flow_completed", flow_id: FLOW_ID, trace_id: "t1" });
+    flush();
+    expect(editor.meta.nodeStatus.node_a).toBe("success");
+    expect(editor.meta.nodeStatus.node_b).toBe("success");
+    expect(engine.state.nodeRuns.map((r) => r.status)).toEqual([
+      "success",
+      "success",
+    ]);
+
+    // A new trace is a new run and starts clean.
+    engine.addLog({ type: "flow_started", flow_id: FLOW_ID, trace_id: "t2" });
+    flush();
+    expect(editor.meta.nodeStatus.node_a).toBeUndefined();
+    expect(engine.state.nodeRuns).toEqual([]);
+  });
+
   it("lists what each node did in the run, with duration, output and error", () => {
     const { engine } = loadDeployed();
     engine.addLog({ type: "flow_started", flow_id: FLOW_ID });
@@ -256,6 +285,27 @@ describe("engine events for a loaded deployed flow", () => {
         status: "error",
         partial: true,
         unplaced: 1,
+      });
+    });
+
+    it("shows a node an old failed run left as running as the one that failed", () => {
+      const { editor, engine } = loadDeployed();
+      engine.showRun({
+        ...record({
+          version: 1,
+          nodes: {
+            [ENGINE_A]: { status: "completed" },
+            [ENGINE_B]: { status: "running" },
+          },
+          edges: {},
+        }),
+        error: "Aggregator expects an array payload",
+      });
+      flush();
+      expect(editor.meta.nodeStatus.node_b).toBe("error");
+      expect(engine.state.nodeRuns[1]).toMatchObject({
+        status: "error",
+        error: "Aggregator expects an array payload",
       });
     });
 
