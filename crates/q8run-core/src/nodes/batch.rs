@@ -25,6 +25,11 @@ pub struct BatchNode {
 impl NodeExecutor for BatchNode {
     async fn process(&self, msg: FlowMessage) -> Q8Result<Vec<FlowMessage>> {
         debug!(node = %self.name, size = %self.size, "Batching");
+        if self.size == 0 {
+            return Err(crate::error::Q8Error::Internal(
+                "Batch size must be greater than 0".to_string(),
+            ));
+        }
 
         let items = self.extract_items(&msg.payload).ok_or_else(|| {
             crate::error::Q8Error::Internal(
@@ -35,6 +40,19 @@ impl NodeExecutor for BatchNode {
         let total_items = items.len();
         let chunks: Vec<&[Value]> = items.chunks(self.size).collect();
         let total_batches = chunks.len();
+
+        // An empty array still produces one (empty) batch, so what is wired
+        // after this node runs and a hook caller gets an answer.
+        if chunks.is_empty() {
+            let payload = serde_json::json!({
+                "data": [],
+                "batch_index": 0,
+                "batch_total": 1,
+                "batch_size": 0,
+                "total_items": 0
+            });
+            return Ok(vec![msg.derive(msg.source_node, "output", payload)]);
+        }
 
         let mut outputs = Vec::with_capacity(total_batches);
         for (i, chunk) in chunks.into_iter().enumerate() {

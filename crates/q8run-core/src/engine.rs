@@ -438,6 +438,35 @@ fn truncate_redacted(value: &serde_json::Value) -> serde_json::Value {
     }
 }
 
+/// Runs `process`. When the node has an edge from its `error` port, a failure
+/// becomes a message on that port (`{"error": "..."}`) instead of an `Err` that
+/// fails the flow; without that edge the failure still fails the flow, so an
+/// unhandled error is never silent.
+async fn process_or_error_port(
+    executor: &dyn NodeExecutor,
+    msg: FlowMessage,
+    node_id: Uuid,
+    has_error_edge: bool,
+) -> Q8Result<Vec<FlowMessage>> {
+    if !has_error_edge {
+        return executor.process(msg).await;
+    }
+    let input = msg.clone();
+    match executor.process(msg).await {
+        Err(error) => {
+            let text = error.to_string();
+            let text = text.strip_prefix("Internal error: ").unwrap_or(&text);
+            warn!(node_id = %node_id, error = %text, "Node failed; routing to its error port");
+            Ok(vec![input.derive(
+                node_id,
+                "error",
+                serde_json::json!({ "error": text }),
+            )])
+        }
+        ok => ok,
+    }
+}
+
 /// Routes a node's output messages to its downstream channels, emitting a
 /// `MessageSent` event per delivery. A message goes to a target only when its
 /// `source_port` is the edge's port: a node with a single outgoing edge does
@@ -904,6 +933,10 @@ impl FlowEngine {
                     })
                     .collect();
 
+                // With an edge from its `error` port, a node's processing failure
+                // (bad input, a missing field) goes down that edge instead of
+                // failing the whole flow.
+                let has_error_edge = out_channels.iter().any(|(port, ..)| port == "error");
                 let registry = self.node_registry.clone();
                 let trigger_clone = trigger_msg.cloned();
 
@@ -951,7 +984,10 @@ impl FlowEngine {
                             let result = if supports_suspension {
                                 executor.process_with_control(msg).await?
                             } else {
-                                NodeProcessResult::Continue(executor.process(msg).await?)
+                                NodeProcessResult::Continue(
+                                    process_or_error_port(&*executor, msg, node_id, has_error_edge)
+                                        .await?,
+                                )
                             };
                             match result {
                                 NodeProcessResult::Continue(outputs) => {
@@ -1008,7 +1044,10 @@ impl FlowEngine {
                         let result = if supports_suspension {
                             executor.process_with_control(root_msg).await?
                         } else {
-                            NodeProcessResult::Continue(executor.process(root_msg).await?)
+                            NodeProcessResult::Continue(
+                                process_or_error_port(&*executor, root_msg, node_id, has_error_edge)
+                                    .await?,
+                            )
                         };
                         match result {
                             NodeProcessResult::Continue(outputs) => {
