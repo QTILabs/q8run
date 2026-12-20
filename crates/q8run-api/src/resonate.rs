@@ -139,8 +139,14 @@ impl ApiResonateGateway {
         self.storage
             .reserve_resonate_settlement(binding.workspace_id, promise_id, state, &settlement_hash)
             .await
-            .map_err(|_| {
-                "Resonate promise is unavailable or has a conflicting settlement".to_string()
+            .map_err(|error| {
+                // A promise that is already settled differently is a conflict (409),
+                // not a missing promise (404).
+                if error.to_string().contains("conflicting settlement") {
+                    "Resonate promise was already settled with a different resolution".to_string()
+                } else {
+                    "Resonate promise is unavailable".to_string()
+                }
             })?;
 
         let token = self

@@ -30,10 +30,8 @@ impl NodeExecutor for SttNode {
     async fn process(&self, msg: FlowMessage) -> Q8Result<Vec<FlowMessage>> {
         // Extract audio data from payload
         let (audio_data, audio_format) = match extract_audio_data(&msg.payload) {
-            Some((data, format)) => (data, format),
-            None => {
-                return Ok(error_output(&msg, "No audio data found in message. Expected fields: audio, audioData, audio_data, file, or data"));
-            }
+            Ok(found) => found,
+            Err(error) => return Ok(error_output(&msg, &error)),
         };
 
         // Extract language override from payload (optional)
@@ -344,49 +342,43 @@ impl SttNode {
 }
 
 /// Extract audio data from payload. Returns (audio_bytes, audio_format).
-fn extract_audio_data(payload: &serde_json::Value) -> Option<(Vec<u8>, String)> {
-    let mut audio_bytes = Vec::new();
-    let mut found = false;
+fn extract_audio_data(payload: &serde_json::Value) -> Result<(Vec<u8>, String), String> {
+    const KEYS: [&str; 5] = ["audio", "audioData", "audio_data", "file", "data"];
+    let top = payload.as_object();
+    let nested = payload
+        .get("req")
+        .and_then(|r| r.get("body"))
+        .and_then(|b| b.as_object());
 
-    // Try common audio field names
-    for key in &["audio", "audioData", "audio_data", "file", "data"] {
-        if let Some(v) = payload.get(key) {
-            if let Some(s) = v.as_str() {
-                // Try base64 decode
-                if let Ok(bytes) = base64_decode(s) {
-                    audio_bytes = bytes;
-                    found = true;
-                    break;
-                }
-            }
-        }
+    // The first audio field that holds text, at the top level or in req.body.
+    let found = [top, nested].into_iter().flatten().find_map(|object| {
+        KEYS.iter()
+            .find_map(|key| object.get(*key).and_then(|v| v.as_str()).map(|s| (*key, s)))
+    });
+    let Some((key, text)) = found else {
+        return Err("No audio data found in message. Expected fields: audio, audioData, audio_data, file, or data".to_string());
+    };
+
+    // A data URL ("data:audio/wav;base64,....") carries its own type.
+    let (declared, encoded) = match text.strip_prefix("data:").and_then(|r| r.split_once(',')) {
+        Some((head, body)) => (
+            head.split(';')
+                .next()
+                .filter(|t| !t.is_empty())
+                .map(str::to_string),
+            body,
+        ),
+        None => (None, text),
+    };
+    let bytes = base64_decode(encoded.trim())
+        .map_err(|_| format!("The '{key}' field is not valid base64 audio"))?;
+    if bytes.is_empty() {
+        return Err(format!("The '{key}' field holds no audio data"));
     }
-
-    // If not found at top level, try nested in req.body
-    if !found {
-        if let Some(body) = payload.get("req").and_then(|r| r.get("body")) {
-            for key in &["audio", "audioData", "audio_data", "file", "data"] {
-                if let Some(v) = body.get(key) {
-                    if let Some(s) = v.as_str() {
-                        if let Ok(bytes) = base64_decode(s) {
-                            audio_bytes = bytes;
-                            found = true;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if !found || audio_bytes.is_empty() {
-        return None;
-    }
-
-    // Extract audio format
-    let audio_format = extract_audio_format(payload).unwrap_or_else(|| "audio/wav".to_string());
-
-    Some((audio_bytes, audio_format))
+    let audio_format = extract_audio_format(payload)
+        .or(declared)
+        .unwrap_or_else(|| "audio/wav".to_string());
+    Ok((bytes, audio_format))
 }
 
 /// Extract audio format from payload (default "audio/wav")
@@ -478,10 +470,24 @@ mod tests {
         });
 
         let result = extract_audio_data(&payload);
-        assert!(result.is_some());
         let (bytes, format) = result.unwrap();
         assert_eq!(bytes, b"test");
         assert_eq!(format, "audio/wav");
+    }
+
+    #[test]
+    fn bad_audio_is_reported_for_what_it_is() {
+        let missing = extract_audio_data(&serde_json::json!({"x": 1})).unwrap_err();
+        assert!(missing.contains("No audio data found"), "{missing}");
+        let bad =
+            extract_audio_data(&serde_json::json!({"audio": "***not base64***"})).unwrap_err();
+        assert!(bad.contains("not valid base64"), "{bad}");
+        // A data URL is decoded and names its own type.
+        let (bytes, format) =
+            extract_audio_data(&serde_json::json!({"audio": "data:audio/mpeg;base64,dGVzdA=="}))
+                .unwrap();
+        assert_eq!(bytes, b"test");
+        assert_eq!(format, "audio/mpeg");
     }
 
     #[test]
@@ -496,7 +502,6 @@ mod tests {
         });
 
         let result = extract_audio_data(&payload);
-        assert!(result.is_some());
         let (bytes, format) = result.unwrap();
         assert_eq!(bytes, b"test");
         assert_eq!(format, "audio/mp3");
