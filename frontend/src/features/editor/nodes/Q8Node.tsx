@@ -1,5 +1,5 @@
 import { Handle, type NodeProps, Position } from "@dschz/solid-flow";
-import { Copy, Pencil, Plus, Power, PowerOff, Trash2 } from "@lucide/solid";
+import { Copy, Pencil, Power, PowerOff, Trash2 } from "@lucide/solid";
 import type { JSX } from "@solidjs/web";
 import { For, Show, createMemo } from "solid-js";
 import {
@@ -24,6 +24,7 @@ import {
   type PortDefinition,
   type Q8NodeData,
 } from "~/types/flow";
+import { OutputAddon } from "./OutputAddon";
 
 /** Vertical position of port `index` of `count`, evenly spaced. */
 const portTop = (index: number, count: number) =>
@@ -265,38 +266,14 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
               title={port.name}
               style={handleStyle(port, i(), outputs().length)}
             />
-            {/* Port name, and "+" next to an unconnected output to add the next node. */}
-            <div
-              class="absolute left-full flex -translate-y-1/2 items-center gap-1.5 pl-3"
-              style={{ top: portTop(i(), outputs().length) }}
-            >
-              <Show when={outputs().length > 1}>
-                <span
-                  class={cn(
-                    "pointer-events-none whitespace-nowrap text-xs",
-                    port.id === "error" || port.id === "reject"
-                      ? "text-error"
-                      : "text-muted-foreground",
-                  )}
-                >
-                  {port.name}
-                </span>
-              </Show>
-              <Show when={editable() && !connectedSources(port.id)}>
-                <button
-                  type="button"
-                  aria-label={`Add node after ${port.name}`}
-                  title={`Add node after ${port.name}`}
-                  class="nodrag flex size-4 items-center justify-center rounded-full border bg-card text-muted-foreground opacity-0 shadow transition-opacity hover:bg-primary hover:text-primary-foreground focus-visible:opacity-100 group-hover/node:opacity-100"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    editor.requestAddAfter(props.id, port.id);
-                  }}
-                >
-                  <Plus class="size-3" />
-                </button>
-              </Show>
-            </div>
+            <OutputAddon
+              top={portTop(i(), outputs().length)}
+              name={port.name}
+              showName={outputs().length > 1}
+              isError={port.id === "error" || port.id === "reject"}
+              showAdd={editable() && !connectedSources(port.id)}
+              onAdd={() => editor.requestAddAfter(props.id, port.id)}
+            />
           </>
         )}
       </For>

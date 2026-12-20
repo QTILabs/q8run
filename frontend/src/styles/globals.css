@@ -36,6 +36,25 @@
 
 /* Canvas: map the flow library's theme variables onto the app palette.
    Unlayered rules win over the library's `xyflow` layer. */
+/* Port dots are 10px; the pointer target around them is larger. The target is
+   a transparent pseudo-element of the handle, so the dot does not move and a
+   pointerdown on it still starts a connection, not a node drag. */
+.solid-flow {
+  --q8-handle-hit: 24px;
+}
+.solid-flow__handle.connectable {
+  cursor: crosshair;
+}
+.solid-flow__handle::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--q8-handle-hit);
+  height: var(--q8-handle-hit);
+  transform: translate(-50%, -50%);
+}
+
 .solid-flow {
   --xy-background-color: var(--background);
   --xy-edge-stroke: var(--muted-foreground);
