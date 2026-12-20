@@ -31,16 +31,17 @@ impl NodeExecutor for PromptTemplateNode {
         let variables = extract_variables(&msg.payload);
 
         // Render the template
-        let rendered = render_template(&self.template, &variables);
+        let (rendered, unresolved) = render_template(&self.template, &variables);
 
         // Check for unresolved variables if in strict mode
-        let has_unresolved = rendered.contains("{{");
+        let has_unresolved = !unresolved.is_empty();
         if has_unresolved && self.strict_mode {
             warn!(node = %self.name, "Template has unresolved variables in strict mode");
             let err_payload = serde_json::json!({
                 "error": "Template has unresolved variables",
                 "template": self.template,
                 "resolved": rendered,
+                "unresolved": unresolved,
             });
             return Ok(vec![msg.derive(msg.source_node, "error", err_payload)]);
         }
@@ -126,16 +127,80 @@ fn extract_variables_recursive(
     }
 }
 
-/// Renders a template by replacing {{variable}} placeholders with values.
-fn render_template(template: &str, variables: &HashMap<String, String>) -> String {
-    let mut result = template.to_string();
+/// Renders a template by replacing {{variable}} placeholders with values in a
+/// single pass over the template. What a value contains is never looked at
+/// again, so a payload string such as `{{headers.authorization}}` stays text
+/// instead of pulling another field into the prompt. Returns the text and the
+/// placeholders the template has that no variable answers (left in place).
+fn render_template(template: &str, variables: &HashMap<String, String>) -> (String, Vec<String>) {
+    let mut out = String::with_capacity(template.len());
+    let mut unresolved = Vec::new();
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else { break };
+        let key = &after[..end];
+        out.push_str(&rest[..start]);
+        match variables.get(key) {
+            Some(value) => out.push_str(value),
+            None => {
+                unresolved.push(key.to_string());
+                out.push_str(&rest[start..start + 2 + end + 2]);
+            }
+        }
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    (out, unresolved)
+}
 
-    for (key, value) in variables {
-        let placeholder = format!("{{{{{}}}}}", key);
-        result = result.replace(&placeholder, value);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::NodeExecutorFactory;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    async fn render(
+        template: &str,
+        payload: serde_json::Value,
+        strict: bool,
+    ) -> (String, serde_json::Value) {
+        let node = PromptTemplateNodeFactory
+            .create(json!({"template": template, "strictMode": strict}))
+            .await
+            .unwrap();
+        let msg = FlowMessage::new(Uuid::nil(), "input", payload, Uuid::now_v7());
+        let out = node.process(msg).await.unwrap().remove(0);
+        (out.source_port, out.payload)
     }
 
-    result
+    #[tokio::test]
+    async fn a_value_is_never_rendered_as_a_template_itself() {
+        let payload = json!({
+            "a": "see {{b}} and {{headers.authorization}}",
+            "b": "BBB",
+            "headers": {"authorization": "Bearer secret"},
+        });
+        // Whatever order the variables are visited in, the result is the same.
+        for _ in 0..20 {
+            let (port, out) = render("Q: {{a}}", payload.clone(), false).await;
+            assert_eq!(port, "output");
+            assert_eq!(out["text"], "Q: see {{b}} and {{headers.authorization}}");
+        }
+    }
+
+    #[tokio::test]
+    async fn strict_mode_looks_at_the_template_not_at_the_values() {
+        // A value with braces is not an unresolved variable...
+        let (port, out) = render("{{a}}", json!({"a": "{{literal}}"}), true).await;
+        assert_eq!(port, "output");
+        assert_eq!(out["text"], "{{literal}}");
+        // ...a template variable nobody answers is.
+        let (port, out) = render("{{a}} {{missing}}", json!({"a": "x"}), true).await;
+        assert_eq!(port, "error");
+        assert_eq!(out["unresolved"], json!(["missing"]));
+    }
 }
 
 node_factory!(PromptTemplateNodeFactory, PromptTemplateNode, "prompt-template", {     name: String::new(),
