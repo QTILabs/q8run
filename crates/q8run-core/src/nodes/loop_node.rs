@@ -15,6 +15,8 @@ use tracing::info;
 pub struct LoopNode {
     field: String,
     name: String,
+    /// Output mapping of the editor, applied to every item (JSON of `.field` expressions).
+    item_expression: String,
 }
 
 impl LoopNode {
@@ -79,6 +81,12 @@ impl NodeExecutor for LoopNode {
 
         // Emit one message per item on "item" port
         for (index, item) in items.iter().enumerate() {
+            let item = if item.is_object() {
+                crate::utils::expression::apply_mapping(item, &self.item_expression)
+                    .map_err(|e| crate::Q8Error::Internal(format!("Loop itemExpression {e}")))?
+            } else {
+                item.clone()
+            };
             let item_payload = json!({
                 "item": item,
                 "index": index,
@@ -111,11 +119,16 @@ impl NodeExecutor for LoopNode {
         if let Some(v) = config.get("name").and_then(|v| v.as_str()) {
             self.name = v.to_string();
         }
+        if let Some(v) = config.get("itemExpression").and_then(|v| v.as_str()) {
+            self.item_expression = v.to_string();
+        }
         Ok(())
     }
 
     async fn validate(&self) -> Q8Result<()> {
         require_non_empty(&self.field, "Array field path is required")?;
+        crate::utils::expression::validate_mapping(&self.item_expression)
+            .map_err(|e| crate::Q8Error::Internal(format!("itemExpression {e}")))?;
         Ok(())
     }
 
@@ -125,7 +138,7 @@ impl NodeExecutor for LoopNode {
 }
 
 node_factory!(LoopNodeFactory, LoopNode, "loop", {     name: String::new(),
-field: "payload.items".to_string() });
+field: "payload.items".to_string(), item_expression: String::new() });
 
 #[cfg(test)]
 mod tests {
@@ -139,6 +152,7 @@ mod tests {
     #[tokio::test]
     async fn test_loop_iterates_array() {
         let node = LoopNode {
+            item_expression: String::new(),
             field: "items".to_string(),
             name: "test".to_string(),
         };
@@ -164,6 +178,7 @@ mod tests {
     #[tokio::test]
     async fn test_loop_empty_field() {
         let node = LoopNode {
+            item_expression: String::new(),
             field: "missing".to_string(),
             name: "test".to_string(),
         };

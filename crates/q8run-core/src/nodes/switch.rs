@@ -41,6 +41,9 @@ pub struct SwitchRule {
     /// Output port name (e.g. "out1", "out2").
     #[serde(default = "default_port")]
     pub port: String,
+    /// Output mapping of the editor for this rule (JSON of `.field` expressions).
+    #[serde(default)]
+    pub transform: String,
 }
 
 fn default_port() -> String {
@@ -173,7 +176,12 @@ impl NodeExecutor for SwitchNode {
 
             if result {
                 matched = true;
-                let out = msg.derive(msg.source_node, &rule.port, msg.payload.clone());
+                let payload =
+                    crate::utils::expression::apply_mapping(&msg.payload, &rule.transform)
+                        .map_err(|e| {
+                            crate::Q8Error::Internal(format!("Switch rule {} transform {e}", i + 1))
+                        })?;
+                let out = msg.derive(msg.source_node, &rule.port, payload);
                 outputs.push(out);
 
                 if !self.check_all {
@@ -217,6 +225,10 @@ impl NodeExecutor for SwitchNode {
             &self.property,
             "Switch node requires a 'property' to evaluate",
         )?;
+        for (i, rule) in self.rules.iter().enumerate() {
+            crate::utils::expression::validate_mapping(&rule.transform)
+                .map_err(|e| crate::Q8Error::Internal(format!("rule {} transform {e}", i + 1)))?;
+        }
         Ok(())
     }
 
@@ -253,6 +265,7 @@ mod tests {
     #[test]
     fn test_eq_rule() {
         let rule = SwitchRule {
+            transform: String::new(),
             rule_type: "eq".into(),
             value: serde_json::json!("create"),
             port: "out1".into(),
@@ -264,6 +277,7 @@ mod tests {
     #[test]
     fn test_numeric_comparison() {
         let gt = SwitchRule {
+            transform: String::new(),
             rule_type: "gt".into(),
             value: serde_json::json!(10),
             port: "out1".into(),
@@ -275,6 +289,7 @@ mod tests {
     #[test]
     fn test_contains_string() {
         let rule = SwitchRule {
+            transform: String::new(),
             rule_type: "contains".into(),
             value: serde_json::json!("error"),
             port: "out1".into(),
@@ -289,6 +304,7 @@ mod tests {
     #[test]
     fn test_empty_notempty() {
         let empty_rule = SwitchRule {
+            transform: String::new(),
             rule_type: "empty".into(),
             value: Value::Null,
             port: "out1".into(),
@@ -298,6 +314,7 @@ mod tests {
         assert!(!evaluate_rule(&serde_json::json!("hi"), &empty_rule));
 
         let notempty_rule = SwitchRule {
+            transform: String::new(),
             rule_type: "notempty".into(),
             value: Value::Null,
             port: "out1".into(),
@@ -309,6 +326,7 @@ mod tests {
     #[test]
     fn test_truthy_falsy() {
         let truthy = SwitchRule {
+            transform: String::new(),
             rule_type: "true".into(),
             value: Value::Null,
             port: "out1".into(),

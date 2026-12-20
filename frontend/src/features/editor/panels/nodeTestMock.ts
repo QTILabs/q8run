@@ -515,7 +515,7 @@ function evaluateExpression(
         case "*":
           return leftVal * rightVal;
         case "/":
-          return rightVal !== 0 ? leftVal / rightVal : 0;
+          return rightVal !== 0 ? leftVal / rightVal : null;
       }
     }
   }

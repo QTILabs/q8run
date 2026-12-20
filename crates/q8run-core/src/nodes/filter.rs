@@ -34,6 +34,9 @@ pub struct FilterNode {
     condition: String,
     /// Value to compare against.
     value: Value,
+    /// Output mappings of the editor (JSON of `.field` expressions), per port.
+    pass_expression: String,
+    reject_expression: String,
 }
 
 #[async_trait::async_trait]
@@ -47,13 +50,21 @@ impl NodeExecutor for FilterNode {
             rule_type: self.condition.clone(),
             value: self.value.clone(),
             port: String::new(), // Not used here
+            transform: String::new(),
         };
 
         let passed = evaluate_rule(&actual, &rule);
         debug!(node = %self.name, passed = passed, actual = %actual, "Filter result");
 
         let port = if passed { "pass" } else { "reject" };
-        let out = msg.derive(msg.source_node, port, msg.payload.clone());
+        let mapping = if passed {
+            &self.pass_expression
+        } else {
+            &self.reject_expression
+        };
+        let payload = crate::utils::expression::apply_mapping(&msg.payload, mapping)
+            .map_err(|e| crate::Q8Error::Internal(format!("Filter {port} expression {e}")))?;
+        let out = msg.derive(msg.source_node, port, payload);
         Ok(vec![out])
     }
 
@@ -63,6 +74,8 @@ impl NodeExecutor for FilterNode {
             "property" => property: str,
             "condition" => condition: str,
             "value" => value: value,
+            "passExpression" => pass_expression: str,
+            "rejectExpression" => reject_expression: str,
         );
 
         // Support "expression" as alias for simpler config (e.g. "msg.payload != null")
@@ -82,6 +95,13 @@ impl NodeExecutor for FilterNode {
             &self.property,
             "Filter node requires a 'property' to evaluate",
         )?;
+        for (label, text) in [
+            ("passExpression", &self.pass_expression),
+            ("rejectExpression", &self.reject_expression),
+        ] {
+            crate::utils::expression::validate_mapping(text)
+                .map_err(|e| crate::Q8Error::Internal(format!("{label} {e}")))?;
+        }
         Ok(())
     }
 
@@ -134,7 +154,8 @@ fn parse_expression(expr: &str) -> Option<(String, String, Value)> {
 }
 
 node_factory!(FilterNodeFactory, FilterNode, "filter", {     name: String::new(),
-property: "payload".to_string(), condition: "notempty".to_string(), value: Value::Null });
+property: "payload".to_string(), condition: "notempty".to_string(), value: Value::Null,
+    pass_expression: String::new(), reject_expression: String::new() });
 
 #[cfg(test)]
 mod tests {
