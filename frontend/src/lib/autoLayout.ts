@@ -8,8 +8,8 @@ export interface LayoutEdge {
   target: string;
 }
 
-export const LAYOUT_DX = 300;
-export const LAYOUT_DY = 140;
+export const LAYOUT_DX = 220;
+export const LAYOUT_DY = 130;
 
 /**
  * Left-to-right layered layout: a node sits one column right of its furthest

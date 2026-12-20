@@ -22,17 +22,21 @@ import {
   PORT_COLORS,
   type PortDefinition,
   type Q8NodeData,
-  tint,
 } from "~/types/flow";
 
 /*
- * Layout (px): header 40 | type label 22 | one 22px row per port | pad 6.
- * Handle top = 40 + 22 + i * 22 + 11.
+ * Layout (px): an n8n-style tile, 64 wide and at least 64 tall; it grows by
+ * PORT_STEP per port beyond two so the dots stay apart. The title sits below
+ * the tile and port names beside their dots (only when there are several).
  */
-const HEADER_H = 40;
-const TYPE_H = 22;
-const ROW_H = 22;
-const PAD_BOTTOM = 6;
+const TILE = 64;
+const PORT_STEP = 24;
+
+const tileHeight = (ports: number) => Math.max(TILE, ports * PORT_STEP + 16);
+
+/** Vertical position of port `index` of `count`, evenly spaced. */
+const portTop = (index: number, count: number) =>
+  `${((index + 1) / (count + 1)) * 100}%`;
 
 const STATUS_RING: Record<NodeStatus, string> = {
   idle: "border-border",
@@ -63,12 +67,8 @@ function portColor(port: PortDefinition): string {
   return (PORT_COLORS as Record<string, string>)[port.type] ?? PORT_COLORS.any;
 }
 
-const handleStyle = (
-  port: PortDefinition,
-  index: number,
-  compact: boolean,
-) => ({
-  top: compact ? "50%" : `${HEADER_H + TYPE_H + index * ROW_H + ROW_H / 2}px`,
+const handleStyle = (port: PortDefinition, index: number, count: number) => ({
+  top: portTop(index, count),
   background: portColor(port),
   width: "10px",
   height: "10px",
@@ -111,7 +111,12 @@ function ToolbarButton(props: {
   );
 }
 
-/** One flow node: category header, typed port rows, run status, "+" to chain. */
+/**
+ * One flow node, n8n style: an icon tile with the title and a one-line summary
+ * below it, port dots on its sides, run status as the border and a badge, and a
+ * "+" next to an unconnected output to chain the next node. A node with no
+ * input (a trigger) has the half-round left side.
+ */
 export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
   const auth = useAuth();
   const editor = useEditor();
@@ -121,7 +126,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
     Array.isArray(props.data?.inputs) ? props.data.inputs : [];
   const outputs = () =>
     Array.isArray(props.data?.outputs) ? props.data.outputs : [];
-  const rows = () => Math.max(inputs().length, outputs().length);
+  const height = () => tileHeight(Math.max(inputs().length, outputs().length));
   const color = () =>
     (CATEGORY_COLORS as Record<string, string>)[
       props.data?.category ?? "process"
@@ -136,8 +141,8 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
   const subtitle = createMemo(() =>
     nodeSubtitle(props.data?.type ?? "node", props.data?.config),
   );
-  /** Triggers (no inputs) are compact like n8n's: left-rounded tile, label below. */
-  const compact = () => inputs().length === 0 && outputs().length > 0;
+  /** Triggers (no inputs) are half-round on the left, like n8n's. */
+  const trigger = () => inputs().length === 0 && outputs().length > 0;
   const toolbarVisible = createMemo(
     () =>
       hoveredNode.id() === props.id || editor.meta.selectedNodeId === props.id,
@@ -148,13 +153,14 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
   return (
     <div
       class={cn(
-        "group/node relative cursor-pointer border-2 bg-card text-card-foreground shadow-sm transition-shadow",
-        compact() ? "q8-trigger-tile size-16" : "w-56 rounded-lg",
+        "group/node relative w-16 cursor-pointer border-2 bg-card text-card-foreground shadow-sm transition-shadow",
+        trigger() ? "q8-trigger-tile" : "rounded-lg",
         STATUS_RING[status()],
         off() && "border-dashed opacity-60",
         props.selected &&
           "ring-2 ring-primary ring-offset-1 ring-offset-background",
       )}
+      style={{ height: `${height()}px` }}
       data-testid={`node-${props.id}`}
       onPointerEnter={() => hoveredNode.enter(props.id)}
       onPointerLeave={() => hoveredNode.leave()}
@@ -165,7 +171,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
         {(b) => (
           <span
             class={cn(
-              "absolute -top-2.5 left-3 z-10 rounded-full px-2 py-px text-xs font-semibold uppercase tracking-wide shadow",
+              "absolute -top-2.5 left-1/2 z-10 -translate-x-1/2 rounded-full px-2 py-px text-xs font-semibold uppercase tracking-wide shadow",
               b().class,
             )}
           >
@@ -177,7 +183,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
         <div
           role="toolbar"
           aria-label={`${props.data?.label ?? "Node"} actions`}
-          class="nodrag absolute -top-9 right-0 z-20 flex gap-0.5 rounded-lg border bg-popover p-0.5 text-popover-foreground shadow-md"
+          class="nodrag absolute -top-10 left-1/2 z-20 flex -translate-x-1/2 gap-0.5 rounded-lg border bg-popover p-0.5 text-popover-foreground shadow-md"
           onPointerEnter={() => hoveredNode.enter(props.id)}
           onPointerLeave={() => hoveredNode.leave()}
         >
@@ -216,107 +222,46 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
         </div>
       </Show>
 
-      <Show
-        when={compact()}
-        fallback={
-          <>
-            <div
-              class="flex items-center gap-2 rounded-t-md px-3"
-              style={{
-                height: `${HEADER_H}px`,
-                "background-color": tint(color(), 12),
-              }}
-            >
-              <div
-                class="flex size-6 shrink-0 items-center justify-center rounded"
-                style={{
-                  "background-color": tint(color(), 20),
-                  color: color(),
-                }}
-              >
-                {(() => {
-                  const I = Icon();
-                  return I ? <I size={14} /> : null;
-                })()}
-              </div>
-              <span class="truncate text-xs font-medium">
-                {props.data?.label ?? props.data?.type ?? "Node"}
-              </span>
-            </div>
-
-            <div style={{ "padding-bottom": `${PAD_BOTTOM}px` }}>
-              <div
-                class="flex items-center px-3"
-                style={{ height: `${TYPE_H}px` }}
-              >
-                <span
-                  class="truncate font-mono text-xs text-muted-foreground"
-                  title={subtitle()}
-                >
-                  {subtitle()}
-                </span>
-              </div>
-              <For each={Array.from({ length: rows() }, (_, i) => i)}>
-                {(i) => (
-                  <div
-                    class="flex items-center justify-between gap-4 px-3"
-                    style={{ height: `${ROW_H}px` }}
-                  >
-                    <span
-                      class="truncate font-mono text-xs"
-                      style={{
-                        color: inputs()[i]
-                          ? portColor(inputs()[i] as PortDefinition)
-                          : "transparent",
-                      }}
-                    >
-                      {inputs()[i]?.name ?? ""}
-                    </span>
-                    <span
-                      class="truncate text-right font-mono text-xs"
-                      style={{
-                        color: outputs()[i]
-                          ? portColor(outputs()[i] as PortDefinition)
-                          : "transparent",
-                      }}
-                    >
-                      {outputs()[i]?.name ?? ""}
-                    </span>
-                  </div>
-                )}
-              </For>
-            </div>
-          </>
-        }
+      <div
+        class={cn(
+          "flex size-full items-center justify-center",
+          trigger() ? "q8-trigger-tile-inner" : "rounded-md",
+        )}
+        style={{ color: color() }}
       >
-        <div
-          class="q8-trigger-tile-inner flex size-full items-center justify-center"
-          style={{ color: color() }}
-        >
-          {(() => {
-            const I = Icon();
-            return I ? <I size={24} /> : null;
-          })()}
-        </div>
-        <div class="pointer-events-none absolute top-full left-1/2 mt-2 w-40 -translate-x-1/2 text-center">
-          <p class="line-clamp-2 text-sm font-medium">
-            {props.data?.label ?? props.data?.type ?? "Node"}
-          </p>
-          <p class="truncate text-xs text-muted-foreground" title={subtitle()}>
-            {subtitle()}
-          </p>
-        </div>
-      </Show>
+        {(() => {
+          const I = Icon();
+          return I ? <I size={28} /> : null;
+        })()}
+      </div>
+      <div class="pointer-events-none absolute top-full left-1/2 mt-2 w-40 -translate-x-1/2 text-center">
+        <p class="line-clamp-2 text-sm font-medium">
+          {props.data?.label ?? props.data?.type ?? "Node"}
+        </p>
+        <p class="truncate text-xs text-muted-foreground" title={subtitle()}>
+          {subtitle()}
+        </p>
+      </div>
 
       <For each={inputs()}>
         {(port, i) => (
-          <Handle
-            type="target"
-            position={Position.Left}
-            id={port.id}
-            title={port.name}
-            style={handleStyle(port, i(), compact())}
-          />
+          <>
+            <Handle
+              type="target"
+              position={Position.Left}
+              id={port.id}
+              title={port.name}
+              style={handleStyle(port, i(), inputs().length)}
+            />
+            <Show when={inputs().length > 1}>
+              <span
+                class="pointer-events-none absolute right-full mr-3 -translate-y-1/2 text-xs text-muted-foreground"
+                style={{ top: portTop(i(), inputs().length) }}
+              >
+                {port.name}
+              </span>
+            </Show>
+          </>
         )}
       </For>
       <For each={outputs()}>
@@ -327,29 +272,40 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
               position={Position.Right}
               id={port.id}
               title={port.name}
-              style={handleStyle(port, i(), compact())}
+              style={handleStyle(port, i(), outputs().length)}
             />
-            {/* "+" next to an unconnected output: add the next node here. */}
-            <Show when={editable() && !connectedSources(port.id)}>
-              <button
-                type="button"
-                aria-label={`Add node after ${port.name}`}
-                title={`Add node after ${port.name}`}
-                class="nodrag absolute z-10 flex size-4 items-center justify-center rounded-full border bg-card text-muted-foreground opacity-0 shadow transition-opacity hover:bg-primary hover:text-primary-foreground focus-visible:opacity-100 group-hover/node:opacity-100"
-                style={{
-                  top: compact()
-                    ? "calc(50% - 8px)"
-                    : `${HEADER_H + TYPE_H + i() * ROW_H + ROW_H / 2 - 8}px`,
-                  right: "-30px",
-                }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  editor.requestAddAfter(props.id, port.id);
-                }}
-              >
-                <Plus class="size-3" />
-              </button>
-            </Show>
+            {/* Port name, and "+" next to an unconnected output to add the next node. */}
+            <div
+              class="absolute left-full flex -translate-y-1/2 items-center gap-1.5 pl-3"
+              style={{ top: portTop(i(), outputs().length) }}
+            >
+              <Show when={outputs().length > 1}>
+                <span
+                  class={cn(
+                    "pointer-events-none text-xs",
+                    port.id === "error" || port.id === "reject"
+                      ? "text-error"
+                      : "text-muted-foreground",
+                  )}
+                >
+                  {port.name}
+                </span>
+              </Show>
+              <Show when={editable() && !connectedSources(port.id)}>
+                <button
+                  type="button"
+                  aria-label={`Add node after ${port.name}`}
+                  title={`Add node after ${port.name}`}
+                  class="nodrag flex size-4 items-center justify-center rounded-full border bg-card text-muted-foreground opacity-0 shadow transition-opacity hover:bg-primary hover:text-primary-foreground focus-visible:opacity-100 group-hover/node:opacity-100"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    editor.requestAddAfter(props.id, port.id);
+                  }}
+                >
+                  <Plus class="size-3" />
+                </button>
+              </Show>
+            </div>
           </>
         )}
       </For>

@@ -77,8 +77,8 @@ const HISTORY_LIMIT = 100;
 /** Edits to the same key within this window share one undo step. */
 const COALESCE_MS = 800;
 /** Horizontal gap between a node and the one added after it. */
-const NEXT_NODE_DX = 280;
-const NEXT_NODE_DY = 110;
+const NEXT_NODE_DX = 220;
+const NEXT_NODE_DY = 130;
 
 let idCounter = 0;
 function newNodeId(): string {
