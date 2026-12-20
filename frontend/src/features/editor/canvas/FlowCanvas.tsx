@@ -46,6 +46,16 @@ import { hoveredEdge } from "./canvasHover";
 import { deleteEdges, deleteNodes } from "./deleteActions";
 
 /** What the page needs from the running canvas. */
+/**
+ * Fit-to-view framing. A node's title sits below its 64 px tile, outside the
+ * node's bounds, and the Test button floats at the bottom centre, so the
+ * bottom edge needs more room than the others.
+ */
+const FIT_VIEW = {
+  padding: { top: "60px", right: "80px", bottom: "130px", left: "80px" },
+  maxZoom: 1,
+} as const;
+
 export interface CanvasApi {
   screenToFlowPosition: (point: XYPosition) => XYPosition;
   getViewport: () => Viewport;
@@ -80,7 +90,7 @@ function CanvasBridge(props: { onApi: (api: CanvasApi | null) => void }) {
         y: flow.viewport.y,
         zoom: flow.viewport.zoom,
       }),
-      fitView: () => void commands.fitView({ padding: 0.2, maxZoom: 1 }),
+      fitView: () => void commands.fitView(FIT_VIEW),
       zoomIn: () => void commands.zoomIn(),
       zoomOut: () => void commands.zoomOut(),
     });
@@ -174,7 +184,7 @@ export function FlowCanvas(props: {
           fitView
           // MIT-licensed library; the corner credit costs canvas room.
           proOptions={{ hideAttribution: true }}
-          fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+          fitViewOptions={FIT_VIEW}
           minZoom={0.1}
           snapGrid={[20, 20]}
           forceColorMode={theme()}
