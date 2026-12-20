@@ -575,6 +575,9 @@ async fn hook_and_flow_ownership_security() {
     // ── A node its own validate() rejects stops the flow from starting.
     invalid_node_configuration_is_refused_at_start(&app, &alice).await;
 
+    // ── A loop in the graph is refused when the flow starts.
+    cycle_is_refused_at_start(&app, &alice).await;
+
     // ── A vault reference to a key the workspace does not have is an error, not a literal credential.
     missing_vault_reference_is_refused_at_deploy(&app, &alice).await;
 }
@@ -845,4 +848,28 @@ async fn invalid_node_configuration_is_refused_at_start(app: &Router, alice: &st
         error.contains("My batch") && error.contains("Batch size"),
         "{error}"
     );
+}
+
+async fn cycle_is_refused_at_start(app: &Router, alice: &str) {
+    let function =
+        |id: &str| json!({"id": id, "data": {"type": "function", "label": id, "config": {}}});
+    let flow = create_flow(
+        app,
+        alice,
+        vec![
+            json!({"id": "h", "data": {"type": "http-in", "label": "h",
+                "config": {"method": "POST", "path": "/loop"}}}),
+            function("a"),
+            function("b"),
+        ],
+        vec![
+            json!({"source": "h", "target": "a", "sourceHandle": "output"}),
+            json!({"source": "a", "target": "b", "sourceHandle": "output"}),
+            json!({"source": "b", "target": "a", "sourceHandle": "output"}),
+        ],
+    )
+    .await;
+    let (status, body) = deploy(app, alice, &flow).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("cycle"), "{body}");
 }

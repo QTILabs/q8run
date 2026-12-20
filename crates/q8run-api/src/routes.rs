@@ -852,6 +852,15 @@ async fn start_flow(
     )
     .await?;
 
+    // Flows run as a graph without cycles. A loop (an agent's tool_call wired back
+    // to the agent) used to be saved and started, then fail on every run.
+    if exec_flow.validate_acyclic().is_err() {
+        return Err(ApiError::bad_request(
+            "The flow contains a cycle: connections cannot loop back to an earlier node. \
+             Chain a second node instead, or use the Loop node to repeat over items",
+        ));
+    }
+
     // A node whose configuration its own validate() rejects (batch size 0, an
     // empty query, a bad timeout...) would fail on every run: say so now.
     let problems = state.engine.validate_nodes(&exec_flow).await;

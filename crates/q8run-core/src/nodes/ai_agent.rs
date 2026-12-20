@@ -41,6 +41,9 @@ pub struct AiAgentNode {
     base_url: String,
     system_prompt: String,
     tools: Vec<ToolDefinition>,
+    /// What is wrong with the `tools` config; `validate()` reports it. A tool
+    /// that cannot be used is never dropped quietly.
+    tool_errors: Vec<String>,
     max_iterations: u32,
     temperature: f64,
     timeout_ms: u64,
@@ -58,7 +61,65 @@ enum AgentStep {
         tool_name: String,
         arguments: serde_json::Value,
         tool_call_id: String,
+        /// Every call the model asked for in this step, the one above first.
+        all_calls: Vec<serde_json::Value>,
     },
+}
+
+const NOT_RUN: &str = "Not executed: this step answered only some of the tool calls";
+
+/// Ids of tool calls in the last assistant turn that have no answer yet (not in
+/// `answered`, and for OpenAI not followed by a tool message either).
+fn unanswered_tool_calls(
+    history: &[serde_json::Value],
+    provider: &str,
+    answered: &[(String, serde_json::Value)],
+) -> Vec<String> {
+    let Some(last) = history
+        .iter()
+        .rposition(|m| m.get("role").and_then(|r| r.as_str()) == Some("assistant"))
+    else {
+        return Vec::new();
+    };
+    let asked: Vec<String> = if provider == "anthropic" {
+        history[last]["content"]
+            .as_array()
+            .map(|blocks| {
+                blocks
+                    .iter()
+                    .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_use"))
+                    .filter_map(|b| b["id"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        history[last]["tool_calls"]
+            .as_array()
+            .map(|calls| {
+                calls
+                    .iter()
+                    .filter_map(|c| c["id"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let already: Vec<&str> = history[last + 1..]
+        .iter()
+        .filter_map(|m| m.get("tool_call_id").and_then(|v| v.as_str()))
+        .chain(answered.iter().map(|(id, _)| id.as_str()))
+        .collect();
+    asked
+        .into_iter()
+        .filter(|id| !already.contains(&id.as_str()))
+        .collect()
+}
+
+fn call_json(
+    tool_name: &str,
+    arguments: &serde_json::Value,
+    tool_call_id: &str,
+) -> serde_json::Value {
+    serde_json::json!({"tool_name": tool_name, "arguments": arguments, "tool_call_id": tool_call_id})
 }
 
 #[async_trait::async_trait]
@@ -78,38 +139,79 @@ impl NodeExecutor for AiAgentNode {
                     .and_then(|v| v.as_u64())
                     .unwrap_or(1) as u32;
 
-                // Append tool result to history
-                let tool_result = msg
-                    .payload
-                    .get("tool_result")
-                    .cloned()
-                    .unwrap_or(serde_json::json!(""));
-                let tool_call_id = msg
-                    .payload
-                    .get("tool_call_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("call_0")
-                    .to_string();
+                // The results to append: `tool_results` [{tool_call_id, tool_result}]
+                // answers several calls at once, `tool_result` answers one.
+                let results: Vec<(String, serde_json::Value)> =
+                    match msg.payload.get("tool_results").and_then(|v| v.as_array()) {
+                        Some(list) => list
+                            .iter()
+                            .map(|r| {
+                                (
+                                    r["tool_call_id"].as_str().unwrap_or("call_0").to_string(),
+                                    r.get("tool_result")
+                                        .cloned()
+                                        .unwrap_or(serde_json::json!("")),
+                                )
+                            })
+                            .collect(),
+                        None => vec![(
+                            msg.payload
+                                .get("tool_call_id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("call_0")
+                                .to_string(),
+                            msg.payload
+                                .get("tool_result")
+                                .cloned()
+                                .unwrap_or(serde_json::json!("")),
+                        )],
+                    };
+                let text_of = |v: &serde_json::Value| {
+                    v.as_str()
+                        .map(str::to_string)
+                        .unwrap_or_else(|| v.to_string())
+                };
 
                 let mut h = history;
                 match self.provider.as_str() {
                     "anthropic" => {
-                        h.push(serde_json::json!({
-                            "role": "user",
-                            "content": [{
+                        let mut blocks: Vec<serde_json::Value> = results
+                            .iter()
+                            .map(|(id, result)| {
+                                serde_json::json!({
+                                    "type": "tool_result",
+                                    "tool_use_id": id,
+                                    "content": text_of(result)
+                                })
+                            })
+                            .collect();
+                        // Every tool_use of the last turn needs a result in this
+                        // same message or the API refuses the request.
+                        for id in unanswered_tool_calls(&h, "anthropic", &results) {
+                            blocks.push(serde_json::json!({
                                 "type": "tool_result",
-                                "tool_use_id": tool_call_id,
-                                "content": tool_result.as_str().unwrap_or(&tool_result.to_string())
-                            }]
-                        }));
+                                "tool_use_id": id,
+                                "content": NOT_RUN,
+                            }));
+                        }
+                        h.push(serde_json::json!({"role": "user", "content": blocks}));
                     }
                     _ => {
                         // OpenAI format
-                        h.push(serde_json::json!({
-                            "role": "tool",
-                            "tool_call_id": tool_call_id,
-                            "content": tool_result.as_str().unwrap_or(&tool_result.to_string())
-                        }));
+                        for (id, result) in &results {
+                            h.push(serde_json::json!({
+                                "role": "tool",
+                                "tool_call_id": id,
+                                "content": text_of(result)
+                            }));
+                        }
+                        for id in unanswered_tool_calls(&h, "openai", &results) {
+                            h.push(serde_json::json!({
+                                "role": "tool",
+                                "tool_call_id": id,
+                                "content": NOT_RUN,
+                            }));
+                        }
                     }
                 }
 
@@ -181,6 +283,7 @@ impl NodeExecutor for AiAgentNode {
                         tool_name,
                         arguments,
                         tool_call_id,
+                        all_calls,
                     } => {
                         info!(
                             node = %self.name,
@@ -192,6 +295,8 @@ impl NodeExecutor for AiAgentNode {
                             "tool_name": tool_name,
                             "arguments": arguments,
                             "tool_call_id": tool_call_id,
+                            // Everything the model asked for; the fields above are the first.
+                            "tool_calls": all_calls,
                             "iteration": iteration,
                             "conversation_history": history,
                         });
@@ -242,17 +347,33 @@ impl NodeExecutor for AiAgentNode {
             self.max_iterations = v as u32;
         }
         // Tools can come as array or JSON string
-        if let Some(tools_arr) = config.get("tools").and_then(|v| v.as_array()) {
-            self.tools = parse_tools(tools_arr);
-        } else if let Some(tools_str) = config.get("tools").and_then(|v| v.as_str()) {
-            if let Ok(parsed) = serde_json::from_str::<Vec<serde_json::Value>>(tools_str) {
-                self.tools = parse_tools(&parsed);
+        self.tool_errors.clear();
+        let tools_arr: Option<Vec<serde_json::Value>> = match config.get("tools") {
+            Some(serde_json::Value::Array(arr)) => Some(arr.clone()),
+            Some(serde_json::Value::String(text)) if !text.trim().is_empty() => {
+                match serde_json::from_str::<Vec<serde_json::Value>>(text) {
+                    Ok(parsed) => Some(parsed),
+                    Err(e) => {
+                        self.tool_errors
+                            .push(format!("tools is not a JSON array of tools: {e}"));
+                        None
+                    }
+                }
             }
+            _ => None,
+        };
+        if let Some(arr) = tools_arr {
+            let (tools, errors) = parse_tools(&arr);
+            self.tools = tools;
+            self.tool_errors.extend(errors);
         }
         Ok(())
     }
 
     async fn validate(&self) -> Q8Result<()> {
+        if let Some(error) = self.tool_errors.first() {
+            return Err(crate::error::Q8Error::Internal(format!("AI Agent {error}")));
+        }
         if self.provider != "ollama" && self.api_key.is_empty() {
             return Err(crate::error::Q8Error::Internal(
                 "AI Agent requires an API key (except for Ollama)".to_string(),
@@ -270,19 +391,42 @@ impl NodeExecutor for AiAgentNode {
     }
 }
 
-fn parse_tools(arr: &[serde_json::Value]) -> Vec<ToolDefinition> {
-    arr.iter()
-        .filter_map(|t| {
-            let name = t.get("name").and_then(|n| n.as_str())?;
-            let description = t.get("description").and_then(|d| d.as_str())?;
-            let parameters = t.get("parameters").cloned()?;
-            Some(ToolDefinition {
-                name: name.to_string(),
-                description: description.to_string(),
-                parameters,
-            })
-        })
-        .collect()
+/// Tools from config, and one message per tool that cannot be used. A tool
+/// needs a name and a description; its parameters default to none.
+fn parse_tools(arr: &[serde_json::Value]) -> (Vec<ToolDefinition>, Vec<String>) {
+    let mut tools = Vec::new();
+    let mut errors = Vec::new();
+    for (i, t) in arr.iter().enumerate() {
+        let name = t.get("name").and_then(|n| n.as_str()).unwrap_or("").trim();
+        if name.is_empty() {
+            errors.push(format!("tool #{} has no name", i + 1));
+            continue;
+        }
+        let Some(description) = t
+            .get("description")
+            .and_then(|d| d.as_str())
+            .filter(|d| !d.trim().is_empty())
+        else {
+            errors.push(format!("tool '{name}' has no description"));
+            continue;
+        };
+        let parameters = match t.get("parameters") {
+            None | Some(serde_json::Value::Null) => {
+                serde_json::json!({"type": "object", "properties": {}})
+            }
+            Some(p) if p.is_object() => p.clone(),
+            Some(_) => {
+                errors.push(format!("tool '{name}': parameters must be a JSON object"));
+                continue;
+            }
+        };
+        tools.push(ToolDefinition {
+            name: name.to_string(),
+            description: description.to_string(),
+            parameters,
+        });
+    }
+    (tools, errors)
 }
 
 impl AiAgentNode {
@@ -352,21 +496,26 @@ impl AiAgentNode {
 
         // Check for tool calls
         if let Some(tool_calls) = assistant_msg["tool_calls"].as_array() {
-            if let Some(tc) = tool_calls.first() {
-                let tool_name = tc["function"]["name"]
-                    .as_str()
-                    .unwrap_or("unknown")
-                    .to_string();
-                let arguments_str = tc["function"]["arguments"].as_str().unwrap_or("{}");
-                let arguments =
-                    serde_json::from_str(arguments_str).unwrap_or(serde_json::json!({}));
-                let tool_call_id = tc["id"].as_str().unwrap_or("call_0").to_string();
-
+            let all_calls: Vec<serde_json::Value> = tool_calls
+                .iter()
+                .map(|tc| {
+                    let name = tc["function"]["name"].as_str().unwrap_or("unknown");
+                    let arguments =
+                        serde_json::from_str(tc["function"]["arguments"].as_str().unwrap_or("{}"))
+                            .unwrap_or(serde_json::json!({}));
+                    call_json(name, &arguments, tc["id"].as_str().unwrap_or("call_0"))
+                })
+                .collect();
+            if let Some(first) = all_calls.first().cloned() {
                 return Ok((
                     AgentStep::ToolCall {
-                        tool_name,
-                        arguments,
-                        tool_call_id,
+                        tool_name: first["tool_name"].as_str().unwrap_or("unknown").to_string(),
+                        arguments: first["arguments"].clone(),
+                        tool_call_id: first["tool_call_id"]
+                            .as_str()
+                            .unwrap_or("call_0")
+                            .to_string(),
+                        all_calls,
                     },
                     assistant_msg,
                 ));
@@ -413,13 +562,17 @@ impl AiAgentNode {
                 .tools
                 .iter()
                 .map(|t| {
+                    let mut schema = serde_json::json!({
+                        "type": "object",
+                        "properties": t.parameters.get("properties").cloned().unwrap_or(serde_json::json!({})),
+                    });
+                    if let Some(required) = t.parameters.get("required").filter(|r| r.is_array()) {
+                        schema["required"] = required.clone();
+                    }
                     serde_json::json!({
                         "name": t.name,
                         "description": t.description,
-                        "input_schema": {
-                            "type": "object",
-                            "properties": t.parameters.get("properties").cloned().unwrap_or(serde_json::json!({})),
-                        }
+                        "input_schema": schema,
                     })
                 })
                 .collect();
@@ -457,21 +610,30 @@ impl AiAgentNode {
 
         // Check for tool use in content blocks
         if let Some(content) = json["content"].as_array() {
-            for block in content {
-                if block.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
-                    let tool_name = block["name"].as_str().unwrap_or("unknown").to_string();
-                    let arguments = block["input"].clone();
-                    let tool_call_id = block["id"].as_str().unwrap_or("call_0").to_string();
-
-                    return Ok((
-                        AgentStep::ToolCall {
-                            tool_name,
-                            arguments,
-                            tool_call_id,
-                        },
-                        assistant_msg,
-                    ));
-                }
+            let all_calls: Vec<serde_json::Value> = content
+                .iter()
+                .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_use"))
+                .map(|b| {
+                    call_json(
+                        b["name"].as_str().unwrap_or("unknown"),
+                        &b["input"],
+                        b["id"].as_str().unwrap_or("call_0"),
+                    )
+                })
+                .collect();
+            if let Some(first) = all_calls.first().cloned() {
+                return Ok((
+                    AgentStep::ToolCall {
+                        tool_name: first["tool_name"].as_str().unwrap_or("unknown").to_string(),
+                        arguments: first["arguments"].clone(),
+                        tool_call_id: first["tool_call_id"]
+                            .as_str()
+                            .unwrap_or("call_0")
+                            .to_string(),
+                        all_calls,
+                    },
+                    assistant_msg,
+                ));
             }
         }
 
@@ -552,18 +714,24 @@ impl AiAgentNode {
 
         // Check for tool calls (Ollama format)
         if let Some(tool_calls) = json["message"]["tool_calls"].as_array() {
-            if let Some(tc) = tool_calls.first() {
-                let tool_name = tc["function"]["name"]
-                    .as_str()
-                    .unwrap_or("unknown")
-                    .to_string();
-                let arguments = tc["function"]["arguments"].clone();
-
+            let all_calls: Vec<serde_json::Value> = tool_calls
+                .iter()
+                .enumerate()
+                .map(|(i, tc)| {
+                    call_json(
+                        tc["function"]["name"].as_str().unwrap_or("unknown"),
+                        &tc["function"]["arguments"],
+                        &format!("call_{i}"),
+                    )
+                })
+                .collect();
+            if let Some(first) = all_calls.first().cloned() {
                 return Ok((
                     AgentStep::ToolCall {
-                        tool_name,
-                        arguments,
+                        tool_name: first["tool_name"].as_str().unwrap_or("unknown").to_string(),
+                        arguments: first["arguments"].clone(),
                         tool_call_id: "call_0".to_string(),
+                        all_calls,
                     },
                     assistant_msg,
                 ));
@@ -586,6 +754,7 @@ provider: "openai".to_string(),
     base_url: String::new(),
     system_prompt: String::new(),
     tools: Vec::new(),
+    tool_errors: Vec::new(),
     max_iterations: 5,
     temperature: 0.7,
     timeout_ms: 30000,
