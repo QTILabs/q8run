@@ -108,6 +108,26 @@ export const WorkspaceMemberListSchema = v.looseObject({
   members: v.array(WorkspaceMemberSchema),
 });
 
+export const AuditEventSchema = v.looseObject({
+  id: v.string(),
+  actor_user_id: v.nullable(v.string()),
+  actor_name: v.nullable(v.string()),
+  action: v.string(),
+  target_type: v.string(),
+  target_id: v.nullable(v.string()),
+  target_name: v.nullable(v.string()),
+  metadata: v.record(v.string(), v.unknown()),
+  created_at: v.string(),
+});
+export type AuditEvent = v.InferOutput<typeof AuditEventSchema>;
+
+export const AuditEventListSchema = v.looseObject({
+  events: v.array(AuditEventSchema),
+  /** Pass as `before` to get the next, older page; null on the last page. */
+  next_cursor: v.nullable(v.string()),
+});
+export type AuditEventList = v.InferOutput<typeof AuditEventListSchema>;
+
 const inviteEntries = {
   id: v.string(),
   role: GrantableRoleSchema,

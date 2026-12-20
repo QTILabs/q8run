@@ -7,6 +7,7 @@ export const qk = {
   vault: (slug: string) => ["vault", slug] as const,
   members: (slug: string) => ["members", slug] as const,
   invites: (slug: string) => ["invites", slug] as const,
+  audit: (slug: string, area: string) => ["audit", slug, area] as const,
   groupMappings: (slug: string) => ["group-mappings", slug] as const,
   plugins: (slug: string) => ["plugins", slug] as const,
   openApiSpecs: (slug: string) => ["openapi-specs", slug] as const,

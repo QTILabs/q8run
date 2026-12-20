@@ -74,6 +74,21 @@ for (const width of WIDTHS) {
         });
       }
 
+      test("settings: the activity list fits the page", async ({ page }) => {
+        await page.goto("/workspace/settings");
+        await page.getByRole("tab", { name: "Activity" }).click();
+        await expect(
+          page.getByText('Deployed flow "Order intake'),
+        ).toBeVisible();
+        await expect(page.getByText("System")).toBeVisible();
+        const overflow = await page.evaluate(
+          () =>
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth,
+        );
+        expect(overflow).toBeLessThanOrEqual(0);
+      });
+
       test("settings: tabs, forms and rows align", async ({ page }, info) => {
         await page.goto("/workspace/settings");
         const h1 = await box(page, `${PAGE} h1`);

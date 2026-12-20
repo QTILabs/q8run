@@ -173,6 +173,36 @@ export async function mockApi(
           ],
         }),
       );
+    if (path.endsWith("/audit-events"))
+      return route.fulfill(
+        json({
+          events: [
+            {
+              id: "e2",
+              actor_user_id: "u1",
+              actor_name: "ada",
+              action: "flow.deploy",
+              target_type: "flow",
+              target_id: "f1",
+              target_name: "Order intake with a rather long descriptive name",
+              metadata: {},
+              created_at: "2026-12-20T09:30:00Z",
+            },
+            {
+              id: "e1",
+              actor_user_id: null,
+              actor_name: null,
+              action: "member.add",
+              target_type: "member",
+              target_id: "u2",
+              target_name: "grace",
+              metadata: { role: "admin" },
+              created_at: "2026-12-19T08:00:00Z",
+            },
+          ],
+          next_cursor: null,
+        }),
+      );
     if (path.endsWith("/invites")) return route.fulfill(json({ invites: [] }));
     if (path.endsWith("/group-mappings"))
       return route.fulfill(json({ mappings: [] }));

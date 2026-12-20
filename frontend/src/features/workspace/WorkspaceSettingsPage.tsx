@@ -32,6 +32,7 @@ import type { GrantableRole, GroupMapping } from "~/lib/schemas";
 import { useGroupMappings } from "~/queries/hooks";
 import { qk } from "~/queries/keys";
 import { useAuth } from "~/state/auth";
+import { ActivitySection } from "./ActivitySection";
 import { InvitesSection } from "./InvitesSection";
 import { GRANTABLE_ROLES, MembersSection } from "./MembersSection";
 
@@ -99,6 +100,7 @@ export function WorkspaceSettingsPage() {
               <Show when={isManager()}>
                 <TabsTrigger value="invites">Invites</TabsTrigger>
                 <TabsTrigger value="groups">Group mappings</TabsTrigger>
+                <TabsTrigger value="activity">Activity</TabsTrigger>
               </Show>
             </TabsList>
             <TabsContent value="general" class="pt-4">
@@ -133,6 +135,9 @@ export function WorkspaceSettingsPage() {
             <Show when={isManager()}>
               <TabsContent value="invites" class="pt-4">
                 <InvitesSection slug={activeSlug()} />
+              </TabsContent>
+              <TabsContent value="activity" class="pt-4">
+                <ActivitySection slug={activeSlug()} />
               </TabsContent>
               <TabsContent value="groups" class="pt-4">
                 <section>

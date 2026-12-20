@@ -1,6 +1,8 @@
 import { parse } from "valibot";
 import { api, workspacePath } from "~/api/client";
 import {
+  type AuditEventList,
+  AuditEventListSchema,
   type CreatedInvite,
   CreatedInviteSchema,
   type GrantableRole,
@@ -17,6 +19,8 @@ import {
 } from "~/lib/schemas";
 
 export type {
+  AuditEvent,
+  AuditEventList,
   CreatedInvite,
   GroupMapping,
   GrantableRole,
@@ -34,6 +38,20 @@ export interface CreateInviteInput {
 }
 
 export const workspacesApi = {
+  /** Newest first. Admin or owner only. `action` is an exact action or a prefix ending in `.`. */
+  listAuditEvents: (
+    slug: string,
+    params: { action?: string; before?: string; limit?: number } = {},
+  ): Promise<AuditEventList> =>
+    api
+      .get(workspacePath(slug, "audit-events"), {
+        searchParams: Object.fromEntries(
+          Object.entries(params).filter(([, v]) => v !== undefined),
+        ) as Record<string, string | number>,
+      })
+      .json<unknown>()
+      .then((v) => parse(AuditEventListSchema, v)),
+
   listGroupMappings: (slug: string): Promise<GroupMapping[]> =>
     api
       .get(workspacePath(slug, "group-mappings"))
