@@ -218,6 +218,7 @@ function LogEntry(props: { entry: EngineLogEntry; resolve: ResolveFn }) {
 
   return (
     <div class="border-b border-border/50 font-mono text-xs">
+      {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the role is "button" with tabindex and key handling whenever a payload makes the row interactive */}
       <div
         class={cn(
           "flex items-start gap-2 px-3 py-1 hover:bg-muted/50",
@@ -328,6 +329,7 @@ export function ExecutionLog() {
   return (
     <section class="border-t bg-card" aria-label="Execution output">
       <Show when={expanded()}>
+        {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- pointer-only drag handle; the panel is also toggled by a keyboard-reachable button */}
         <div
           class="h-1 cursor-row-resize bg-border/50 hover:bg-primary/50"
           title="Drag to resize"

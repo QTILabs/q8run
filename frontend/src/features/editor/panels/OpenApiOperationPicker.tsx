@@ -300,6 +300,7 @@ export function OpenApiOperationPicker(props: {
       />
 
       <div>
+        {/* oxlint-disable-next-line jsx-a11y/label-has-associated-control -- Solid labels use `for`, which the rule only recognises as `htmlFor` */}
         <label for="openapi-base-url" class="mb-1 block text-xs font-medium">
           Server URL
         </label>
@@ -312,6 +313,7 @@ export function OpenApiOperationPicker(props: {
           onValueChange={props.onBaseUrlChange}
         />
         <datalist id="openapi-servers">
+          {/* oxlint-disable-next-line jsx-a11y/control-has-associated-label -- datalist suggestions carry their text in `value` */}
           <For each={servers()}>{(s) => <option value={s} />}</For>
         </datalist>
       </div>

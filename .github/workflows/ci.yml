@@ -177,7 +177,7 @@ jobs:
         working-directory: frontend
         run: bun install --frozen-lockfile
 
-      - name: Lint & format (Biome)
+      - name: Lint & format (oxlint, oxfmt)
         working-directory: frontend
         run: bun run check
 

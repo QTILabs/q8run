@@ -101,6 +101,7 @@ export function ScriptSecretEnvForm(props: {
             <div class="flex flex-col gap-2 rounded-md border bg-muted/30 p-2">
               <div class="flex items-start gap-2">
                 <div class="flex-1">
+                  {/* oxlint-disable-next-line jsx-a11y/label-has-associated-control -- Solid labels use `for`, which the rule only recognises as `htmlFor` */}
                   <label
                     for={envNameId}
                     class="mb-1 block text-xs text-muted-foreground"

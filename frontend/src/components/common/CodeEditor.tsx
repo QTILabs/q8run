@@ -11,6 +11,7 @@ const CodeMirrorView = lazy(() => import("./CodeMirrorView"));
 function EditorFallback(props: { ariaLabel?: string; minHeight?: string }) {
   return (
     <div
+      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a skeleton placeholder, not form output
       role="status"
       aria-label={props.ariaLabel}
       aria-busy="true"

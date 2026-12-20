@@ -458,6 +458,7 @@ export function EditorPage() {
             "size-2 rounded-full",
             engine.state.connected ? "bg-success" : "bg-muted-foreground/40",
           ]}
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a status dot, not an image; the label names the state
           role="img"
           aria-label={
             engine.state.connected

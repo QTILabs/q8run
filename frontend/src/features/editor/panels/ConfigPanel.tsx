@@ -216,6 +216,7 @@ export function NodeConfigForm(props: {
       <div class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-4">
         <section>
           <SectionTitle>General</SectionTitle>
+          {/* oxlint-disable-next-line jsx-a11y/label-has-associated-control -- Solid labels use `for`, which the rule only recognises as `htmlFor` */}
           <label for="config-node-name" class="mb-1 block text-xs font-medium">
             Node name
           </label>

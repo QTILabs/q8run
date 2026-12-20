@@ -1,7 +1,5 @@
-import { createRouter } from "@solidjs/router";
-import { useLocation } from "@solidjs/router";
-import { QueryClientProvider } from "@tanstack/solid-query";
-import { useQueryClient } from "@tanstack/solid-query";
+import { createRouter, useLocation } from "@solidjs/router";
+import { QueryClientProvider, useQueryClient } from "@tanstack/solid-query";
 import { Errored, Loading, type ParentProps, Show } from "solid-js";
 import { getActiveWorkspaceSlug } from "~/api/client";
 import { CrashFallback } from "~/components/common/CrashFallback";

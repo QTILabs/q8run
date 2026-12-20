@@ -18,7 +18,7 @@ function ChunkLoadError() {
  * it, leaving the whole UI unclickable until a refresh. It is retried once,
  * then shown as a page with a Reload button.
  */
-// biome-ignore lint/suspicious/noExplicitAny: any page component, as `lazy` takes
+// oxlint-disable-next-line typescript/no-explicit-any -- any page component: `lazy` takes Component<any>, so a narrower props type does not assign
 export function lazyPage<T extends Component<any>>(
   load: () => Promise<{ default: T }>,
 ) {

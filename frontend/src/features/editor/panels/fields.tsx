@@ -146,7 +146,7 @@ export function CheckField(props: {
   ariaLabel?: string;
 }) {
   return (
-    // biome-ignore lint/a11y/noLabelWithoutControl: the SolidUI Checkbox renders the control
+    // oxlint-disable-next-line jsx-a11y/label-has-associated-control -- the SolidUI Checkbox renders the control
     <label class="flex cursor-pointer items-center gap-2">
       <Checkbox
         aria-label={props.ariaLabel ?? props.label}
