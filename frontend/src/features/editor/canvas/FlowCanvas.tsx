@@ -279,15 +279,6 @@ export function FlowCanvas(props: {
                 <LayoutGrid class="q8-control-icon" />
               </ControlButton>
             </Show>
-            <Show when={editable()}>
-              <ControlButton
-                aria-label="Add sticky note"
-                title="Add sticky note (Shift+S)"
-                onClick={() => props.onAddNote()}
-              >
-                <StickyNoteIcon class="q8-control-icon" />
-              </ControlButton>
-            </Show>
             <ControlButton
               aria-label={minimap() ? "Hide mini-map" : "Show mini-map"}
               aria-pressed={minimap() ? "true" : "false"}

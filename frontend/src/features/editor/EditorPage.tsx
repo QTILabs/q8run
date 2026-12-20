@@ -1,7 +1,6 @@
 import {
   ArrowLeft,
   CircleAlert,
-  PanelLeft,
   Play,
   Plus,
   Redo2,
@@ -53,6 +52,7 @@ import { ConfigPanel } from "./panels/ConfigPanel";
 import { ExecutionLog } from "./panels/ExecutionLog";
 import { NodePalette } from "./toolbar/NodePalette";
 import { NodePicker } from "./toolbar/NodePicker";
+import { NodeRail } from "./toolbar/NodeRail";
 
 const MAX_AVATARS = 5;
 
@@ -373,20 +373,6 @@ export function EditorPage() {
           <ArrowLeft class="size-4" />
         </a>
         <Logo class="h-8" />
-        <Show when={editable()}>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={
-              paletteOpen() ? "Hide node palette" : "Show node palette"
-            }
-            aria-pressed={paletteOpen() ? "true" : "false"}
-            onClick={() => setPaletteOpen(!paletteOpen())}
-          >
-            <PanelLeft />
-          </Button>
-        </Show>
         <div class="flex min-w-0 items-center gap-2">
           <Show
             when={renaming()}
@@ -562,6 +548,14 @@ export function EditorPage() {
       </header>
 
       <div class="flex min-h-0 flex-1">
+        <Show when={editable()}>
+          <NodeRail
+            open={paletteOpen()}
+            onToggle={() => setPaletteOpen(!paletteOpen())}
+            onAddNode={() => setPickerOpen(true)}
+            onAddNote={addNoteAtCenter}
+          />
+        </Show>
         <Show when={editable() && paletteOpen()}>
           <NodePalette onAdd={addAtCenter} />
         </Show>

@@ -52,6 +52,33 @@ test.describe("editor", () => {
     await expect(page.locator(".solid-flow__node")).toHaveCount(3);
   });
 
+  test("the node tools stay visible when the node list is collapsed", async ({
+    page,
+  }, info) => {
+    const rail = page.getByRole("navigation", { name: "Node tools" });
+    await expect(rail).toBeVisible();
+    await expect(
+      page.getByRole("complementary", { name: "Node palette" }),
+    ).toHaveCount(0);
+
+    await rail.getByRole("button", { name: "Show node list" }).click();
+    await expect(
+      page.getByRole("complementary", { name: "Node palette" }),
+    ).toBeVisible();
+    await expect(rail).toBeVisible();
+    await page.screenshot({
+      path: `/tmp/q8run-shots/${info.project.name}-editor-palette-open.png`,
+    });
+
+    await rail.getByRole("button", { name: "Hide node list" }).click();
+    await expect(
+      page.getByRole("complementary", { name: "Node palette" }),
+    ).toHaveCount(0);
+
+    await rail.getByRole("button", { name: "Add node" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+
   test("a node can be deactivated from its toolbar and from the keyboard", async ({
     page,
   }) => {
