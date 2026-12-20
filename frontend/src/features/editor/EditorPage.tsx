@@ -594,7 +594,7 @@ export function EditorPage() {
                 fallback={<PageLoading label="Loading flow…" />}
               >
                 <Show when={hintOpen()}>
-                  <output class="pointer-events-none absolute bottom-20 left-1/2 z-10 -translate-x-1/2 rounded-full border bg-popover px-3 py-1.5 text-xs text-popover-foreground shadow-md">
+                  <output class="q8-hint pointer-events-none absolute bottom-20 left-1/2 z-10 -translate-x-1/2 rounded-full border bg-popover px-3 py-1.5 text-xs text-popover-foreground shadow-md">
                     Double-click a node to configure it
                   </output>
                 </Show>

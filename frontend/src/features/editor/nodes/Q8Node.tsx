@@ -149,7 +149,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
     <div
       class={cn(
         "group/node relative cursor-pointer border-2 bg-card text-card-foreground shadow-sm transition-shadow",
-        compact() ? "size-16 rounded-l-full rounded-r-lg" : "w-56 rounded-lg",
+        compact() ? "q8-trigger-tile size-16" : "w-56 rounded-lg",
         STATUS_RING[status()],
         off() && "border-dashed opacity-60",
         props.selected &&
@@ -290,7 +290,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
         }
       >
         <div
-          class="flex size-full items-center justify-center rounded-l-full rounded-r-md"
+          class="q8-trigger-tile-inner flex size-full items-center justify-center"
           style={{ color: color() }}
         >
           {(() => {

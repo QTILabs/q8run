@@ -152,6 +152,30 @@
   cursor: crosshair;
 }
 
+/*
+ * A trigger tile (64 px): left side a half circle, right side the normal node
+ * radius. The left radius must be exactly half the height: a larger one makes
+ * the browser scale every corner down, which squares off the right side.
+ */
+.q8-trigger-tile {
+  border-radius: 2rem var(--radius-lg) var(--radius-lg) 2rem;
+}
+.q8-trigger-tile-inner {
+  border-radius: calc(2rem - 2px) var(--radius-md) var(--radius-md)
+    calc(2rem - 2px);
+}
+
+/* Larger canvas controls (the library's 26 px buttons are small to hit). */
+.solid-flow__controls-button {
+  width: 36px;
+  height: 36px;
+  padding: 8px;
+}
+.solid-flow__controls-button svg {
+  max-width: 18px;
+  max-height: 18px;
+}
+
 /* The flow library fills control icons; ours are stroked line icons. */
 .solid-flow__controls-button svg.q8-control-icon {
   fill: none;
@@ -168,4 +192,11 @@
   font-size: 0.75rem;
   line-height: 1.25rem;
   pointer-events: none;
+}
+
+/* The first-use hint hides on short screens, where the canvas needs the room. */
+@media (max-height: 760px), (max-width: 640px) {
+  .q8-hint {
+    display: none;
+  }
 }

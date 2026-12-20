@@ -172,6 +172,8 @@ export function FlowCanvas(props: {
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           fitView
+          // MIT-licensed library; the corner credit costs canvas room.
+          proOptions={{ hideAttribution: true }}
           fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
           minZoom={0.1}
           snapGrid={[20, 20]}
