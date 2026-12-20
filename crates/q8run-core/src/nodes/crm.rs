@@ -242,7 +242,10 @@ impl CrmNode {
                 let resp = checked!(
                     self,
                     msg,
-                    client.post(format!("{}/crm/v3/objects/contacts", base))
+                    client.post(format!(
+                        "{}/crm/v3/objects/contacts",
+                        base.trim_end_matches('/')
+                    ))
                 )
                 .bearer_auth(&self.api_key)
                 .json(&body)
@@ -415,7 +418,10 @@ impl CrmNode {
                 let resp = checked!(
                     self,
                     msg,
-                    client.post(format!("{}/crm/v3/objects/contacts/search", base))
+                    client.post(format!(
+                        "{}/crm/v3/objects/contacts/search",
+                        base.trim_end_matches('/')
+                    ))
                 )
                 .bearer_auth(&self.api_key)
                 .json(&body)
@@ -464,7 +470,10 @@ impl CrmNode {
                 let resp = checked!(
                     self,
                     msg,
-                    client.post(format!("{}/crm/v3/objects/deals", base))
+                    client.post(format!(
+                        "{}/crm/v3/objects/deals",
+                        base.trim_end_matches('/')
+                    ))
                 )
                 .bearer_auth(&self.api_key)
                 .json(&body)
@@ -510,7 +519,10 @@ impl CrmNode {
                 let resp = checked!(
                     self,
                     msg,
-                    client.get(format!("{}/crm/v3/objects/deals?limit=100", base))
+                    client.get(format!(
+                        "{}/crm/v3/objects/deals?limit=100",
+                        base.trim_end_matches('/')
+                    ))
                 )
                 .bearer_auth(&self.api_key)
                 .timeout(std::time::Duration::from_millis(self.timeout_ms))
@@ -572,7 +584,10 @@ impl CrmNode {
                 let resp = checked!(
                     self,
                     msg,
-                    client.post(format!("{}/services/data/v59.0/sobjects/Contact", base))
+                    client.post(format!(
+                        "{}/services/data/v59.0/sobjects/Contact",
+                        base.trim_end_matches('/')
+                    ))
                 )
                 .bearer_auth(&self.api_key)
                 .json(&body)
@@ -791,7 +806,10 @@ impl CrmNode {
                 let resp = checked!(
                     self,
                     msg,
-                    client.post(format!("{}/services/data/v59.0/sobjects/Opportunity", base))
+                    client.post(format!(
+                        "{}/services/data/v59.0/sobjects/Opportunity",
+                        base.trim_end_matches('/')
+                    ))
                 )
                 .bearer_auth(&self.api_key)
                 .json(&body)

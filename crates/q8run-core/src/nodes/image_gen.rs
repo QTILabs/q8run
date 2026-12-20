@@ -115,7 +115,7 @@ impl ImageGenNode {
         } else {
             &self.base_url
         };
-        let url = format!("{}/images/generations", base);
+        let url = format!("{}/images/generations", base.trim_end_matches('/'));
 
         let mut body = serde_json::json!({
             "model": self.model,
@@ -192,7 +192,11 @@ impl ImageGenNode {
         // Parse size into width and height
         let (width, height) = parse_size(&self.size);
 
-        let url = format!("{}/generation/{}/text-to-image", base, self.model);
+        let url = format!(
+            "{}/generation/{}/text-to-image",
+            base.trim_end_matches('/'),
+            self.model
+        );
 
         let body = serde_json::json!({
             "text_prompts": [
