@@ -190,7 +190,13 @@ export function hasSmartField(key: string, nodeType: string): boolean {
       "password",
       "keepAlive",
     ]) ||
-    inList("twilio", ["action", "accountSid", "authToken", "fromNumber"]) ||
+    inList("twilio", [
+      "action",
+      "accountSid",
+      "authToken",
+      "fromNumber",
+      "baseUrl",
+    ]) ||
     inList("whatsapp", [
       "action",
       "phoneNumberId",
@@ -780,6 +786,8 @@ export function SmartConfigField(props: SmartFieldProps): JSX.Element {
     return vault("Twilio Auth Token", () => "twilio-auth-token");
   if (k === "fromNumber" && t === "twilio")
     return txt("+1234567890", undefined, false);
+  if (k === "baseUrl" && t === "twilio")
+    return txt("Custom endpoint (optional)", undefined, false);
   if (k === "action" && t === "whatsapp") {
     return sel(
       [
@@ -888,7 +896,11 @@ export function SmartConfigField(props: SmartFieldProps): JSX.Element {
     );
   }
   if (k === "baseUrl" && t === "crm")
-    return txt("Salesforce instance URL (optional)", undefined, false);
+    return txt(
+      "Salesforce instance URL, or a custom HubSpot endpoint (optional)",
+      undefined,
+      false,
+    );
   if (k === "action" && t === "human-handoff") {
     return sel(
       [

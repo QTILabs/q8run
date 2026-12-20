@@ -844,6 +844,7 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
       accountSid: "",
       authToken: "",
       fromNumber: "",
+      baseUrl: "",
       timeout: 10000,
     },
   },
