@@ -26,9 +26,12 @@ pub fn scope_from_config(config: &Value) -> Option<(Uuid, Uuid)> {
     Some((id("__q8_workspace")?, id("__q8_flow")?))
 }
 
+/// (workspace, flow)
+type Scope = (Uuid, Uuid);
+
 /// One registry per kind of data; declare it as a `static`.
 pub struct ScopedStores<T> {
-    stores: LazyLock<Mutex<HashMap<(Uuid, Uuid), Store<T>>>>,
+    stores: LazyLock<Mutex<HashMap<Scope, Store<T>>>>,
 }
 
 impl<T> ScopedStores<T> {

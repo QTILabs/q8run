@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { NODE_DEFINITIONS } from "./nodeDefinitions";
 import { lookupField } from "./fieldRegistry";
+import { NODE_DEFINITIONS } from "./nodeDefinitions";
 
 describe("webhook node in the editor", () => {
-  const def = NODE_DEFINITIONS.find((n) => n.type === "webhook")!;
+  const def = NODE_DEFINITIONS.find((n) => n.type === "webhook");
+  if (!def) throw new Error("webhook node definition is missing");
 
   it("offers every port the server emits", () => {
     expect(def.outputs.map((o) => o.id)).toEqual([
