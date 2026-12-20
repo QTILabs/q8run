@@ -122,6 +122,18 @@ impl NodeExecutor for FunctionNode {
                 }
             }
         }
+        // The editor's older "code" field holding a JSON template is a template too.
+        if self.template.is_none() {
+            if let Some(Ok(parsed)) = config
+                .get("code")
+                .and_then(|c| c.as_str())
+                .map(serde_json::from_str::<Value>)
+            {
+                if parsed.is_object() || parsed.is_array() {
+                    self.template = Some(parsed);
+                }
+            }
+        }
         if let Some(output) = config.get("outputValue") {
             self.output_value = Some(output.clone());
         }
@@ -171,6 +183,25 @@ mod tests {
         });
         let result = resolve_template(&template, &data);
         assert_eq!(result["age"], 30);
+    }
+
+    #[tokio::test]
+    async fn code_holding_a_json_template_is_a_template() {
+        let mut node = FunctionNode {
+            name: "f".into(),
+            template: None,
+            output_value: None,
+        };
+        node.configure(serde_json::json!({"code": "{\"hi\": \"{name}\"}"}))
+            .await
+            .unwrap();
+        assert_eq!(
+            resolve_template(
+                node.template.as_ref().unwrap(),
+                &serde_json::json!({"name": "A"})
+            ),
+            serde_json::json!({"hi": "A"})
+        );
     }
 
     #[test]

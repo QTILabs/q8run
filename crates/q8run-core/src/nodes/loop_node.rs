@@ -78,6 +78,7 @@ impl NodeExecutor for LoopNode {
         );
 
         let mut outputs = Vec::with_capacity(total + 1);
+        let mut transformed = Vec::with_capacity(total);
 
         // Emit one message per item on "item" port
         for (index, item) in items.iter().enumerate() {
@@ -87,6 +88,7 @@ impl NodeExecutor for LoopNode {
             } else {
                 item.clone()
             };
+            transformed.push(item.clone());
             let item_payload = json!({
                 "item": item,
                 "index": index,
@@ -98,12 +100,15 @@ impl NodeExecutor for LoopNode {
             outputs.push(out);
         }
 
-        // Emit completion signal on "done" port
+        // Emit completion signal on "done" port. `items` are the items as sent on
+        // "item" (after itemExpression), so a flow that only listens to "done"
+        // still sees the transform.
         let done = msg.derive(
             msg.source_node,
             "done",
             json!({
                 "total": total,
+                "items": transformed,
                 "originalPayload": msg.payload,
             }),
         );
@@ -173,6 +178,21 @@ mod tests {
 
         // Check done
         assert_eq!(result[3].payload["total"], json!(3));
+    }
+
+    #[tokio::test]
+    async fn item_expression_transforms_items_and_is_visible_on_done() {
+        let node = LoopNode {
+            item_expression: r#"{"double": ".n * 2"}"#.to_string(),
+            field: "items".to_string(),
+            name: "test".to_string(),
+        };
+        let result = node
+            .process(make_msg(json!({"items": [{"n": 2}]})))
+            .await
+            .unwrap();
+        assert_eq!(result[0].payload["item"], json!({"n": 2, "double": 4}));
+        assert_eq!(result[1].payload["items"], json!([{"n": 2, "double": 4}]));
     }
 
     #[tokio::test]

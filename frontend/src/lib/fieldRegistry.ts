@@ -305,6 +305,12 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
       { value: "tokens", label: "By tokens (approx)" },
     ],
   },
+  "text-splitter:separator": {
+    type: "text",
+    placeholder: "blank line",
+    mono: true,
+    hint: 'Used by "By paragraphs". Default is a blank line; "\\n" means a line break',
+  },
   "text-splitter:chunkSize": {
     type: "number-unit",
     defaultValue: 512,
