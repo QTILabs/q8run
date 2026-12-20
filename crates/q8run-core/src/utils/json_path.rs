@@ -63,10 +63,13 @@ pub fn json_path_get(data: &Value, path: &str) -> Option<Value> {
     Some(current.clone())
 }
 
-/// Set a value in a JSON object using dot-notation path.
+/// Set a value using dot-notation path.
 ///
-/// Creates intermediate objects as needed. If `value` is `Value::Null`,
-/// the key is set to null (not removed).
+/// Creates missing intermediate objects. A numeric segment indexes into an
+/// existing array (an index equal to its length appends); arrays on the path
+/// are never replaced by objects. A path that cannot be followed (an index out
+/// of range, a segment below a scalar) leaves `data` unchanged. If `value` is
+/// `Value::Null`, the key is set to null (not removed).
 ///
 /// # Examples
 /// ```ignore
@@ -76,57 +79,78 @@ pub fn json_path_get(data: &Value, path: &str) -> Option<Value> {
 /// ```
 pub fn json_path_set(data: &mut Value, path: &str, value: Value) {
     let parts: Vec<&str> = path.split('.').collect();
-    if parts.is_empty() {
+    let Some((last, parents)) = parts.split_last() else {
         return;
-    }
+    };
 
     let mut current = data;
-    for (i, part) in parts.iter().enumerate() {
-        if i == parts.len() - 1 {
-            if let Value::Object(map) = current {
-                map.insert(part.to_string(), value);
+    for part in parents {
+        current = match current {
+            Value::Object(map) => {
+                let entry = map
+                    .entry(part.to_string())
+                    .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                if !entry.is_object() && !entry.is_array() {
+                    *entry = Value::Object(serde_json::Map::new());
+                }
+                entry
             }
-            return;
-        }
+            Value::Array(items) => {
+                match part.parse::<usize>().ok().and_then(|i| items.get_mut(i)) {
+                    Some(item) => item,
+                    None => return,
+                }
+            }
+            _ => return,
+        };
+    }
 
-        // Ensure intermediate object exists
-        if let Value::Object(map) = current {
-            if !map.contains_key(*part) || !map[*part].is_object() {
-                map.insert(part.to_string(), Value::Object(serde_json::Map::new()));
-            }
-            current = map.get_mut(*part).unwrap();
-        } else {
-            return;
+    match current {
+        Value::Object(map) => {
+            map.insert(last.to_string(), value);
         }
+        Value::Array(items) => match last.parse::<usize>() {
+            Ok(i) if i < items.len() => items[i] = value,
+            Ok(i) if i == items.len() => items.push(value),
+            _ => {}
+        },
+        _ => {}
     }
 }
 
-/// Remove a key from a JSON object at the given dot-notation path.
+/// Remove the key (or array element) at the given dot-notation path. A numeric
+/// segment indexes into arrays; removing an element shifts the ones after it.
 pub fn json_path_remove(data: &mut Value, path: &str) {
     let parts: Vec<&str> = path.split('.').collect();
-    if parts.is_empty() {
+    let Some((last, parents)) = parts.split_last() else {
         return;
-    }
+    };
 
     let mut current = data;
-    for (i, part) in parts.iter().enumerate() {
-        if i == parts.len() - 1 {
-            if let Value::Object(map) = current {
-                map.remove(*part);
-            }
-            return;
-        }
-
-        let next = if let Value::Object(map) = current {
-            map.get_mut(*part)
-        } else {
-            None
+    for part in parents {
+        let next = match current {
+            Value::Object(map) => map.get_mut(*part),
+            Value::Array(items) => part.parse::<usize>().ok().and_then(|i| items.get_mut(i)),
+            _ => None,
         };
-
         match next {
             Some(v) => current = v,
             None => return,
         }
+    }
+
+    match current {
+        Value::Object(map) => {
+            map.remove(*last);
+        }
+        Value::Array(items) => {
+            if let Ok(i) = last.parse::<usize>() {
+                if i < items.len() {
+                    items.remove(i);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -134,6 +158,34 @@ pub fn json_path_remove(data: &mut Value, path: &str) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn set_and_remove_follow_array_indexes_without_destroying_arrays() {
+        let mut data = json!({"users": [{"name": "a", "pw": "x"}, {"name": "b", "pw": "y"}]});
+        json_path_set(&mut data, "users.0.pw", json!("***"));
+        assert_eq!(data["users"][0]["pw"], "***");
+        assert!(data["users"].is_array(), "{data}");
+        assert_eq!(data["users"][1]["pw"], "y");
+
+        json_path_remove(&mut data, "users.1.pw");
+        assert_eq!(data["users"][1], json!({"name": "b"}));
+        json_path_remove(&mut data, "users.0");
+        assert_eq!(data, json!({"users": [{"name": "b"}]}));
+
+        // Appending, and paths that cannot be followed.
+        json_path_set(&mut data, "users.1", json!({"name": "c"}));
+        assert_eq!(data["users"].as_array().unwrap().len(), 2);
+        let before = data.clone();
+        json_path_set(&mut data, "users.9.name", json!("far"));
+        json_path_set(&mut data, "users.x", json!(1));
+        assert_eq!(data, before);
+
+        // Missing parents are still created as objects; a scalar is replaced.
+        let mut fresh = json!({"a": 1});
+        json_path_set(&mut fresh, "a.b", json!(2));
+        json_path_set(&mut fresh, "c.d.e", json!(3));
+        assert_eq!(fresh, json!({"a": {"b": 2}, "c": {"d": {"e": 3}}}));
+    }
 
     #[test]
     fn test_lookup_nested() {
