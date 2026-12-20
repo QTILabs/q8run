@@ -3390,6 +3390,107 @@ async fn apply_sqlite_v22(pool: &sqlx::SqlitePool) -> Result<(), StorageError> {
     outcome
 }
 
+/// PostgreSQL V25: the audit log gets separate SELECT and INSERT policies, so
+/// the application role can neither update nor delete events (ADR 0027). The
+/// `ON DELETE CASCADE` from `workspaces` is a referential action and is not
+/// subject to row security.
+pub const PG_MIGRATION_V25: &str = r#"
+DROP POLICY IF EXISTS q8run_workspace_isolation ON audit_events;
+CREATE POLICY q8run_audit_select ON audit_events FOR SELECT
+  USING ((SELECT current_setting('q8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('q8run.workspace_id', true)));
+CREATE POLICY q8run_audit_insert ON audit_events FOR INSERT
+  WITH CHECK ((SELECT current_setting('q8run.rls_bypass', true)) = 'on' OR workspace_id = (SELECT current_setting('q8run.workspace_id', true)));
+"#;
+
+/// SQLite V23: triggers make `audit_events` append-only. Rows can only go
+/// away with their workspace (the cascade runs after the workspace row is gone).
+pub const SQLITE_MIGRATION_V23: &str = r#"
+CREATE TRIGGER audit_events_no_update BEFORE UPDATE ON audit_events
+BEGIN
+    SELECT RAISE(ABORT, 'audit_events is append-only');
+END;
+
+CREATE TRIGGER audit_events_no_delete BEFORE DELETE ON audit_events
+WHEN EXISTS (SELECT 1 FROM workspaces WHERE id = OLD.workspace_id)
+BEGIN
+    SELECT RAISE(ABORT, 'audit_events is append-only');
+END;
+"#;
+
+const PG_V25_LOCK: i64 = 0x7a38_7275_6e19;
+
+async fn apply_pg_v25(pool: &sqlx::PgPool) -> Result<(), StorageError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(PG_V25_LOCK)
+        .execute(&mut *tx)
+        .await?;
+    let applied: Option<(i32,)> =
+        sqlx::query_as("SELECT version FROM schema_migrations WHERE version = 25")
+            .fetch_optional(&mut *tx)
+            .await?;
+    if applied.is_some() {
+        tx.rollback().await?;
+        return Ok(());
+    }
+    for stmt in &split_statements(PG_MIGRATION_V25) {
+        sqlx::query(migration_statement(stmt))
+            .execute(&mut *tx)
+            .await
+            .map_err(|error| StorageError::Migration(format!("V25 failed: {error}")))?;
+    }
+    sqlx::query("INSERT INTO schema_migrations (version, applied_at) VALUES (25, NOW())")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn apply_sqlite_v23(pool: &sqlx::SqlitePool) -> Result<(), StorageError> {
+    let mut conn = pool.acquire().await?;
+    let applied: Option<(i64,)> =
+        sqlx::query_as("SELECT version FROM schema_migrations WHERE version = 23")
+            .fetch_optional(&mut *conn)
+            .await?;
+    if applied.is_some() {
+        return Ok(());
+    }
+    sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+    let outcome: Result<(), StorageError> = async {
+        let applied: Option<(i64,)> =
+            sqlx::query_as("SELECT version FROM schema_migrations WHERE version = 23")
+                .fetch_optional(&mut *conn)
+                .await?;
+        if applied.is_some() {
+            sqlx::query("ROLLBACK").execute(&mut *conn).await?;
+            return Ok(());
+        }
+        // Trigger bodies contain `;`, so they are executed as whole statements.
+        for stmt in SQLITE_MIGRATION_V23
+            .split("\n\n")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            sqlx::query(sqlx::AssertSqlSafe(stmt.to_owned()))
+                .execute(&mut *conn)
+                .await
+                .map_err(|error| StorageError::Migration(format!("V23 failed: {error}")))?;
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        sqlx::query("INSERT INTO schema_migrations (version, applied_at) VALUES (23, ?1)")
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("COMMIT").execute(&mut *conn).await?;
+        Ok(())
+    }
+    .await;
+    if outcome.is_err() && sqlx::query("ROLLBACK").execute(&mut *conn).await.is_err() {
+        conn.close_on_drop();
+    }
+    outcome
+}
+
 /// Run migrations on a PostgreSQL pool.
 pub async fn run_pg_migrations(pool: &sqlx::PgPool) -> Result<(), StorageError> {
     tracing::info!("Checking PostgreSQL migrations...");
@@ -3542,6 +3643,7 @@ pub async fn run_pg_migrations(pool: &sqlx::PgPool) -> Result<(), StorageError> 
     apply_pg_v22(pool).await?;
     apply_pg_v23(pool).await?;
     apply_pg_v24(pool).await?;
+    apply_pg_v25(pool).await?;
 
     Ok(())
 }
@@ -3710,6 +3812,7 @@ pub async fn run_sqlite_migrations(pool: &sqlx::SqlitePool) -> Result<(), Storag
     apply_sqlite_v20(pool).await?;
     apply_sqlite_v21(pool).await?;
     apply_sqlite_v22(pool).await?;
+    apply_sqlite_v23(pool).await?;
 
     Ok(())
 }
@@ -3731,7 +3834,7 @@ mod integration_schema_tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(version, 22);
+        assert_eq!(version, 23);
 
         for table in [
             "integration_accounts",
@@ -3770,8 +3873,11 @@ mod integration_schema_tests {
             .await
             .unwrap();
         run_sqlite_migrations(&pool).await.unwrap();
-        // Rewind to the V20 shape.
+        // Rewind to the V20 shape (the audit log came after it; dropping its
+        // table drops its triggers, which refer to `workspaces`).
         for sql in [
+            "DROP TABLE audit_events",
+            "DELETE FROM schema_migrations WHERE version IN (22, 23)",
             "DROP INDEX idx_workspaces_slug",
             "ALTER TABLE workspaces DROP COLUMN slug",
             "DELETE FROM schema_migrations WHERE version = 21",
@@ -3870,7 +3976,7 @@ mod integration_schema_tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(version, 22);
+        assert_eq!(version, 23);
         assert!(sqlx::query(
             "INSERT INTO workspaces (id, name, created_at, slug) VALUES ('x', 'x', 'x', NULL)"
         )

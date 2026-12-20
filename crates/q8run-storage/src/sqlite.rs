@@ -3464,6 +3464,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn audit_events_cannot_be_changed_but_go_with_their_workspace() {
+        use crate::repository::NewAuditEvent;
+        let storage = memory_storage().await;
+        let alice = user(&storage, "alice").await;
+        let ws = personal_workspace_id(alice);
+        storage
+            .append_audit_event(NewAuditEvent {
+                workspace_id: ws,
+                actor_user_id: Some(alice),
+                action: "flow.create".to_owned(),
+                target_type: "flow".to_owned(),
+                target_id: None,
+                target_name: None,
+                metadata: serde_json::json!({}),
+            })
+            .await
+            .unwrap();
+
+        let update = sqlx::query("UPDATE audit_events SET action = 'flow.delete'")
+            .execute(&storage.pool)
+            .await;
+        assert!(update.is_err(), "events cannot be rewritten");
+        let delete = sqlx::query("DELETE FROM audit_events")
+            .execute(&storage.pool)
+            .await;
+        assert!(delete.is_err(), "events cannot be deleted on their own");
+
+        sqlx::query("DELETE FROM workspaces WHERE id = ?1")
+            .bind(ws.to_string())
+            .execute(&storage.pool)
+            .await
+            .expect("a workspace can still be deleted");
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_events")
+            .fetch_one(&storage.pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0, "events leave with their workspace");
+    }
+
+    #[tokio::test]
     async fn group_mapping_reconciliation_matrix() {
         let storage = memory_storage().await;
         let owner = user(&storage, "owner").await;

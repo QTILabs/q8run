@@ -2574,3 +2574,81 @@ async fn overview_queries_and_audit_events_are_workspace_scoped() {
         .unwrap();
     assert_eq!(bobs.len(), 1, "another workspace sees only its own events");
 }
+
+#[tokio::test]
+async fn audit_events_cannot_be_changed_by_the_application_role() {
+    use q8run_storage::repository::NewAuditEvent;
+    let pg = pg_or_skip!();
+    let alice = owner(&pg).await;
+    let ws = personal_workspace_id(alice);
+    pg.append_audit_event(NewAuditEvent {
+        workspace_id: ws,
+        actor_user_id: Some(alice),
+        action: "flow.create".to_owned(),
+        target_type: "flow".to_owned(),
+        target_id: None,
+        target_name: None,
+        metadata: serde_json::json!({}),
+    })
+    .await
+    .unwrap();
+
+    // Inside the workspace context, and even with the system bypass: no UPDATE, no DELETE.
+    for (setting, value) in [
+        ("q8run.workspace_id", ws.to_string()),
+        ("q8run.rls_bypass", "on".to_owned()),
+    ] {
+        for statement in [
+            "UPDATE audit_events SET action = 'flow.delete'",
+            "DELETE FROM audit_events",
+        ] {
+            let mut tx = pg.pool().begin().await.unwrap();
+            sqlx::query("SELECT set_config($1, $2, true)")
+                .bind(setting)
+                .bind(&value)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            let changed = sqlx::query(statement)
+                .execute(&mut *tx)
+                .await
+                .map(|r| r.rows_affected());
+            assert!(
+                matches!(changed, Ok(0) | Err(_)),
+                "{statement} under {setting} changed rows: {changed:?}"
+            );
+            tx.rollback().await.unwrap();
+        }
+    }
+    let kept = pg
+        .list_audit_events_in_workspace(
+            ws,
+            &q8run_storage::repository::AuditEventQuery {
+                limit: 10,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].action, "flow.create");
+
+    // Deleting the workspace still removes its events (a referential action).
+    let mut tx = pg.pool().begin().await.unwrap();
+    sqlx::query("SELECT set_config('q8run.rls_bypass', 'on', true)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM workspaces WHERE id = $1")
+        .bind(ws.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_events WHERE workspace_id = $1")
+        .bind(ws.to_string())
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    tx.commit().await.unwrap();
+}
