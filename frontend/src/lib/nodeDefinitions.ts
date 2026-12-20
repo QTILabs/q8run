@@ -712,7 +712,6 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
       strategy: "fixed",
       chunkSize: 512,
       overlap: 50,
-      separator: "",
     },
   },
   {
