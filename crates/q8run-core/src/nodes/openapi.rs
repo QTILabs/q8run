@@ -111,6 +111,13 @@ impl OpenApiNode {
                 );
             }
         };
+        if let Err(error) = validate_base_url(&self.base_url) {
+            return error_output_with_context(
+                &msg,
+                &error,
+                json!({ "operationId": operation.operation_id }),
+            );
+        }
         let request = match prepare_request(
             &self.base_url,
             &operation,
@@ -878,5 +885,24 @@ mod tests {
             node.operation["path"] = Value::String(path.to_string());
             assert!(node.validate().await.is_err());
         }
+    }
+
+    #[tokio::test]
+    async fn a_base_url_with_credentials_sends_nothing() {
+        let (port, log) = mock(|req| Some(respond(req, json!({"name":"pet"})))).await;
+        let mut node = node(
+            port,
+            json!({"type":"bearer","token":"test-token","name":""}),
+            operation(),
+            json!({"petId":"1"}),
+        );
+        node.base_url = format!("http://user:pw@127.0.0.1:{port}/v1");
+        let result = node.run(&client(), message()).await;
+        assert_eq!(result[0].source_port, "error");
+        assert!(result[0].payload["error"]
+            .as_str()
+            .unwrap()
+            .contains("credentials"));
+        assert!(log.lock().unwrap().is_empty(), "a request was sent");
     }
 }
