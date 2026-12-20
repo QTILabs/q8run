@@ -175,7 +175,7 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
       "Transform or pass through the message using a template / output value (not executed as JavaScript)",
     inputs: [{ id: "input", name: "Input", type: "any" }],
     outputs: [{ id: "output", name: "Output", type: "any" }],
-    defaultConfig: { code: "msg", language: "text" },
+    defaultConfig: { template: "" },
   },
   {
     type: "json",

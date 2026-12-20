@@ -339,6 +339,14 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     step: 0.05,
   },
 
+  // ─── Function ──────────────────────────────────────────────────
+  "function:template": {
+    type: "code-editor",
+    language: "json",
+    placeholder: '{"greeting":"Hello {req.body.name}"}',
+    hint: "JSON with {path} placeholders. Empty passes the message through.",
+  },
+
   // ─── Structured Output ─────────────────────────────────────────
   "structured-output:schema": {
     type: "code-editor",

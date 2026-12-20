@@ -4,7 +4,11 @@
 //! 1. **Template mode** (`config.template`): A JSON object with `{path.to.field}` placeholders
 //!    that get resolved against the input payload using dot-notation.
 //! 2. **Static output** (`config.outputValue`): Returns a fixed JSON value.
-//! 3. **Pass-through**: If neither is set, forwards the input payload as-is.
+//! 3. **Pass-through**: If neither is set (or the template is empty), forwards the input payload as-is.
+//!
+//! A placeholder that is the whole string keeps the value's type (and is null when the
+//! field is missing); inside longer text values are written as text and a missing one
+//! as nothing.
 
 use crate::engine::NodeExecutor;
 use crate::error::Q8Result;
@@ -37,10 +41,8 @@ fn resolve_template(template: &Value, data: &Value) -> Value {
                 && trimmed.matches('{').count() == 1
             {
                 let path = &trimmed[1..trimmed.len() - 1];
-                let looked_up = json_path_lookup(data, path);
-                if !looked_up.is_null() {
-                    return looked_up;
-                }
+                // The value itself, typed; a missing field is null, not the text "null".
+                return json_path_lookup(data, path);
             }
 
             // Replace all {path} placeholders with their string representations
@@ -55,18 +57,13 @@ fn resolve_template(template: &Value, data: &Value) -> Value {
                 let value = json_path_lookup(data, path);
                 let replacement = match &value {
                     Value::String(s) => s.clone(),
-                    Value::Null => "null".to_string(),
+                    Value::Null => String::new(),
                     other => other.to_string(),
                 };
                 result = format!("{}{}{}", &result[..start], replacement, &result[end + 1..]);
             }
 
-            // Try to parse as a JSON primitive (number, bool), fallback to string
-            if let Ok(v) = serde_json::from_str::<Value>(&result) {
-                if v.is_number() || v.is_boolean() {
-                    return v;
-                }
-            }
+            // Text around or between placeholders stays text: "{a}{b}" is "12", not 12.
             Value::String(result)
         }
         Value::Object(map) => {
@@ -108,7 +105,10 @@ impl NodeExecutor for FunctionNode {
         if let Some(name) = config.get("name").and_then(|v| v.as_str()) {
             self.name = name.to_string();
         }
-        if let Some(tmpl) = config.get("template") {
+        if let Some(tmpl) = config
+            .get("template")
+            .filter(|t| t.as_str().is_none_or(|s| !s.trim().is_empty()))
+        {
             // Template can be a JSON object or a JSON string that parses to an object
             if tmpl.is_object() || tmpl.is_array() {
                 self.template = Some(tmpl.clone());
@@ -171,6 +171,33 @@ mod tests {
         });
         let result = resolve_template(&template, &data);
         assert_eq!(result["age"], 30);
+    }
+
+    #[test]
+    fn placeholders_keep_types_and_missing_fields_are_not_the_text_null() {
+        let data = serde_json::json!({"a": 1, "b": 2});
+        let t = |s: &str| resolve_template(&serde_json::json!(s), &data);
+        assert_eq!(t("{a}{b}"), "12", "text stays text");
+        assert_eq!(t("{a}"), 1, "a lone placeholder keeps the type");
+        assert_eq!(t("{missing}"), Value::Null);
+        assert_eq!(t("x{missing}y"), "xy");
+    }
+
+    #[tokio::test]
+    async fn an_empty_template_passes_the_message_through() {
+        use crate::engine::NodeExecutorFactory;
+        let node = FunctionNodeFactory
+            .create(serde_json::json!({"template": ""}))
+            .await
+            .unwrap();
+        let msg = FlowMessage::new(
+            uuid::Uuid::nil(),
+            "input",
+            serde_json::json!({"k": 1}),
+            uuid::Uuid::now_v7(),
+        );
+        let out = node.process(msg).await.unwrap().remove(0);
+        assert_eq!(out.payload, serde_json::json!({"k": 1}));
     }
 
     #[test]
