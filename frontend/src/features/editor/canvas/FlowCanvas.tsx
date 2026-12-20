@@ -13,6 +13,9 @@ import {
   Map as MapIcon,
   Pencil,
   Plus,
+  Power,
+  PowerOff,
+  StickyNote as StickyNoteIcon,
   Trash2,
   WandSparkles,
 } from "@lucide/solid";
@@ -26,7 +29,9 @@ import {
   ContextMenuTrigger,
 } from "~/components/ui/context-menu";
 import { Q8Node } from "~/features/editor/nodes/Q8Node";
+import { StickyNote } from "~/features/editor/nodes/StickyNote";
 import { canEdit } from "~/lib/returnTo";
+import { isNodeDisabled, isStickyNote } from "~/lib/stickyNote";
 import { useAuth } from "~/state/auth";
 import { type Viewport, useEditor } from "~/state/editor";
 import {
@@ -52,7 +57,7 @@ export interface CanvasApi {
 /** MIME type the palette puts on a dragged node type. */
 export const NODE_DRAG_TYPE = "application/q8run-node";
 
-const nodeTypes = { q8node: Q8Node };
+const nodeTypes = { q8node: Q8Node, sticky: StickyNote };
 const edgeTypes = { q8edge: Q8Edge };
 
 /** What a right-click landed on. */
@@ -91,6 +96,8 @@ export function FlowCanvas(props: {
   onTidied: () => void;
   /** Opens the node picker (the pane context menu's "Add node"). */
   onAddNode: () => void;
+  /** Adds a sticky note at the middle of the view. */
+  onAddNote: () => void;
   /** Called with the node type and flow position of a palette drop. */
   onDropNode: (type: string, screen: XYPosition) => void;
 }) {
@@ -102,6 +109,23 @@ export function FlowCanvas(props: {
     if (t.kind !== "node") return [];
     const picked = editor.nodes.filter((n) => n.selected).map((n) => n.id);
     return picked.includes(t.id) ? picked : [t.id];
+  };
+  const targetNode = () => {
+    const t = target();
+    return t.kind === "node"
+      ? editor.nodes.find((n) => n.id === t.id)
+      : undefined;
+  };
+  const targetIsNote = () => {
+    const node = targetNode();
+    return node ? isStickyNote(node) : false;
+  };
+  /** Every picked node is already off, so the item offers to turn them on. */
+  const targetIsOff = () => {
+    const t = target();
+    const ids = new Set(selectedNodeIds(t));
+    const picked = editor.nodes.filter((n) => ids.has(n.id));
+    return picked.length > 0 && picked.every(isNodeDisabled);
   };
   let justDragged = false;
   const [target, setTarget] = createSignal<ContextTarget>({ kind: "pane" });
@@ -255,6 +279,15 @@ export function FlowCanvas(props: {
                 <LayoutGrid class="q8-control-icon" />
               </ControlButton>
             </Show>
+            <Show when={editable()}>
+              <ControlButton
+                aria-label="Add sticky note"
+                title="Add sticky note (Shift+S)"
+                onClick={() => props.onAddNote()}
+              >
+                <StickyNoteIcon class="q8-control-icon" />
+              </ControlButton>
+            </Show>
             <ControlButton
               aria-label={minimap() ? "Hide mini-map" : "Show mini-map"}
               aria-pressed={minimap() ? "true" : "false"}
@@ -271,12 +304,21 @@ export function FlowCanvas(props: {
       </ContextMenuTrigger>
       <ContextMenuContent class="w-56">
         <Show when={target().kind === "node"}>
-          <ContextMenuItem
-            onClick={() => editor.openConfig((target() as { id: string }).id)}
-          >
-            <Pencil /> Open
-            <ContextMenuShortcut>Enter</ContextMenuShortcut>
-          </ContextMenuItem>
+          <Show when={!targetIsNote()}>
+            <ContextMenuItem
+              onClick={() => editor.openConfig((target() as { id: string }).id)}
+            >
+              <Pencil /> Open
+              <ContextMenuShortcut>Enter</ContextMenuShortcut>
+            </ContextMenuItem>
+            <ContextMenuItem
+              onClick={() => editor.toggleDisabled(selectedNodeIds(target()))}
+            >
+              {targetIsOff() ? <Power /> : <PowerOff />}
+              {targetIsOff() ? "Activate" : "Deactivate"}
+              <ContextMenuShortcut>D</ContextMenuShortcut>
+            </ContextMenuItem>
+          </Show>
           <ContextMenuItem
             onClick={() =>
               editor.duplicateNodes([(target() as { id: string }).id])
@@ -317,6 +359,10 @@ export function FlowCanvas(props: {
           <ContextMenuItem onClick={() => props.onAddNode()}>
             <Plus /> Add node
             <ContextMenuShortcut>Ctrl+K</ContextMenuShortcut>
+          </ContextMenuItem>
+          <ContextMenuItem onClick={() => props.onAddNote()}>
+            <StickyNoteIcon /> Add sticky note
+            <ContextMenuShortcut>Shift+S</ContextMenuShortcut>
           </ContextMenuItem>
         </Show>
       </ContextMenuContent>

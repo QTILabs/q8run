@@ -987,6 +987,7 @@ export function createNodeData(def: NodeDefinition): Q8NodeData {
     icon: def.icon,
     config: { ...def.defaultConfig },
     status: "idle",
+    disabled: false,
     inputs: def.inputs,
     outputs: def.outputs,
   };

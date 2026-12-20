@@ -280,3 +280,103 @@ describe("connections and node deletion", () => {
     expect(editor.nodes).toHaveLength(2);
   });
 });
+
+describe("disabled nodes and sticky notes", () => {
+  const flowNode = (id: string, x: number) => ({
+    id,
+    type: "q8node",
+    position: { x, y: 0 },
+    data: {
+      label: id,
+      type: "function",
+      category: "process",
+      icon: "Code",
+      config: {},
+      inputs: [],
+      outputs: [],
+    },
+  });
+
+  function editorWithNodes() {
+    const editor = createRoot((dispose) => {
+      disposers.push(dispose);
+      return createEditorState({
+        persist,
+        fetchRevision: async () => 1,
+        findDefinition: () => undefined,
+      });
+    });
+    editor.loadFlow({
+      id: "flow-id",
+      name: "Flow",
+      revision: 1,
+      canvas_nodes: [flowNode("a", 0), flowNode("b", 1000)],
+      canvas_edges: [],
+    } as unknown as FlowDetail);
+    flush();
+    return editor;
+  }
+
+  const disabledOf = (
+    editor: ReturnType<typeof editorWithNodes>,
+    id: string,
+  ) => {
+    const data = editor.nodes.find((n) => n.id === id)?.data as
+      | { disabled?: boolean }
+      | undefined;
+    return data?.disabled;
+  };
+
+  it("turns nodes off together, then back on, as one undo step each", () => {
+    const editor = editorWithNodes();
+    editor.toggleDisabled(["a"]);
+    flush();
+    expect(disabledOf(editor, "a")).toBe(true);
+    expect(editor.meta.dirty).toBe(true);
+
+    // One of two is still on: both go off.
+    editor.toggleDisabled(["a", "b"]);
+    flush();
+    expect(disabledOf(editor, "a")).toBe(true);
+    expect(disabledOf(editor, "b")).toBe(true);
+
+    editor.toggleDisabled(["a", "b"]);
+    flush();
+    expect(disabledOf(editor, "a")).toBe(false);
+    expect(disabledOf(editor, "b")).toBe(false);
+
+    editor.undo();
+    flush();
+    expect(disabledOf(editor, "a")).toBe(true);
+    expect(disabledOf(editor, "b")).toBe(true);
+  });
+
+  it("adds a canvas-only note that has no settings, is not a run node and is not tidied", () => {
+    const editor = editorWithNodes();
+    const id = editor.addNote({ x: 5000, y: 5000 });
+    flush();
+
+    const note = editor.nodes.find((n) => n.id === id);
+    expect(note).toMatchObject({
+      type: "sticky",
+      data: { type: "sticky_note", inputs: [], outputs: [] },
+    });
+    expect(editor.meta.selectedNodeId).toBe(id);
+
+    editor.openConfig(id);
+    expect(editor.meta.configOpen).toBe(false);
+
+    expect(editor.describeNodes().map((n) => n.id)).toEqual(["a", "b"]);
+
+    editor.toggleDisabled([id]);
+    flush();
+    expect(disabledOf(editor, id)).toBeUndefined();
+
+    editor.tidyUp();
+    flush();
+    expect(editor.nodes.find((n) => n.id === id)?.position).toEqual({
+      x: 5000,
+      y: 5000,
+    });
+  });
+});

@@ -1,5 +1,5 @@
 import { Handle, type NodeProps, Position } from "@dschz/solid-flow";
-import { Copy, Pencil, Plus, Trash2 } from "@lucide/solid";
+import { Copy, Pencil, Plus, Power, PowerOff, Trash2 } from "@lucide/solid";
 import type { JSX } from "@solidjs/web";
 import { For, Show, createMemo } from "solid-js";
 import {
@@ -128,7 +128,11 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
     ] ?? CATEGORY_COLORS.plugin;
   const Icon = () => NODE_ICON_MAP[props.data?.icon ?? "Code"];
   const status = (): NodeStatus => editor.meta.nodeStatus[props.id] ?? "idle";
-  const badge = () => STATUS_BADGE[status()];
+  const off = () => props.data?.disabled === true;
+  const badge = () =>
+    off()
+      ? { label: "Off", class: "bg-muted text-muted-foreground" }
+      : STATUS_BADGE[status()];
   const subtitle = createMemo(() =>
     nodeSubtitle(props.data?.type ?? "node", props.data?.config),
   );
@@ -147,6 +151,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
         "group/node relative cursor-pointer border-2 bg-card text-card-foreground shadow-sm transition-shadow",
         compact() ? "size-16 rounded-l-full rounded-r-lg" : "w-56 rounded-lg",
         STATUS_RING[status()],
+        off() && "border-dashed opacity-60",
         props.selected &&
           "ring-2 ring-primary ring-offset-1 ring-offset-background",
       )}
@@ -154,6 +159,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
       onPointerEnter={() => hoveredNode.enter(props.id)}
       onPointerLeave={() => hoveredNode.leave()}
       data-status={status()}
+      data-disabled={off() ? "true" : undefined}
     >
       <Show when={badge()}>
         {(b) => (
@@ -181,6 +187,13 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
             onClick={() => editor.openConfig(props.id)}
           >
             <Pencil class="size-3.5" />
+          </ToolbarButton>
+          <ToolbarButton
+            label={off() ? "Activate" : "Deactivate"}
+            shortcut="D"
+            onClick={() => editor.toggleDisabled([props.id])}
+          >
+            {off() ? <Power class="size-3.5" /> : <PowerOff class="size-3.5" />}
           </ToolbarButton>
           <ToolbarButton
             label="Duplicate"

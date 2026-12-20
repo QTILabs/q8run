@@ -49,6 +49,8 @@ export interface Q8NodeData {
   icon: string;
   config: Record<string, unknown>;
   status: NodeStatus;
+  /** Switched off by the user: the run skips it and passes data through. */
+  disabled?: boolean;
   lastOutput?: unknown;
   inputs: PortDefinition[];
   outputs: PortDefinition[];

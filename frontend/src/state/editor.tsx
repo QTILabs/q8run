@@ -29,6 +29,12 @@ import {
   FlowConflictSchema,
   type FlowDetail,
 } from "~/lib/schemas";
+import {
+  STICKY_DEFAULT,
+  createStickyData,
+  isNodeDisabled,
+  isStickyNote,
+} from "~/lib/stickyNote";
 import { qk } from "~/queries/keys";
 import { autoArrange } from "~/state/preferences";
 import type { NodeStatus, Q8NodeData } from "~/types/flow";
@@ -36,8 +42,9 @@ import type { NodeStatus, Q8NodeData } from "~/types/flow";
 /** The one custom node type the canvas renders. */
 export type Q8NodeTypes = {
   q8node: (props: NodeProps<Q8NodeData, "q8node">) => JSX.Element;
+  sticky: (props: NodeProps<Q8NodeData, "sticky">) => JSX.Element;
 };
-export type Q8Node = Node<Q8NodeData, "q8node">;
+export type Q8Node = Node<Q8NodeData, "q8node" | "sticky">;
 
 export interface Viewport {
   x: number;
@@ -84,7 +91,10 @@ function enrichNode(
   raw: Q8Node,
   findDefinition: EditorDeps["findDefinition"],
 ): Q8Node {
-  const data = raw.data;
+  // Every node carries `disabled`, so switching it is an edit of an existing
+  // key: the canvas does not pick up a key that appears later.
+  const data = { ...raw.data, disabled: raw.data.disabled === true };
+  raw = { ...raw, data };
   const nodeType =
     data.type ?? ((data as Record<string, unknown>).nodeType as string);
   if (nodeType && (!data.inputs?.length || !data.outputs?.length)) {
@@ -285,6 +295,50 @@ export function createEditorState(deps: EditorDeps) {
 
   // ── Graph edits ────────────────────────────────────────
 
+  /** Adds a sticky note (a canvas-only annotation) and selects it. */
+  const addNote = (position: XYPosition): string => {
+    pushHistory();
+    const id = newNodeId();
+    const note: Q8Node = {
+      id,
+      type: "sticky",
+      position,
+      width: STICKY_DEFAULT.width,
+      height: STICKY_DEFAULT.height,
+      data: createStickyData(),
+    };
+    setNodes((draft) => {
+      for (const n of draft) n.selected = false;
+      draft.push({ ...note, selected: true });
+    });
+    setMeta((m) => {
+      m.selectedNodeId = id;
+    });
+    markDirty();
+    return id;
+  };
+
+  /**
+   * Switches nodes off or on. If any of them is still on they all go off;
+   * only when every one is already off do they come back. Notes are skipped.
+   */
+  const toggleDisabled = (ids: string[]) => {
+    flush();
+    const wanted = new Set(ids);
+    const targets = nodes.filter((n) => wanted.has(n.id) && !isStickyNote(n));
+    if (targets.length === 0) return;
+    const disable = targets.some((n) => !isNodeDisabled(n));
+    pushHistory();
+    const changing = new Set(targets.map((n) => n.id));
+    setNodes((draft) => {
+      for (const id of changing) {
+        const node = draft.find((n) => n.id === id);
+        if (node) Object.assign(node.data, { disabled: disable });
+      }
+    });
+    markDirty();
+  };
+
   const addNode = (def: NodeDefinition, position: XYPosition): string => {
     pushHistory();
     const id = newNodeId();
@@ -309,9 +363,11 @@ export function createEditorState(deps: EditorDeps) {
   const relayout = () => {
     if (!autoArrange()) return;
     flush();
-    if (nodes.length === 0) return;
+    // Notes stay where the user put them.
+    const flowNodes = nodes.filter((n) => !isStickyNote(n));
+    if (flowNodes.length === 0) return;
     const layout = tidyLayout(
-      nodes.map((n) => ({ id: n.id, position: n.position })),
+      flowNodes.map((n) => ({ id: n.id, position: n.position })),
       edges.map((e) => ({ source: e.source, target: e.target })),
     );
     setNodes((draft) => {
@@ -496,9 +552,11 @@ export function createEditorState(deps: EditorDeps) {
   /** Re-lays the graph out in tidy columns, as one undo step. */
   const tidyUp = () => {
     flush();
-    if (nodes.length === 0) return;
+    // Notes stay where the user put them.
+    const flowNodes = nodes.filter((n) => !isStickyNote(n));
+    if (flowNodes.length === 0) return;
     const layout = tidyLayout(
-      nodes.map((n) => ({ id: n.id, position: n.position })),
+      flowNodes.map((n) => ({ id: n.id, position: n.position })),
       edges.map((e) => ({ source: e.source, target: e.target })),
     );
     batch(() => {
@@ -625,11 +683,15 @@ export function createEditorState(deps: EditorDeps) {
     }
   };
 
-  const openConfig = (id: string) =>
+  const openConfig = (id: string) => {
+    // A note has no settings to open; it is edited in place.
+    const node = nodes.find((n) => n.id === id);
+    if (node && isStickyNote(node)) return;
     setMeta((m) => {
       m.selectedNodeId = id;
       m.configOpen = true;
     });
+  };
 
   const closeConfig = () =>
     setMeta((m) => {
@@ -647,15 +709,17 @@ export function createEditorState(deps: EditorDeps) {
     });
 
   const describeNodes = () =>
-    nodes.map((n) => ({
-      id: n.id,
-      label: String(n.data.label ?? "Node"),
-      type: String(
-        (n.data as Record<string, unknown>).type ??
-          (n.data as Record<string, unknown>).nodeType ??
-          "unknown",
-      ),
-    }));
+    nodes
+      .filter((n) => !isStickyNote(n))
+      .map((n) => ({
+        id: n.id,
+        label: String(n.data.label ?? "Node"),
+        type: String(
+          (n.data as Record<string, unknown>).type ??
+            (n.data as Record<string, unknown>).nodeType ??
+            "unknown",
+        ),
+      }));
 
   /** `nodeId:handle` for every connected output; one pass over the edges
    *  instead of one per port per node. */
@@ -804,6 +868,8 @@ export function createEditorState(deps: EditorDeps) {
     loadFlow,
     clear,
     addNode,
+    addNote,
+    toggleDisabled,
     addNodeAfter,
     duplicateNodes,
     firstFreeOutput,

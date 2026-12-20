@@ -38,6 +38,7 @@ import {
   findNodeDefinitionIn,
 } from "~/lib/nodeDefinitions";
 import { canEdit } from "~/lib/returnTo";
+import { STICKY_DEFAULT } from "~/lib/stickyNote";
 import { useFlow, useNodeDefinitions, usePlugins } from "~/queries/hooks";
 import { qk } from "~/queries/keys";
 import { useAuth } from "~/state/auth";
@@ -210,6 +211,20 @@ export function EditorPage() {
     editor.meta.deployed ||
     hasPendingFlowJob(engine.state.logs, flowId());
 
+  /** Adds a sticky note at the middle of the visible canvas. */
+  const addNoteAtCenter = () => {
+    const api = canvas();
+    const rect = canvasArea?.getBoundingClientRect();
+    const position =
+      api && rect
+        ? api.screenToFlowPosition({
+            x: rect.left + rect.width / 2 - STICKY_DEFAULT.width / 2,
+            y: rect.top + rect.height / 2 - STICKY_DEFAULT.height / 2,
+          })
+        : { x: 120, y: 120 };
+    editor.addNote(position);
+  };
+
   /** Adds a node at the middle of the visible canvas (palette click, Ctrl+K). */
   const addAtCenter = (def: NodeDefinition) => {
     // With a node selected, the new one goes to its right and is wired in.
@@ -324,6 +339,14 @@ export function EditorPage() {
         editor.duplicateNodes(
           editor.nodes.filter((n) => n.selected).map((n) => n.id),
         );
+      } else if (!mod && !e.altKey && e.shiftKey && key === "s") {
+        e.preventDefault();
+        addNoteAtCenter();
+      } else if (!mod && !e.altKey && !e.shiftKey && key === "d") {
+        e.preventDefault();
+        const picked = editor.nodes.filter((n) => n.selected).map((n) => n.id);
+        const single = editor.meta.selectedNodeId;
+        editor.toggleDisabled(picked.length > 0 || !single ? picked : [single]);
       } else if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
         deleteSelection(editor);
@@ -584,6 +607,7 @@ export function EditorPage() {
                 <FlowCanvas
                   onApi={setCanvas}
                   onAddNode={() => setPickerOpen(true)}
+                  onAddNote={addNoteAtCenter}
                   onTidied={() => canvas()?.fitView()}
                   onDropNode={dropNode}
                 />
