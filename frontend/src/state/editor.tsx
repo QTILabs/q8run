@@ -22,7 +22,7 @@ import {
 import * as v from "valibot";
 import { getActiveWorkspaceSlug } from "~/api/client";
 import { type SaveFlowRequest, flowsApi } from "~/api/flows";
-import { tidyLayout } from "~/lib/autoLayout";
+import { tidyLayout, tileHeight } from "~/lib/autoLayout";
 import { type NodeDefinition, createNodeData } from "~/lib/nodeDefinitions";
 import {
   type FlowConflict,
@@ -77,6 +77,11 @@ const HISTORY_LIMIT = 100;
 /** Edits to the same key within this window share one undo step. */
 const COALESCE_MS = 800;
 /** Horizontal gap between a node and the one added after it. */
+/** Ports on a node's busiest side (drives its tile height). */
+const portCount = (n: { data?: unknown }) => {
+  const d = n.data as { inputs?: unknown[]; outputs?: unknown[] } | undefined;
+  return Math.max(d?.inputs?.length ?? 0, d?.outputs?.length ?? 0);
+};
 const NEXT_NODE_DX = 220;
 const NEXT_NODE_DY = 130;
 
@@ -367,7 +372,11 @@ export function createEditorState(deps: EditorDeps) {
     const flowNodes = nodes.filter((n) => !isStickyNote(n));
     if (flowNodes.length === 0) return;
     const layout = tidyLayout(
-      flowNodes.map((n) => ({ id: n.id, position: n.position })),
+      flowNodes.map((n) => ({
+        id: n.id,
+        position: n.position,
+        height: tileHeight(portCount(n)),
+      })),
       edges.map((e) => ({ source: e.source, target: e.target })),
     );
     setNodes((draft) => {
@@ -556,7 +565,11 @@ export function createEditorState(deps: EditorDeps) {
     const flowNodes = nodes.filter((n) => !isStickyNote(n));
     if (flowNodes.length === 0) return;
     const layout = tidyLayout(
-      flowNodes.map((n) => ({ id: n.id, position: n.position })),
+      flowNodes.map((n) => ({
+        id: n.id,
+        position: n.position,
+        height: tileHeight(portCount(n)),
+      })),
       edges.map((e) => ({ source: e.source, target: e.target })),
     );
     batch(() => {

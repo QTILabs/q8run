@@ -9,6 +9,7 @@ import {
 } from "~/components/ui/tooltip";
 import { hoveredNode } from "~/features/editor/canvas/canvasHover";
 import { deleteNodes } from "~/features/editor/canvas/deleteActions";
+import { tileHeight } from "~/lib/autoLayout";
 import { NODE_ICON_MAP } from "~/lib/nodeDefinitions";
 import { nodeSubtitle } from "~/lib/nodeSubtitle";
 import { canEdit } from "~/lib/returnTo";
@@ -23,16 +24,6 @@ import {
   type PortDefinition,
   type Q8NodeData,
 } from "~/types/flow";
-
-/*
- * Layout (px): an n8n-style tile, 64 wide and at least 64 tall; it grows by
- * PORT_STEP per port beyond two so the dots stay apart. The title sits below
- * the tile and port names beside their dots (only when there are several).
- */
-const TILE = 64;
-const PORT_STEP = 24;
-
-const tileHeight = (ports: number) => Math.max(TILE, ports * PORT_STEP + 16);
 
 /** Vertical position of port `index` of `count`, evenly spaced. */
 const portTop = (index: number, count: number) =>
@@ -255,7 +246,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
             />
             <Show when={inputs().length > 1}>
               <span
-                class="pointer-events-none absolute right-full mr-3 -translate-y-1/2 text-xs text-muted-foreground"
+                class="pointer-events-none absolute right-full mr-3 -translate-y-1/2 whitespace-nowrap text-xs text-muted-foreground"
                 style={{ top: portTop(i(), inputs().length) }}
               >
                 {port.name}
@@ -282,7 +273,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
               <Show when={outputs().length > 1}>
                 <span
                   class={cn(
-                    "pointer-events-none text-xs",
+                    "pointer-events-none whitespace-nowrap text-xs",
                     port.id === "error" || port.id === "reject"
                       ? "text-error"
                       : "text-muted-foreground",

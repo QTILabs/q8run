@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LAYOUT_DX, LAYOUT_DY, tidyLayout } from "./autoLayout";
+import { LAYOUT_DX, LAYOUT_DY, tidyLayout, tileHeight } from "./autoLayout";
 
 const node = (id: string, x: number, y: number) => ({
   id,
@@ -42,5 +42,20 @@ describe("tidyLayout", () => {
       ],
     );
     expect(out.size).toBe(2);
+  });
+
+  it("leaves room for a tall node so the next one does not overlap it", () => {
+    const out = tidyLayout(
+      [
+        { id: "tall", position: { x: 0, y: 0 }, height: tileHeight(5) },
+        { id: "next", position: { x: 0, y: 50 } },
+      ],
+      [],
+    );
+    const tall = out.get("tall");
+    const next = out.get("next");
+    expect((next?.y ?? 0) - (tall?.y ?? 0)).toBeGreaterThanOrEqual(
+      tileHeight(5) + 60,
+    );
   });
 });
