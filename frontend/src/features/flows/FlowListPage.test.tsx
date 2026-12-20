@@ -36,12 +36,18 @@ vi.mock("~/components/layout/AppShell", () => ({
   ),
 }));
 
-const flow = (name: string, status: string, updated: string) => ({
+const flow = (
+  name: string,
+  status: string,
+  updated: string,
+  deployed?: boolean,
+) => ({
   id: `id-${name}`,
   name,
   description: "",
   status,
   last_run_at: null,
+  deployed,
   nodes: 2,
   edges: 1,
   created_at: updated,
@@ -64,7 +70,7 @@ async function open() {
   queryClient.setQueryData(qk.flows("test-workspace"), {
     total: 3,
     flows: [
-      flow("Order intake", "completed", "2026-02-01T00:00:00Z"),
+      flow("Order intake", "completed", "2026-02-01T00:00:00Z", true),
       flow("Nightly sync", "draft", "2026-03-01T00:00:00Z"),
       flow("Alert router", "error", "2026-01-15T00:00:00Z"),
     ],
@@ -108,6 +114,16 @@ describe("flow list", () => {
     );
     expect(rowNames()).toEqual(["Alert router"]);
     expect(document.body.textContent).toContain("1 of 3 flows");
+  });
+
+  it("marks deployed flows as live", async () => {
+    await open();
+    const liveRows = [...document.querySelectorAll("tbody tr")]
+      .filter((row) => row.textContent?.includes("live"))
+      .map((row) =>
+        row.querySelector("a")?.textContent?.replace(" (open flow)", ""),
+      );
+    expect(liveRows).toEqual(["Order intake"]);
   });
 
   it("says when nothing matches and clears the filter", async () => {

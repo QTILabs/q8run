@@ -71,6 +71,9 @@ function StatusBadges(props: { flow: FlowSummary; queued: boolean }) {
       <Show when={props.queued}>
         <Badge class="bg-warning/12 text-warning">queued</Badge>
       </Show>
+      <Show when={props.flow.deployed}>
+        <Badge class="bg-success/12 text-success">live</Badge>
+      </Show>
       <Badge
         class={cn(
           "bg-muted text-muted-foreground",

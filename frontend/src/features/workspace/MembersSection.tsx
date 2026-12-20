@@ -147,6 +147,7 @@ export function MembersSection(props: { slug: string; canManage: boolean }) {
                 <TableHead>User</TableHead>
                 <TableHead>Role</TableHead>
                 <TableHead>Access</TableHead>
+                <TableHead>Joined</TableHead>
                 <TableHead>
                   <span class="sr-only">Actions</span>
                 </TableHead>
@@ -165,6 +166,11 @@ export function MembersSection(props: { slug: string; canManage: boolean }) {
                     </TableCell>
                     <TableCell>
                       {m.source === "oidc_group" ? "SSO group" : "Direct"}
+                    </TableCell>
+                    <TableCell class="whitespace-nowrap text-muted-foreground">
+                      {m.joined_at
+                        ? new Date(m.joined_at).toLocaleDateString()
+                        : "—"}
                     </TableCell>
                     <TableCell class="text-right">
                       {props.canManage &&

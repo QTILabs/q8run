@@ -99,6 +99,8 @@ export const WorkspaceMemberSchema = v.looseObject({
   username: v.string(),
   role: WorkspaceRoleSchema,
   source: v.picklist(["manual", "oidc_group"]),
+  /** ISO timestamp of when the membership was created. */
+  joined_at: v.optional(v.string()),
 });
 export type WorkspaceMember = v.InferOutput<typeof WorkspaceMemberSchema>;
 
@@ -157,6 +159,8 @@ export const FlowSummarySchema = v.looseObject({
   status: v.string(),
   /** ISO timestamp of the last execution, or null if it has never run. */
   last_run_at: v.nullable(v.string()),
+  /** True while the flow's public hooks or schedules are live. */
+  deployed: v.optional(v.boolean()),
   nodes: v.number(),
   edges: v.number(),
   created_at: v.string(),
