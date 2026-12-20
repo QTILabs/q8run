@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use q8run_core::engine::NodeExecutorFactory;
 use q8run_core::message::FlowMessage;
 use q8run_core::nodes::crm::CrmNodeFactory;
+use q8run_core::nodes::http_request::HttpRequestNodeFactory;
 use q8run_core::nodes::twilio::TwilioNodeFactory;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -90,7 +91,7 @@ async fn twilio_and_hubspot_follow_base_url_through_the_egress_policy() {
     .unwrap();
     assert_eq!(lookup_port, "sent", "{lookup}");
     assert_eq!(lookup["data"]["country_code"], "US");
-    assert!(seen.lock().unwrap()[0].starts_with("GET /v1/PhoneNumbers/+15550002 "));
+    assert!(seen.lock().unwrap()[0].starts_with("GET /v1/PhoneNumbers/%2B15550002 "));
 
     // ── HubSpot
     let (port, seen) = mock(
@@ -114,6 +115,52 @@ async fn twilio_and_hubspot_follow_base_url_through_the_egress_policy() {
         "{request}"
     );
     assert!(request.contains("Bearer hub-secret") || request.contains("bearer hub-secret"));
+
+    // ── Data in a URL stays one path segment or one query value.
+    let (port, seen) = mock("200 OK", r#"{"phone_number":"x"}"#).await;
+    let (lookup_port, _) = run(
+        &TwilioNodeFactory,
+        json!({"accountSid": "ACtest", "authToken": "t", "action": "lookup",
+               "baseUrl": format!("http://127.0.0.1:{port}")}),
+        json!({"to": "x/../../Accounts/AC1/Calls"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(lookup_port, "sent");
+    let request = seen.lock().unwrap()[0].clone();
+    assert!(
+        request.starts_with("GET /v1/PhoneNumbers/x%2F..%2F..%2FAccounts%2FAC1%2FCalls "),
+        "{request}"
+    );
+
+    let (port, seen) = mock("200 OK", r#"{"id":"1"}"#).await;
+    run(
+        &CrmNodeFactory,
+        json!({"provider": "hubspot", "apiKey": "k", "action": "get_contact",
+               "baseUrl": format!("http://127.0.0.1:{port}")}),
+        json!({"contactId": "1/../../owners?x=1"}),
+    )
+    .await
+    .unwrap();
+    let request = seen.lock().unwrap()[0].clone();
+    assert!(
+        request.starts_with("GET /crm/v3/objects/contacts/1%2F..%2F..%2Fowners%3Fx%3D1"),
+        "{request}"
+    );
+
+    let (port, seen) = mock("200 OK", r#"{}"#).await;
+    run(
+        &HttpRequestNodeFactory,
+        json!({"url": format!("http://127.0.0.1:{port}/items/{{p}}?q={{q}}"), "method": "GET"}),
+        json!({"p": "status?code=500", "q": "x&admin=1"}),
+    )
+    .await
+    .unwrap();
+    let request = seen.lock().unwrap()[0].clone();
+    assert!(
+        request.starts_with("GET /items/status%3Fcode%3D500?q=x%26admin%3D1 "),
+        "{request}"
+    );
 
     // ── A host the policy does not allow is refused, not contacted, and the
     // node answers on its error port (the flow carries on) for every action.

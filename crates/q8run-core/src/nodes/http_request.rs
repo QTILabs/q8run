@@ -14,7 +14,7 @@ use crate::engine::NodeExecutor;
 use crate::error::Q8Result;
 use crate::message::FlowMessage;
 use crate::node_factory;
-use crate::utils::node_helpers::{require_non_empty, resolve_template};
+use crate::utils::node_helpers::{require_non_empty, resolve_url_template};
 use tracing::{info, warn};
 
 /// Returns a log-safe version of a URL for server-side logging: keeps only
@@ -78,7 +78,7 @@ impl HttpRequestNode {
 impl NodeExecutor for HttpRequestNode {
     async fn process(&self, msg: FlowMessage) -> Q8Result<Vec<FlowMessage>> {
         // Resolve URL templates: e.g. "https://api.example.com/{req.body.id}"
-        let resolved_url = resolve_template(&self.url, &msg.payload);
+        let resolved_url = resolve_url_template(&self.url, &msg.payload);
 
         info!(
             node = %self.name,
@@ -228,6 +228,7 @@ node_factory!(HttpRequestNodeFactory, HttpRequestNode, "http-request", {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::utils::node_helpers::resolve_template;
 
     #[test]
     fn test_resolve_template() {

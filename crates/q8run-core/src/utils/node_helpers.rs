@@ -260,6 +260,33 @@ pub fn resolve_template(template: &str, data: &Value) -> String {
         .into_owned()
 }
 
+/// Like [`resolve_template`] for a URL: a value substituted after the
+/// authority is percent-encoded as one URL component, so data cannot add path
+/// segments (`../`), query parameters (`&admin=1`) or a fragment. A
+/// placeholder in the scheme or host part (`http://{target}`, `{baseUrl}/x`,
+/// `{url}`) stands for the destination the flow author left to the data and is
+/// inserted as is; the egress policy judges the final host.
+pub fn resolve_url_template(template: &str, data: &Value) -> String {
+    let after_scheme = template.find("://").map_or(0, |i| i + 3);
+    let path_start = template[after_scheme..]
+        .find(['/', '?', '#'])
+        .map_or(template.len(), |i| after_scheme + i);
+    TEMPLATE_RE
+        .replace_all(template, |captures: &regex::Captures<'_>| {
+            let value = match crate::utils::json_path::json_path_lookup(data, &captures[1]) {
+                Value::String(value) => value,
+                Value::Null => String::new(),
+                other => other.to_string().trim_matches('"').to_string(),
+            };
+            if captures.get(0).is_some_and(|m| m.start() < path_start) {
+                value
+            } else {
+                urlencoding::encode(&value).into_owned()
+            }
+        })
+        .into_owned()
+}
+
 /// Recursively resolves string templates, preserving JSON types for exact placeholders.
 pub fn resolve_template_value(value: &Value, data: &Value) -> Value {
     match value {
@@ -293,6 +320,37 @@ pub fn resolve_template_value(value: &Value, data: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn url_templates_encode_what_they_substitute() {
+        let data = serde_json::json!({"q": "x&admin=1", "p": "status?code=500", "n": 42,
+            "up": "../../Accounts/AC1/Calls", "host": "https://api.example.com"});
+        assert_eq!(
+            resolve_url_template("https://h.example/s?q={q}", &data),
+            "https://h.example/s?q=x%26admin%3D1"
+        );
+        assert_eq!(
+            resolve_url_template("https://h.example/{p}", &data),
+            "https://h.example/status%3Fcode%3D500"
+        );
+        assert_eq!(
+            resolve_url_template("https://h.example/{up}", &data),
+            "https://h.example/..%2F..%2FAccounts%2FAC1%2FCalls"
+        );
+        assert_eq!(
+            resolve_url_template("https://h.example/u/{n}", &data),
+            "https://h.example/u/42"
+        );
+        assert_eq!(
+            resolve_url_template("https://h.example/{missing}", &data),
+            "https://h.example/"
+        );
+        // A placeholder in the host part is the destination the author left to the data.
+        assert_eq!(
+            resolve_url_template("{host}/v1/{q}", &data),
+            "https://api.example.com/v1/x%26admin%3D1"
+        );
+    }
     use uuid::Uuid;
 
     fn make_msg() -> FlowMessage {
