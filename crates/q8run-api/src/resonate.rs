@@ -210,11 +210,7 @@ impl ApiResonateGateway {
     ) -> Result<EnvelopeResponse, String> {
         let url = resonate_endpoint(server_url)?;
         let corr_id = Uuid::now_v7().to_string();
-        let envelope = json!({
-            "kind": kind,
-            "head": { "corrId": corr_id, "version": PROTOCOL_VERSION },
-            "data": data,
-        });
+        let envelope = request_envelope(kind, &corr_id, token, data);
         let request_body = serde_json::to_vec(&envelope)
             .map_err(|_| "Resonate request could not be encoded".to_string())?;
         if request_body.len() > MAX_REQUEST_BYTES {
@@ -497,6 +493,15 @@ fn normalize_server_url(raw: &str) -> Result<String, String> {
     Ok(url.to_string())
 }
 
+/// Resonate 0.9.8 reads the bearer token from `head.auth`, not the HTTP header.
+fn request_envelope(kind: &str, corr_id: &str, token: &str, data: &Value) -> Value {
+    json!({
+        "kind": kind,
+        "head": { "corrId": corr_id, "version": PROTOCOL_VERSION, "auth": token },
+        "data": data,
+    })
+}
+
 fn resonate_endpoint(server_url: &str) -> Result<String, String> {
     let mut url =
         Url::parse(server_url).map_err(|_| "Resonate serverUrl is invalid".to_string())?;
@@ -654,5 +659,14 @@ mod tests {
             ),
             Err(ReplayAuthError::Unauthorized)
         );
+    }
+
+    #[test]
+    fn request_envelope_carries_the_token_in_head_auth() {
+        let envelope =
+            request_envelope("promise.create", "corr-1", "jwt-token", &json!({"id": "p"}));
+        assert_eq!(envelope["head"]["auth"], "jwt-token");
+        assert_eq!(envelope["head"]["corrId"], "corr-1");
+        assert_eq!(envelope["head"]["version"], PROTOCOL_VERSION);
     }
 }
