@@ -41,6 +41,7 @@ pub fn api_routes() -> Router<Arc<AppState>> {
         )
         .route("/flows/{id}/start", post(start_flow))
         .route("/flows/{id}/stop", post(stop_flow))
+        .route("/flows/{id}/node-map", get(get_node_map))
         .route("/flows/{id}/export", get(export_flow))
         .route("/flows/{id}/executions", get(get_executions))
         .route("/flows/import", post(import_flow))
@@ -210,6 +211,12 @@ async fn list_flows(
         .await
         .map_err(ApiError::from)?;
 
+    let deployed = state
+        .storage
+        .list_deployed_flow_ids_in_workspace(ctx.workspace_id)
+        .await
+        .map_err(ApiError::from)?;
+
     let mut flow_summaries: Vec<serde_json::Value> = Vec::with_capacity(flows.len());
     for item in &flows {
         let f = &item.flow;
@@ -248,6 +255,7 @@ async fn list_flows(
             "description": f.description,
             "status": status,
             "last_run_at": last_run_at,
+            "deployed": deployed.contains(&f.id),
             "nodes": canvas_node_count,
             "edges": canvas_edge_count,
             "created_at": f.created_at.to_rfc3339(),
@@ -261,6 +269,44 @@ async fn list_flows(
         "flows": flow_summaries,
         "total": flow_summaries.len(),
     })))
+}
+
+/// The engine node id of canvas node `canvas_id` in flow `flow_id`: the same
+/// pair always gives the same id, so runs, deployments and hooks agree on it.
+fn engine_node_id(flow_id: Uuid, canvas_id: &str) -> Uuid {
+    Uuid::new_v5(&flow_id, canvas_id.as_bytes())
+}
+
+/// GET /api/v1/flows/{id}/node-map: canvas node id → engine node id, so the
+/// editor can match stored run logs and events to canvas nodes without starting a run.
+async fn get_node_map(
+    State(state): State<Arc<AppState>>,
+    axum::Extension(ctx): axum::Extension<WorkspaceContext>,
+    Path((_, id)): Path<(String, Uuid)>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let flow = state
+        .storage
+        .get_flow_in_workspace(ctx.workspace_id, id)
+        .await
+        .map_err(ApiError::from)?;
+    let node_map: serde_json::Map<String, serde_json::Value> = flow
+        .metadata
+        .positions
+        .get("canvas_nodes")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|node| node["id"].as_str())
+        .map(|canvas_id| {
+            (
+                canvas_id.to_string(),
+                serde_json::Value::String(engine_node_id(flow.id, canvas_id).to_string()),
+            )
+        })
+        .collect();
+    Ok(Json(
+        serde_json::json!({ "flow_id": flow.id.to_string(), "node_map": node_map }),
+    ))
 }
 
 /// POST /api/v1/flows
@@ -1423,7 +1469,7 @@ pub(crate) async fn canvas_to_flow(
         let mut core_node = Node::new(label, node_type_str);
 
         // Override with deterministic UUID: same canvas_id always → same core UUID
-        core_node.id = Uuid::new_v5(&namespace, canvas_id.as_bytes());
+        core_node.id = engine_node_id(namespace, &canvas_id);
         core_node.enabled = !inert.contains(&canvas_id);
 
         // Add input ports based on canvas data

@@ -161,6 +161,8 @@ pub struct WorkspaceMember {
     pub username: String,
     pub role: WorkspaceRole,
     pub source: MembershipSource,
+    /// When the membership was created.
+    pub joined_at: chrono::DateTime<chrono::Utc>,
 }
 
 impl serde::Serialize for MembershipSource {
@@ -466,6 +468,12 @@ pub trait FlowRepository: Send + Sync {
         &self,
         workspace_id: Uuid,
     ) -> Result<Vec<FlowWithRevision>, StorageError>;
+
+    /// Ids of the workspace's flows that are currently deployed (a live deployment revision exists).
+    async fn list_deployed_flow_ids_in_workspace(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<std::collections::HashSet<Uuid>, StorageError>;
 
     /// Deletes a flow and its deployment history when no retained binding references it.
     async fn delete_flow_in_workspace(

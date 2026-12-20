@@ -351,6 +351,19 @@ impl FlowRepository for SqliteStorage {
         parse_flows(rows)
     }
 
+    async fn list_deployed_flow_ids_in_workspace(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<std::collections::HashSet<Uuid>, StorageError> {
+        let rows: Vec<(String,)> = sqlx::query_as(
+            "SELECT flow_id FROM flow_deployments WHERE workspace_id = ?1 AND revision_id IS NOT NULL",
+        )
+        .bind(workspace_id.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(|(id,)| parse_uuid(id)).collect()
+    }
+
     async fn delete_flow_in_workspace(
         &self,
         workspace_id: Uuid,
@@ -2268,8 +2281,8 @@ impl WorkspaceRepository for SqliteStorage {
         &self,
         workspace_id: Uuid,
     ) -> Result<Vec<WorkspaceMember>, StorageError> {
-        let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
-            r#"SELECT u.id, u.email, u.username, m.role, m.source
+        let rows: Vec<(String, String, String, String, String, String)> = sqlx::query_as(
+            r#"SELECT u.id, u.email, u.username, m.role, m.source, m.created_at
                FROM workspace_members m JOIN users u ON u.id = m.user_id
                WHERE m.workspace_id = ?1
                ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, u.username"#,
@@ -2278,13 +2291,14 @@ impl WorkspaceRepository for SqliteStorage {
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter()
-            .map(|(id, email, username, role, source)| {
+            .map(|(id, email, username, role, source, created_at)| {
                 Ok(WorkspaceMember {
                     user_id: parse_uuid(&id)?,
                     email,
                     username,
                     role: WorkspaceRole::parse(&role)?,
                     source: MembershipSource::parse(&source)?,
+                    joined_at: parse_time(&created_at)?,
                 })
             })
             .collect()
