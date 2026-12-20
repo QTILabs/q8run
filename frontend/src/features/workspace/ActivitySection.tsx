@@ -90,7 +90,7 @@ export function ActivitySection(props: { slug: string }) {
       </div>
       <Errored
         fallback={
-          <p class="mt-4 text-sm text-destructive">
+          <p role="alert" class="mt-4 text-sm text-destructive">
             Could not load the activity log.
           </p>
         }
@@ -117,7 +117,9 @@ export function ActivitySection(props: { slug: string }) {
                   {(event) => (
                     <TableRow>
                       <TableCell class="whitespace-nowrap text-muted-foreground">
-                        {WHEN.format(new Date(event.created_at))}
+                        <time datetime={event.created_at}>
+                          {WHEN.format(new Date(event.created_at))}
+                        </time>
                       </TableCell>
                       <TableCell>{event.actor_name ?? "System"}</TableCell>
                       <TableCell class="break-words">

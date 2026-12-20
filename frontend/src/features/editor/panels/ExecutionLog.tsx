@@ -667,7 +667,10 @@ export function ExecutionLog() {
               <Show
                 when={executions().length > 0}
                 fallback={
-                  <p class="px-4 py-6 text-center text-xs text-muted-foreground">
+                  <p
+                    role={history.status === "error" ? "alert" : "status"}
+                    class="px-4 py-6 text-center text-xs text-muted-foreground"
+                  >
                     {history.status === "error"
                       ? "Could not load past runs."
                       : "No runs recorded for this flow yet."}

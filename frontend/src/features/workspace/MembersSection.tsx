@@ -168,9 +168,13 @@ export function MembersSection(props: { slug: string; canManage: boolean }) {
                       {m.source === "oidc_group" ? "SSO group" : "Direct"}
                     </TableCell>
                     <TableCell class="whitespace-nowrap text-muted-foreground">
-                      {m.joined_at
-                        ? new Date(m.joined_at).toLocaleDateString()
-                        : "—"}
+                      {m.joined_at ? (
+                        <time datetime={m.joined_at}>
+                          {new Date(m.joined_at).toLocaleDateString()}
+                        </time>
+                      ) : (
+                        "—"
+                      )}
                     </TableCell>
                     <TableCell class="text-right">
                       {props.canManage &&
