@@ -565,6 +565,9 @@ async fn hook_and_flow_ownership_security() {
 
     // ── The palette's Webhook node as an entry node sees the request.
     webhook_entry_node_verifies_signatures_of_the_received_bytes(&app, &alice).await;
+
+    // ── A node that fails answers the caller at once with a generic error.
+    failing_flow_answers_the_caller_without_waiting_for_the_timeout(&app, &alice).await;
 }
 
 /// POSTs `raw` to a hook exactly as given, optionally with a signature header.
@@ -729,4 +732,41 @@ async fn webhook_entry_node_verifies_signatures_of_the_received_bytes(app: &Rout
     )
     .await;
     assert_eq!(body["error"], "Invalid webhook signature", "{body}");
+}
+
+/// A flow that fails before any node answers must not leave the caller waiting
+/// for the hook timeout (a 504), and must not leak the node's error text.
+async fn failing_flow_answers_the_caller_without_waiting_for_the_timeout(
+    app: &Router,
+    alice: &str,
+) {
+    let flow = create_flow(
+        app,
+        alice,
+        vec![
+            json!({"id": "h", "data": {"type": "http-in", "label": "h",
+                "config": {"method": "POST", "path": "/boom"}}}),
+            // Expects an array; the request object makes it fail.
+            json!({"id": "a", "data": {"type": "aggregator", "label": "a", "config": {}}}),
+            http_out("out", 201),
+        ],
+        vec![
+            json!({"source": "h", "target": "a", "sourceHandle": "output"}),
+            json!({"source": "a", "target": "out", "sourceHandle": "output"}),
+        ],
+    )
+    .await;
+    let (status, body) = deploy(app, alice, &flow).await;
+    assert_eq!(status, StatusCode::OK, "deploy: {body}");
+
+    let started = std::time::Instant::now();
+    let (status, body) = hook_signed(app, &flow, "/boom", "{}", None, &[]).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(body["error"], "Flow execution failed");
+    assert!(body["traceId"].is_string(), "{body}");
+    assert!(
+        !body.to_string().contains("array"),
+        "the node's error text stays in the run history: {body}"
+    );
+    assert!(started.elapsed() < std::time::Duration::from_millis(900));
 }

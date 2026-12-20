@@ -53,6 +53,10 @@ impl RunLog {
             EngineEvent::NodeWaitingExternal { node_id, .. } => {
                 self.record(*node_id, "waiting_external", |_| {});
             }
+            // The external wait finished and the flow resumes: the node is done.
+            EngineEvent::NodeExternalResolved { node_id, .. } => {
+                self.record(*node_id, "completed", |_| {});
+            }
             EngineEvent::NodeCompleted {
                 node_id,
                 duration_us,
@@ -335,6 +339,29 @@ mod tests {
         assert_eq!(value["nodes"][b.to_string()]["status"], "error");
         assert_eq!(value["nodes"][b.to_string()]["error"], "boom");
         assert_eq!(value["edges"][format!("{a}>{b}")], 2);
+    }
+
+    #[test]
+    fn a_resolved_external_wait_is_recorded_as_completed() {
+        let (flow, a, _) = ids();
+        let mut log = RunLog::default();
+        log.apply(&EngineEvent::NodeStarted {
+            flow_id: flow,
+            node_id: a,
+        });
+        log.apply(&EngineEvent::NodeWaitingExternal {
+            flow_id: flow,
+            node_id: a,
+        });
+        assert_eq!(
+            log.to_json()["nodes"][a.to_string()]["status"],
+            "waiting_external"
+        );
+        log.apply(&EngineEvent::NodeExternalResolved {
+            flow_id: flow,
+            node_id: a,
+        });
+        assert_eq!(log.to_json()["nodes"][a.to_string()]["status"], "completed");
     }
 
     #[test]

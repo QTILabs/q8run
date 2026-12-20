@@ -2917,8 +2917,25 @@ async fn run_hook_durable(state: Arc<AppState>, execution: HookDurableExecution)
         .engine
         .execute_durable_and_wait(flow, Some(trigger), trace_id)
         .await;
-    let Ok(ExecutionOutcome::Suspended(checkpoint)) = outcome else {
-        return;
+    let checkpoint = match outcome {
+        Ok(ExecutionOutcome::Suspended(checkpoint)) => checkpoint,
+        // The flow failed before it answered: tell the caller now instead of
+        // letting the request wait for the hook timeout. The error text stays
+        // in the execution history; this endpoint is public.
+        Ok(ExecutionOutcome::Failed(_)) | Err(_) => {
+            respond_to_hook(
+                &state,
+                trace_id,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                serde_json::json!({
+                    "error": "Flow execution failed",
+                    "traceId": trace_id,
+                }),
+            )
+            .await;
+            return;
+        }
+        Ok(_) => return,
     };
     let job_id = Uuid::now_v7();
     let response = async {
@@ -2960,6 +2977,16 @@ async fn run_hook_durable(state: Arc<AppState>, execution: HookDurableExecution)
             serde_json::json!({"error": "Could not persist flow continuation"}),
         ),
     };
+    respond_to_hook(&state, trace_id, status, body).await;
+}
+
+/// Answers the waiting hook caller of `trace_id`, if no node has answered yet.
+async fn respond_to_hook(
+    state: &AppState,
+    trace_id: Uuid,
+    status: StatusCode,
+    body: serde_json::Value,
+) {
     if let Some(sender) = state.webhook_responders.write().await.remove(&trace_id) {
         let _ = sender.send(q8run_core::nodes::http_out::WebhookResponse {
             status: status.as_u16(),
