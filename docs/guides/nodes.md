@@ -40,7 +40,7 @@ Credentials are never typed into a flow. A config value of the form `vault:<key>
 | `cron-trigger` | Starts the flow on a cron schedule | `cron` (5 or 6 fields, default `0 * * * *`), `timezone` (default `UTC`), `payload` | `output`: `{trigger: "cron", cron, timezone, …}` |
 | `timer` | Starts the flow on an interval | `interval` (default 5000), `unit` (`ms`, `s`, `m`) | `tick`: `{tick, timestamp, interval_ms}` |
 | `http-in` | Generic HTTP entry that restructures the request | `method`, `path` | `{req: {method, path, headers, query, body}}` |
-| `webhook` | Event webhook with HMAC-SHA256 signature check and event filtering | `path`, `method`, `secret`, `signatureHeader`, `eventHeader`, `events` | event payload |
+| `webhook` | Event webhook with HMAC-SHA256 signature check and event filtering; works as an entry node (the signature is checked over the bytes received) or behind HTTP In | `path`, `method`, `secret`, `signatureHeader`, `eventHeader`, `events` | event payload |
 
 Cron and timer starts persist schedules; stopping the flow retires them. Schedule occurrences are de-duplicated, and an expired worker lease becomes `indeterminate` instead of being retried. See [status](../status.md).
 
@@ -56,7 +56,7 @@ Cron and timer starts persist schedules; stopping the flow retires them. Schedul
 | `loop` | Emit one message per array element | array field | one message per item (`item`, `index`, `total`) |
 | `batch` | Split an array into chunks | `size`, `field` | one message per chunk |
 | `aggregator` | `count`, `sum`, `avg`, `min`, `max`, `group_by` over an array | `operation`, `field`, `groupBy` | result |
-| `delay` | Pause a message | `delayMs` | passes through |
+| `delay` | Pause a message | `delayMs`, or `delay` with `unit` (`ms`, `s`, `m`) as the editor writes it; `delayMs` wins when both are set | passes through |
 | `function` | Template, static value or pass-through | `template`, `outputValue` | transformed payload |
 | `mapper` | Pick and rename fields | `mappings[] {from, to}`, `passThrough` | mapped payload |
 | `json` | JSON `parse`, `stringify`, `extract` | `action`, `path` | result |
