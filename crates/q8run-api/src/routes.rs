@@ -39,6 +39,7 @@ pub fn api_routes() -> Router<Arc<AppState>> {
             "/flows/{id}",
             get(get_flow).put(update_flow).delete(delete_flow),
         )
+        .route("/audit-events", get(crate::audit::list_audit_events))
         .route("/flows/{id}/start", post(start_flow))
         .route("/flows/{id}/stop", post(stop_flow))
         .route("/flows/{id}/node-map", get(get_node_map))
@@ -331,6 +332,14 @@ async fn create_flow(
         .save_flow_in_workspace(ctx.workspace_id, &flow, Some(ctx.user_id))
         .await
         .map_err(ApiError::from)?;
+    crate::audit::record(
+        &state,
+        &ctx,
+        "flow.create",
+        crate::audit::Target::new("flow", flow.id).named(&flow.name),
+        serde_json::json!({}),
+    )
+    .await;
 
     Ok(Json(serde_json::json!({
         "id": flow.id.to_string(),
@@ -791,12 +800,24 @@ async fn delete_flow(
     Path((_, id)): Path<(String, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     ctx.require_developer()?;
+    // The name is kept in the event: the flow is gone afterwards.
+    let name = state
+        .storage
+        .get_flow_in_workspace(ctx.workspace_id, id)
+        .await
+        .ok()
+        .map(|flow| flow.name);
     state
         .storage
         .delete_flow_in_workspace(ctx.workspace_id, id)
         .await
         .map_err(ApiError::from)?;
     state.hook_limits.release(id);
+    let mut target = crate::audit::Target::new("flow", id);
+    if let Some(name) = name {
+        target = target.named(name);
+    }
+    crate::audit::record(&state, &ctx, "flow.delete", target, serde_json::json!({})).await;
 
     Ok(Json(serde_json::json!({
         "deleted": id.to_string(),
@@ -874,6 +895,18 @@ async fn start_flow(
             "deployed"
         };
         info!(flow_id = %id, routes = hook_routes.len(), schedules = schedules.len(), "Flow deployment updated");
+        crate::audit::record(
+            &state,
+            &ctx,
+            "flow.deploy",
+            crate::audit::Target::new("flow", id).named(&stored_flow.name),
+            serde_json::json!({
+                "routes": hook_routes.len(),
+                "schedules": schedules.len(),
+                "revision_id": deployment_revision_id.to_string(),
+            }),
+        )
+        .await;
         Ok(Json(serde_json::json!({
             "flow_id": id.to_string(),
             "status": status,
@@ -883,6 +916,7 @@ async fn start_flow(
         })))
     } else {
         let job_id = Uuid::now_v7();
+        let flow_name = stored_flow.name.clone();
         state
             .storage
             .enqueue_flow_job(NewFlowJob {
@@ -897,6 +931,14 @@ async fn start_flow(
             .await
             .map_err(ApiError::from)?;
         state.hook_limits.release(id);
+        crate::audit::record(
+            &state,
+            &ctx,
+            "flow.run",
+            crate::audit::Target::new("flow", id).named(flow_name),
+            serde_json::json!({ "job_id": job_id.to_string() }),
+        )
+        .await;
         Ok(Json(serde_json::json!({
             "flow_id": id.to_string(),
             "trace_id": job_id.to_string(),
@@ -1958,6 +2000,15 @@ async fn store_credential(
         .store_in_workspace(ctx.workspace_id, key, value, Some(ctx.user_id))
         .await
         .map_err(|e| ApiError::internal(format!("Vault error: {}", e)))?;
+    // The key name only; the value never leaves the vault.
+    crate::audit::record(
+        &state,
+        &ctx,
+        "vault.store",
+        crate::audit::Target::new("vault", key),
+        serde_json::json!({}),
+    )
+    .await;
 
     Ok(Json(serde_json::json!({ "status": "stored", "key": key })))
 }
@@ -1997,6 +2048,14 @@ async fn delete_credential(
         .delete_in_workspace(ctx.workspace_id, &key)
         .await
         .map_err(|e| ApiError::internal(format!("Vault error: {}", e)))?;
+    crate::audit::record(
+        &state,
+        &ctx,
+        "vault.delete",
+        crate::audit::Target::new("vault", &key),
+        serde_json::json!({}),
+    )
+    .await;
     Ok(Json(serde_json::json!({ "status": "deleted", "key": key })))
 }
 
@@ -2070,7 +2129,7 @@ async fn stop_flow(
     Path((_, id)): Path<(String, Uuid)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     ctx.require_developer()?;
-    state
+    let stopped_flow = state
         .storage
         .get_flow_in_workspace(ctx.workspace_id, id)
         .await
@@ -2096,6 +2155,14 @@ async fn stop_flow(
     abort_remote_flyte_runs(&state, ctx.workspace_id, id).await;
 
     state.hook_limits.release(id);
+    crate::audit::record(
+        &state,
+        &ctx,
+        "flow.stop",
+        crate::audit::Target::new("flow", id).named(&stopped_flow.name),
+        serde_json::json!({}),
+    )
+    .await;
     Ok(Json(serde_json::json!({
         "flow_id": id.to_string(),
         "status": "stopped",
@@ -3151,6 +3218,14 @@ async fn import_flow(
         .map_err(ApiError::from)?;
 
     info!(flow_id = %flow.id, name = %flow.name, nodes = node_count, edges = edge_count, "Flow imported");
+    crate::audit::record(
+        &state,
+        &ctx,
+        "flow.create",
+        crate::audit::Target::new("flow", flow.id).named(&flow.name),
+        serde_json::json!({ "source": "import", "nodes": node_count }),
+    )
+    .await;
 
     Ok(Json(serde_json::json!({
         "id": flow.id.to_string(),

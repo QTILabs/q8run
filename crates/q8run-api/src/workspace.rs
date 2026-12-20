@@ -222,6 +222,14 @@ async fn add_member(
         .workspaces
         .add_workspace_member(workspace_id, user.id, payload.role)
         .await?;
+    crate::audit::record(
+        &state,
+        &ctx,
+        "member.add",
+        crate::audit::Target::new("member", user.id).named(&user.username),
+        serde_json::json!({ "role": payload.role }),
+    )
+    .await;
     Ok(Json(serde_json::json!({
         "workspace_id": workspace_id,
         "user_id": user.id,
@@ -246,10 +254,21 @@ async fn remove_member(
     {
         return Err(ApiError::forbidden("Only an owner can remove an owner"));
     }
+    let removed_name = state
+        .user_storage
+        .get_user_by_id(user_id)
+        .await
+        .ok()
+        .map(|user| user.username);
     state
         .workspaces
         .remove_workspace_member(workspace_id, user_id)
         .await?;
+    let mut target = crate::audit::Target::new("member", user_id);
+    if let Some(name) = removed_name {
+        target = target.named(name);
+    }
+    crate::audit::record(&state, &ctx, "member.remove", target, serde_json::json!({})).await;
     Ok(Json(serde_json::json!({ "removed": user_id })))
 }
 
@@ -306,6 +325,14 @@ async fn create_group_mapping(
         .workspaces
         .reconcile_workspace_group_memberships(workspace_id)
         .await?;
+    crate::audit::record(
+        &state,
+        &ctx,
+        "group_mapping.create",
+        crate::audit::Target::new("group_mapping", mapping.id).named(&mapping.oidc_group),
+        serde_json::json!({ "role": mapping.role }),
+    )
+    .await;
     Ok((
         axum::http::StatusCode::CREATED,
         Json(serde_json::json!({
@@ -333,6 +360,14 @@ async fn delete_group_mapping(
         .workspaces
         .reconcile_workspace_group_memberships(workspace_id)
         .await?;
+    crate::audit::record(
+        &state,
+        &ctx,
+        "group_mapping.delete",
+        crate::audit::Target::new("group_mapping", mapping_id),
+        serde_json::json!({}),
+    )
+    .await;
     Ok(Json(serde_json::json!({ "removed": mapping_id })))
 }
 
@@ -468,6 +503,20 @@ async fn create_invite(
             expires_at: chrono::Utc::now() + chrono::Duration::hours(hours),
         })
         .await?;
+    // Role and limits only: never the token or the invited address.
+    crate::audit::record(
+        &state,
+        &ctx,
+        "invite.create",
+        crate::audit::Target::new("invite", invite.id),
+        serde_json::json!({
+            "role": invite.role,
+            "max_uses": invite.max_uses,
+            "expires_at": invite.expires_at,
+            "for_one_email": invite.invited_email.is_some(),
+        }),
+    )
+    .await;
     let base = std::env::var("Q8_PUBLIC_BASE_URL").unwrap_or_default();
     let url = format!("{}/invite/{token}", base.trim_end_matches('/'));
     let mut body = invite_json(&invite);
@@ -508,6 +557,14 @@ async fn revoke_invite(
     {
         return Err(ApiError::not_found("Invite not found"));
     }
+    crate::audit::record(
+        &state,
+        &ctx,
+        "invite.revoke",
+        crate::audit::Target::new("invite", invite_id),
+        serde_json::json!({}),
+    )
+    .await;
     Ok(Json(serde_json::json!({ "revoked": invite_id })))
 }
 
@@ -549,6 +606,15 @@ async fn accept_invite(
     {
         InviteAcceptOutcome::Accepted { workspace_id, role } => {
             let workspace_slug = state.workspaces.workspace_slug(workspace_id).await?;
+            crate::audit::record_for(
+                &state,
+                workspace_id,
+                Some(user.id),
+                "invite.accept",
+                crate::audit::Target::new("member", user.id).named(&user.username),
+                serde_json::json!({ "role": role }),
+            )
+            .await;
             Ok(Json(serde_json::json!({
                 "workspace_id": workspace_id,
                 "workspace_slug": workspace_slug,
