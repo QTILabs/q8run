@@ -2067,6 +2067,18 @@ fn trigger_node_config(flow: &Flow, node_id: &str) -> Option<serde_json::Value> 
         .map(|n| n["data"]["config"].clone())
 }
 
+/// Returns the `data.type` of canvas node `node_id` in `flow`, if present.
+fn trigger_node_type(flow: &Flow, node_id: &str) -> Option<String> {
+    flow.metadata
+        .positions
+        .get("canvas_nodes")?
+        .as_array()?
+        .iter()
+        .find(|n| n["id"].as_str() == Some(node_id))
+        .and_then(|n| n["data"]["type"].as_str())
+        .map(str::to_owned)
+}
+
 fn has_resonate_resolve_downstream(flow: &Flow, trigger_id: &str) -> bool {
     let Some(nodes) = flow
         .metadata
@@ -2681,13 +2693,18 @@ async fn hook_handler(
             })
             .collect();
         let query_json = serde_json::to_value(&query_params).unwrap_or(serde_json::json!({}));
-        let trigger_payload = serde_json::json!({
+        let mut trigger_payload = serde_json::json!({
             "method": method_str,
             "path": sub_path,
             "headers": headers_json,
             "query": query_json,
             "body": body_json,
         });
+        // A `webhook` node checks its own HMAC and needs the bytes as received;
+        // the parsed body above loses key order and spacing.
+        if trigger_node_type(&snapshot, &hook.node_id).as_deref() == Some("webhook") {
+            trigger_payload["raw_body"] = serde_json::Value::String(body.clone());
+        }
         let trigger_msg = FlowMessage::new(trigger_id, "trigger", trigger_payload, trace_id);
         let (tx, rx) = tokio::sync::oneshot::channel();
         state.webhook_responders.write().await.insert(trace_id, tx);

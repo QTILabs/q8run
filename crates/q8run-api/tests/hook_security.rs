@@ -562,4 +562,110 @@ async fn hook_and_flow_ownership_security() {
         1,
         "the bridged connection carried one message: {logs}"
     );
+
+    // ── The palette's Webhook node as an entry node sees the request.
+    webhook_entry_node_verifies_signatures_of_the_received_bytes(&app, &alice).await;
+}
+
+/// POSTs `raw` to a hook exactly as given, optionally with a signature header.
+async fn hook_signed(
+    app: &Router,
+    id: &str,
+    path: &str,
+    raw: &str,
+    signature: Option<&str>,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method("POST")
+        .uri(format!("/hook/u-alice/{id}{path}"))
+        .header("content-type", "application/json");
+    if let Some(sig) = signature {
+        req = req.header("x-hub-signature-256", sig);
+    }
+    let res = app
+        .clone()
+        .oneshot(req.body(Body::from(raw.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = res.status();
+    let bytes = to_bytes(res.into_body(), 1 << 20).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+/// `sha256=<hex>` HMAC of `body`, from the `hmac` crate (independent of the node's own implementation).
+fn hmac_header(secret: &str, body: &str) -> String {
+    use hmac::{Hmac, Mac};
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(body.as_bytes());
+    let hex: String = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("sha256={hex}")
+}
+
+/// The palette's Webhook node as the entry node: it must see the request, so
+/// a genuine signature over the received bytes passes and anything else is
+/// rejected (it used to read `payload.req`, which only exists behind HTTP In).
+///
+/// Runs inside `hook_and_flow_ownership_security`: that app has a 1 s hook
+/// timeout, and a second test app in parallel starves it of CPU in debug builds.
+async fn webhook_entry_node_verifies_signatures_of_the_received_bytes(app: &Router, alice: &str) {
+    let flow = create_flow(
+        app,
+        alice,
+        vec![
+            json!({"id": "w", "data": {"type": "webhook", "label": "w",
+                "config": {"method": "POST", "path": "/pay", "secret": "whsec_test"}}}),
+            http_out("out", 201),
+        ],
+        vec![json!({"source": "w", "target": "out", "sourceHandle": "payload"})],
+    )
+    .await;
+    let (status, body) = deploy(app, alice, &flow).await;
+    assert_eq!(status, StatusCode::OK, "deploy: {body}");
+
+    // Spacing and key order a re-serialised body would not reproduce. The
+    // flow answers 201 whichever port fired, so the body tells them apart.
+    let raw = r#"{ "type": "ping",  "id": 7 }"#;
+    let (status, body) = hook_signed(
+        app,
+        &flow,
+        "/pay",
+        raw,
+        Some(&hmac_header("whsec_test", raw)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["verified"], true, "a genuine signature passes: {body}");
+    assert_eq!(body["event"], "ping");
+    assert_eq!(body["body"]["id"], 7);
+
+    let tampered = hmac_header("whsec_test", r#"{"type":"x"}"#);
+    let wrong_secret = hmac_header("other-secret", raw);
+    for (label, signature, error) in [
+        ("no signature", None, "Missing webhook signature"),
+        (
+            "another secret",
+            Some(wrong_secret.as_str()),
+            "Invalid webhook signature",
+        ),
+        (
+            "a different body",
+            Some(tampered.as_str()),
+            "Invalid webhook signature",
+        ),
+    ] {
+        let (_, body) = hook_signed(app, &flow, "/pay", raw, signature).await;
+        assert_eq!(body["error"], error, "{label}: {body}");
+        assert!(
+            body.get("verified").is_none(),
+            "{label} must not pass: {body}"
+        );
+    }
 }
