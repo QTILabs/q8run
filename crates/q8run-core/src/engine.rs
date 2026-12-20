@@ -404,6 +404,63 @@ fn truncate_payload(value: &serde_json::Value) -> serde_json::Value {
     truncate_redacted(&redacted)
 }
 
+/// The preview of a node's output (not of every message): secrets redacted,
+/// then shortened while keeping the structure, so the editor can offer paths
+/// such as `body.name` of a real hook payload. Strings keep 100 characters,
+/// objects 30 keys, arrays 3 items, nesting 6 levels; a result still over 2 KiB
+/// falls back to the flat [`truncate_payload`] preview.
+fn node_output_preview(value: &serde_json::Value) -> serde_json::Value {
+    const MAX_BYTES: usize = 2048;
+    let shaped = shape_preview(&redact_preview(value), 0);
+    if shaped.to_string().len() <= MAX_BYTES {
+        shaped
+    } else {
+        truncate_payload(value)
+    }
+}
+
+fn shape_preview(value: &serde_json::Value, depth: usize) -> serde_json::Value {
+    use serde_json::Value;
+    const MAX_DEPTH: usize = 6;
+    const MAX_KEYS: usize = 30;
+    const MAX_ITEMS: usize = 3;
+    const MAX_STRING: usize = 100;
+    match value {
+        Value::String(s) if s.len() > MAX_STRING => {
+            Value::String(format!("{}...", truncate_utf8(s, MAX_STRING)))
+        }
+        Value::Object(map) => {
+            if depth >= MAX_DEPTH {
+                return Value::String("{...}".to_string());
+            }
+            let mut out = serde_json::Map::new();
+            for (k, v) in map.iter().take(MAX_KEYS) {
+                out.insert(k.clone(), shape_preview(v, depth + 1));
+            }
+            if map.len() > MAX_KEYS {
+                out.insert(
+                    "_truncated".to_string(),
+                    Value::String(format!("...and {} more keys", map.len() - MAX_KEYS)),
+                );
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => {
+            if depth >= MAX_DEPTH {
+                return Value::String("[...]".to_string());
+            }
+            Value::Array(
+                items
+                    .iter()
+                    .take(MAX_ITEMS)
+                    .map(|v| shape_preview(v, depth + 1))
+                    .collect(),
+            )
+        }
+        other => other.clone(),
+    }
+}
+
 /// Truncate a JSON payload for UI preview (max ~500 chars).
 /// Deeply nested objects get replaced with a summary.
 fn truncate_redacted(value: &serde_json::Value) -> serde_json::Value {
@@ -940,61 +997,130 @@ impl FlowEngine {
                 let registry = self.node_registry.clone();
                 let trigger_clone = trigger_msg.cloned();
 
-                let handle =
-                    tokio::spawn(async move {
-                        // A node that fails reports it with its own id before the flow
-                        // fails, so the editor and run log can mark that node.
-                        let outcome: Result<Vec<SuspendedNodeInvocation>, Q8Error> = async {
-                    let start = std::time::Instant::now();
+                let handle = tokio::spawn(async move {
+                    // A node that fails reports it with its own id before the flow
+                    // fails, so the editor and run log can mark that node.
+                    let outcome: Result<Vec<SuspendedNodeInvocation>, Q8Error> = async {
+                        let start = std::time::Instant::now();
 
-                    // First output payload, captured for the UI preview.
-                    let mut output_preview = None;
-                    let mut suspended = Vec::new();
+                        // First output payload, captured for the UI preview.
+                        let mut output_preview = None;
+                        let mut suspended = Vec::new();
 
-                    if let Some(ref mut receiver) = rx {
-                        // FUNC-007: process EVERY message this node received, not
-                        // just the first. Because nodes run in topological steps,
-                        // all upstream senders are already dropped by the time this
-                        // node runs, so the channel drains and closes without
-                        // blocking. A node with several incoming edges therefore
-                        // fires once per message instead of silently discarding all
-                        // but the first.
-                        let Some(first_msg) = receiver.recv().await else {
-                            // Channel closed with no message: inactive branch.
-                            debug!(node_id = %node_id, "Node skipped (no message received)");
-                            let _ = event_tx.send(EngineEvent::NodeSkipped { flow_id, node_id });
-                            return Ok(Vec::new());
-                        };
+                        if let Some(ref mut receiver) = rx {
+                            // FUNC-007: process EVERY message this node received, not
+                            // just the first. Because nodes run in topological steps,
+                            // all upstream senders are already dropped by the time this
+                            // node runs, so the channel drains and closes without
+                            // blocking. A node with several incoming edges therefore
+                            // fires once per message instead of silently discarding all
+                            // but the first.
+                            let Some(first_msg) = receiver.recv().await else {
+                                // Channel closed with no message: inactive branch.
+                                debug!(node_id = %node_id, "Node skipped (no message received)");
+                                let _ =
+                                    event_tx.send(EngineEvent::NodeSkipped { flow_id, node_id });
+                                return Ok(Vec::new());
+                            };
 
-                        let _ = event_tx.send(EngineEvent::NodeStarted { flow_id, node_id });
+                            let _ = event_tx.send(EngineEvent::NodeStarted { flow_id, node_id });
 
-                        let reg = registry.read().await;
-                        let factory = reg.get(&node_type_str).ok_or_else(|| {
-                            Q8Error::Internal(format!(
-                                "No executor registered for type '{}'",
-                                node_type_str
-                            ))
-                        })?;
-                        let mut executor = factory.create(node_config).await?;
-                        executor.validate().await?;
-                        executor.set_event_emitter(event_tx.clone());
+                            let reg = registry.read().await;
+                            let factory = reg.get(&node_type_str).ok_or_else(|| {
+                                Q8Error::Internal(format!(
+                                    "No executor registered for type '{}'",
+                                    node_type_str
+                                ))
+                            })?;
+                            let mut executor = factory.create(node_config).await?;
+                            executor.validate().await?;
+                            executor.set_event_emitter(event_tx.clone());
 
-                        let mut next = Some(first_msg);
-                        while let Some(msg) = next {
+                            let mut next = Some(first_msg);
+                            while let Some(msg) = next {
+                                let result = if supports_suspension {
+                                    executor.process_with_control(msg).await?
+                                } else {
+                                    NodeProcessResult::Continue(
+                                        process_or_error_port(
+                                            &*executor,
+                                            msg,
+                                            node_id,
+                                            has_error_edge,
+                                        )
+                                        .await?,
+                                    )
+                                };
+                                match result {
+                                    NodeProcessResult::Continue(outputs) => {
+                                        if output_preview.is_none() {
+                                            output_preview = outputs
+                                                .first()
+                                                .map(|m| node_output_preview(&m.payload));
+                                        }
+                                        dispatch_outputs(
+                                            &outputs,
+                                            &out_channels,
+                                            &event_tx,
+                                            flow_id,
+                                            node_id,
+                                        )
+                                        .await;
+                                    }
+                                    NodeProcessResult::Suspend { token, input } => {
+                                        suspended.push(SuspendedNodeInvocation {
+                                            node_id,
+                                            input,
+                                            token,
+                                        });
+                                    }
+                                }
+                                next = receiver.recv().await;
+                            }
+                        } else {
+                            // Root node: always processes a single trigger message.
+                            let _ = event_tx.send(EngineEvent::NodeStarted { flow_id, node_id });
+
+                            let reg = registry.read().await;
+                            let factory = reg.get(&node_type_str).ok_or_else(|| {
+                                Q8Error::Internal(format!(
+                                    "No executor registered for type '{}'",
+                                    node_type_str
+                                ))
+                            })?;
+                            let mut executor = factory.create(node_config).await?;
+                            executor.validate().await?;
+                            executor.set_event_emitter(event_tx.clone());
+
+                            let root_msg = if let Some(ref tmsg) = trigger_clone {
+                                let mut m = tmsg.clone();
+                                m.source_node = node_id;
+                                m
+                            } else {
+                                FlowMessage::new(
+                                    node_id,
+                                    "trigger",
+                                    serde_json::json!({"triggered": true}),
+                                    trace_id,
+                                )
+                            };
                             let result = if supports_suspension {
-                                executor.process_with_control(msg).await?
+                                executor.process_with_control(root_msg).await?
                             } else {
                                 NodeProcessResult::Continue(
-                                    process_or_error_port(&*executor, msg, node_id, has_error_edge)
-                                        .await?,
+                                    process_or_error_port(
+                                        &*executor,
+                                        root_msg,
+                                        node_id,
+                                        has_error_edge,
+                                    )
+                                    .await?,
                                 )
                             };
                             match result {
                                 NodeProcessResult::Continue(outputs) => {
-                                    if output_preview.is_none() {
-                                        output_preview =
-                                            outputs.first().map(|m| truncate_payload(&m.payload));
-                                    }
+                                    output_preview =
+                                        outputs.first().map(|m| node_output_preview(&m.payload));
                                     dispatch_outputs(
                                         &outputs,
                                         &out_channels,
@@ -1012,90 +1138,32 @@ impl FlowEngine {
                                     });
                                 }
                             }
-                            next = receiver.recv().await;
                         }
-                    } else {
-                        // Root node: always processes a single trigger message.
-                        let _ = event_tx.send(EngineEvent::NodeStarted { flow_id, node_id });
 
-                        let reg = registry.read().await;
-                        let factory = reg.get(&node_type_str).ok_or_else(|| {
-                            Q8Error::Internal(format!(
-                                "No executor registered for type '{}'",
-                                node_type_str
-                            ))
-                        })?;
-                        let mut executor = factory.create(node_config).await?;
-                        executor.validate().await?;
-                        executor.set_event_emitter(event_tx.clone());
-
-                        let root_msg = if let Some(ref tmsg) = trigger_clone {
-                            let mut m = tmsg.clone();
-                            m.source_node = node_id;
-                            m
-                        } else {
-                            FlowMessage::new(
-                                node_id,
-                                "trigger",
-                                serde_json::json!({"triggered": true}),
-                                trace_id,
-                            )
-                        };
-                        let result = if supports_suspension {
-                            executor.process_with_control(root_msg).await?
-                        } else {
-                            NodeProcessResult::Continue(
-                                process_or_error_port(&*executor, root_msg, node_id, has_error_edge)
-                                    .await?,
-                            )
-                        };
-                        match result {
-                            NodeProcessResult::Continue(outputs) => {
-                                output_preview =
-                                    outputs.first().map(|m| truncate_payload(&m.payload));
-                                dispatch_outputs(
-                                    &outputs,
-                                    &out_channels,
-                                    &event_tx,
-                                    flow_id,
-                                    node_id,
-                                )
-                                .await;
-                            }
-                            NodeProcessResult::Suspend { token, input } => {
-                                suspended.push(SuspendedNodeInvocation {
-                                    node_id,
-                                    input,
-                                    token,
-                                });
-                            }
-                        }
-                    }
-
-                    if suspended.is_empty() {
-                        let _ = event_tx.send(EngineEvent::NodeCompleted {
-                            flow_id,
-                            node_id,
-                            duration_us: start.elapsed().as_micros() as u64,
-                            output_preview,
-                        });
-                    } else {
-                        let _ =
-                            event_tx.send(EngineEvent::NodeWaitingExternal { flow_id, node_id });
-                    }
-
-                    Ok::<Vec<SuspendedNodeInvocation>, Q8Error>(suspended)
-                    }
-                    .await;
-                        if let Err(error) = &outcome {
-                            let _ = event_tx.send(EngineEvent::NodeError {
+                        if suspended.is_empty() {
+                            let _ = event_tx.send(EngineEvent::NodeCompleted {
                                 flow_id,
                                 node_id,
-                                error: error.to_string(),
+                                duration_us: start.elapsed().as_micros() as u64,
+                                output_preview,
                             });
+                        } else {
+                            let _ = event_tx
+                                .send(EngineEvent::NodeWaitingExternal { flow_id, node_id });
                         }
-                        outcome
-                    });
+
+                        Ok::<Vec<SuspendedNodeInvocation>, Q8Error>(suspended)
+                    }
+                    .await;
+                    if let Err(error) = &outcome {
+                        let _ = event_tx.send(EngineEvent::NodeError {
+                            flow_id,
+                            node_id,
+                            error: error.to_string(),
+                        });
+                    }
+                    outcome
+                });
 
                 handles.push(handle);
             }
@@ -1676,6 +1744,43 @@ mod tests {
     /// A-07: previews are cut by byte index; a multibyte character straddling
     /// the cut must not panic. Covers both thresholds (non-object at 497,
     /// object values at 97).
+    #[test]
+    fn node_output_preview_keeps_nested_keys() {
+        let payload = serde_json::json!({
+            "method": "POST",
+            "headers": {"accept": "*/*", "x-api-key": "hunter2", "user-agent": "u".repeat(150)},
+            "query": {},
+            "body": {"name": "Ada", "bio": "b".repeat(300), "tags": [1, 2, 3, 4, 5]},
+        });
+        assert!(payload.to_string().len() > 500);
+        // The flat preview loses the structure (this is why the new one exists).
+        assert!(truncate_payload(&payload)["body"].is_string());
+        let preview = node_output_preview(&payload);
+        assert_eq!(preview["body"]["name"], "Ada");
+        assert_eq!(preview["headers"]["accept"], "*/*");
+        assert_eq!(preview["headers"]["x-api-key"], "[REDACTED]");
+        assert_eq!(preview["body"]["tags"].as_array().unwrap().len(), 3);
+        assert!(preview["body"]["bio"].as_str().unwrap().ends_with("..."));
+    }
+
+    #[test]
+    fn node_output_preview_is_bounded() {
+        let wide: serde_json::Map<String, serde_json::Value> = (0..500)
+            .map(|i| (format!("key{i}"), serde_json::json!({"v": "x".repeat(200)})))
+            .collect();
+        let preview = node_output_preview(&serde_json::Value::Object(wide));
+        assert!(
+            preview.to_string().len() <= 2048,
+            "{}",
+            preview.to_string().len()
+        );
+        let mut deep = serde_json::json!("leaf");
+        for _ in 0..50 {
+            deep = serde_json::json!({"n": deep});
+        }
+        assert!(node_output_preview(&deep).to_string().len() <= 2048);
+    }
+
     #[test]
     fn truncate_payload_handles_multibyte_at_both_thresholds() {
         // Non-object: `"` + 495 ASCII puts the 2-byte 'é' across byte 497.
