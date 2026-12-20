@@ -1,7 +1,12 @@
 {
   "$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
   "files": {
-    "ignore": ["dist/**", "node_modules/**", "src/components/ui/**"]
+    "ignore": [
+      "dist/**",
+      "node_modules/**",
+      "test-results/**",
+      "src/components/ui/**"
+    ]
   },
   "organizeImports": { "enabled": true },
   "linter": {

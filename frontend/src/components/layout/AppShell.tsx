@@ -107,9 +107,12 @@ export function PageShell(props: { children: JSX.Element }) {
           </Button>
           <ThemeToggle />
         </header>
-        <main class="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">
+        <div
+          data-slot="page-container"
+          class="mx-auto w-full max-w-360 px-4 py-6 lg:px-6"
+        >
           {props.children}
-        </main>
+        </div>
         <GlobalSearch open={searchOpen()} onOpenChange={setSearchOpen} />
       </SidebarInset>
     </SidebarProvider>

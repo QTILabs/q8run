@@ -20,7 +20,8 @@
     "preview": "vite preview",
     "check": "biome check . && bun run scripts/check-style.ts",
     "check:fix": "biome check --fix .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:layout": "playwright test"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -56,6 +57,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
+    "@playwright/test": "^1.66.1",
     "@solidjs/vite-plugin": "^3.0.1",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/user-event": "14",

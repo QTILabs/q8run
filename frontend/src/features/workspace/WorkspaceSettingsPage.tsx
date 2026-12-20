@@ -6,6 +6,7 @@ import { Errored, For, Loading, Show, createSignal } from "solid-js";
 import { workspacesApi } from "~/api/workspaces";
 import { ConfirmDialog } from "~/components/common/ConfirmDialog";
 import { FormField } from "~/components/common/FormField";
+import { FORM_GRID, FormAction } from "~/components/common/FormGrid";
 import { OptionSelect } from "~/components/common/OptionSelect";
 import { RoleBadge } from "~/components/common/RoleBadge";
 import { PageLoading } from "~/components/common/Spinner";
@@ -136,14 +137,14 @@ export function WorkspaceSettingsPage() {
               <TabsContent value="groups" class="pt-4">
                 <section>
                   <h2 class="text-base font-medium">SSO group mappings</h2>
-                  <p class="mb-4 mt-1 text-sm text-muted-foreground">
+                  <p class="mb-4 mt-1 max-w-prose text-sm text-muted-foreground">
                     Members of an identity-provider group receive the mapped
                     role. Owners are always added manually. Changes apply at the
                     member's next sign-in and when a mapping changes.
                   </p>
                   <Form
                     of={form}
-                    class="mb-6 flex flex-wrap items-start gap-3"
+                    class={`${FORM_GRID} mb-6`}
                     onSubmit={(output) => add.mutate(output)}
                   >
                     <Field of={form} path={["group"]}>
@@ -151,7 +152,7 @@ export function WorkspaceSettingsPage() {
                         <FormField
                           label="Identity provider group"
                           htmlFor="group-name"
-                          class="w-64"
+                          class="sm:col-span-6"
                           error={field.errors?.[0]}
                         >
                           <Input
@@ -167,7 +168,7 @@ export function WorkspaceSettingsPage() {
                         <FormField
                           label="Role"
                           htmlFor="group-role"
-                          class="w-64"
+                          class="sm:col-span-3"
                         >
                           <OptionSelect
                             id="group-role"
@@ -180,9 +181,11 @@ export function WorkspaceSettingsPage() {
                         </FormField>
                       )}
                     </Field>
-                    <Button type="submit" class="mt-5" disabled={add.isPending}>
-                      <Plus /> Add mapping
-                    </Button>
+                    <FormAction class="sm:col-span-3">
+                      <Button type="submit" disabled={add.isPending}>
+                        <Plus /> Add mapping
+                      </Button>
+                    </FormAction>
                   </Form>
                   <Errored
                     fallback={

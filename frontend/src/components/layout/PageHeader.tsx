@@ -12,7 +12,9 @@ export function PageHeader(props: {
       <div class="min-w-0">
         <h1 class="text-lg font-semibold">{props.title}</h1>
         <Show when={props.description}>
-          <p class="mt-1 text-sm text-muted-foreground">{props.description}</p>
+          <p class="mt-1 max-w-prose text-sm text-muted-foreground">
+            {props.description}
+          </p>
         </Show>
       </div>
       <Show when={props.actions}>

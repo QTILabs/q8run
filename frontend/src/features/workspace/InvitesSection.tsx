@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/solid-query";
 import { Errored, For, Loading, Show, createSignal } from "solid-js";
 import { workspacesApi } from "~/api/workspaces";
 import { FormField } from "~/components/common/FormField";
+import { FORM_GRID, FormAction } from "~/components/common/FormGrid";
 import { OptionSelect } from "~/components/common/OptionSelect";
 import { RoleBadge } from "~/components/common/RoleBadge";
 import { PageLoading } from "~/components/common/Spinner";
@@ -93,19 +94,19 @@ export function InvitesSection(props: { slug: string }) {
   return (
     <section class="mb-10">
       <h2 class="text-base font-medium">Invite links</h2>
-      <p class="mb-4 mt-1 text-sm text-muted-foreground">
+      <p class="mb-4 mt-1 max-w-prose text-sm text-muted-foreground">
         Anyone with a link can join with the chosen role after signing in. Pin
         an email to restrict who can accept; leave max uses empty for an
         unlimited link (not allowed with an email).
       </p>
       <Form
         of={form}
-        class="mb-6 flex flex-wrap items-start gap-3"
+        class={`${FORM_GRID} mb-6`}
         onSubmit={(output) => create.mutate(output)}
       >
         <Field of={form} path={["role"]}>
           {(field) => (
-            <FormField label="Role" htmlFor="inv-role" class="w-56">
+            <FormField label="Role" htmlFor="inv-role" class="sm:col-span-4">
               <OptionSelect
                 id="inv-role"
                 value={field.input ?? "viewer"}
@@ -120,7 +121,7 @@ export function InvitesSection(props: { slug: string }) {
             <FormField
               label="Email (optional)"
               htmlFor="inv-email"
-              class="w-56"
+              class="sm:col-span-8"
               error={field.errors?.[0]}
             >
               <Input
@@ -137,7 +138,7 @@ export function InvitesSection(props: { slug: string }) {
             <FormField
               label="Expires in (hours)"
               htmlFor="inv-hours"
-              class="w-36"
+              class="sm:col-span-4"
               error={field.errors?.[0]}
             >
               <Input
@@ -156,7 +157,7 @@ export function InvitesSection(props: { slug: string }) {
             <FormField
               label="Max uses"
               htmlFor="inv-uses"
-              class="w-32"
+              class="sm:col-span-4"
               error={field.errors?.[0]}
             >
               <Input
@@ -168,9 +169,11 @@ export function InvitesSection(props: { slug: string }) {
             </FormField>
           )}
         </Field>
-        <Button type="submit" class="mt-5" disabled={create.isPending}>
-          <Plus /> Create link
-        </Button>
+        <FormAction class="sm:col-span-4">
+          <Button type="submit" disabled={create.isPending}>
+            <Plus /> Create link
+          </Button>
+        </FormAction>
       </Form>
 
       <Show when={created()}>

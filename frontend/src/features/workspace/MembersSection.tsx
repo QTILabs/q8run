@@ -6,6 +6,7 @@ import { Errored, For, Loading, createSignal } from "solid-js";
 import { workspacesApi } from "~/api/workspaces";
 import { ConfirmDialog } from "~/components/common/ConfirmDialog";
 import { FormField } from "~/components/common/FormField";
+import { FORM_GRID, FormAction } from "~/components/common/FormGrid";
 import { OptionSelect } from "~/components/common/OptionSelect";
 import { RoleBadge } from "~/components/common/RoleBadge";
 import { PageLoading } from "~/components/common/Spinner";
@@ -83,13 +84,13 @@ export function MembersSection(props: { slug: string; canManage: boolean }) {
   return (
     <section class="mb-10">
       <h2 class="text-base font-medium">Members</h2>
-      <p class="mb-4 mt-1 text-sm text-muted-foreground">
+      <p class="mb-4 mt-1 max-w-prose text-sm text-muted-foreground">
         People with access to this workspace.
       </p>
       {props.canManage ? (
         <Form
           of={form}
-          class="mb-6 flex flex-wrap items-start gap-3"
+          class={`${FORM_GRID} mb-6`}
           onSubmit={(output) => add.mutate(output)}
         >
           <Field of={form} path={["email"]}>
@@ -97,7 +98,7 @@ export function MembersSection(props: { slug: string; canManage: boolean }) {
               <FormField
                 label="Existing user email"
                 htmlFor="member-email"
-                class="w-64"
+                class="sm:col-span-6"
                 error={field.errors?.[0]}
               >
                 <Input
@@ -111,7 +112,11 @@ export function MembersSection(props: { slug: string; canManage: boolean }) {
           </Field>
           <Field of={form} path={["role"]}>
             {(field) => (
-              <FormField label="Role" htmlFor="member-role" class="w-64">
+              <FormField
+                label="Role"
+                htmlFor="member-role"
+                class="sm:col-span-3"
+              >
                 <OptionSelect
                   id="member-role"
                   value={field.input ?? "viewer"}
@@ -121,9 +126,11 @@ export function MembersSection(props: { slug: string; canManage: boolean }) {
               </FormField>
             )}
           </Field>
-          <Button type="submit" class="mt-5" disabled={add.isPending}>
-            <Plus /> Add
-          </Button>
+          <FormAction class="sm:col-span-3">
+            <Button type="submit" disabled={add.isPending}>
+              <Plus /> Add
+            </Button>
+          </FormAction>
         </Form>
       ) : null}
       <Errored
