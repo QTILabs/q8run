@@ -57,7 +57,9 @@ pub(crate) fn schedules_from_snapshot(
         .iter()
         .filter_map(|node| {
             let node_type = node["data"]["type"].as_str().unwrap_or("");
-            matches!(node_type, "cron-trigger" | "timer").then_some((node, node_type))
+            (matches!(node_type, "cron-trigger" | "timer")
+                && !crate::routes::is_disabled_canvas_node(node))
+            .then_some((node, node_type))
         })
         .map(|(node, node_type)| {
             let trigger_node_id =
@@ -907,6 +909,26 @@ mod tests {
         assert!(next_schedule_time("cron-trigger", &bad_timezone, Utc::now()).is_err());
         let bad_expression = serde_json::json!({"cron":"not cron", "timezone":"UTC"});
         assert!(next_schedule_time("cron-trigger", &bad_expression, Utc::now()).is_err());
+    }
+
+    #[test]
+    fn disabled_scheduled_triggers_create_no_schedule() {
+        let mut snapshot = q8run_core::flow::Flow::new("scheduled");
+        let node = |id: &str, disabled: bool| {
+            serde_json::json!({ "id": id, "data": {
+                "type": "cron-trigger", "disabled": disabled,
+                "config": { "cron": "0 * * * *", "timezone": "UTC" }
+            } })
+        };
+        snapshot.metadata.positions.insert(
+            "canvas_nodes".into(),
+            serde_json::json!([node("on", false), node("off", true)]),
+        );
+        let schedules =
+            schedules_from_snapshot(&snapshot, Uuid::now_v7(), Uuid::now_v7(), Utc::now())
+                .unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(schedules.len(), 1);
+        assert_eq!(schedules[0].trigger_node_id, "on");
     }
 
     #[test]

@@ -6,15 +6,16 @@ use uuid::Uuid;
 use q8run_core::flow::Flow;
 
 use crate::repository::{
-    personal_workspace_id, plan_group_memberships, EncryptedFlowCheckpoint, ExecutionRecord,
-    ExecutionRepository, FlowJobClaim, FlowJobState, FlowRepository, FlowSchedule,
-    FlowWithRevision, FlyteRunCreateOutcome, FlyteRunRecord, FlyteRunState, FlyteRunUpdate,
-    GroupMembershipChange, HookRoute, IntegrationIngressContext, IntegrationKeyState,
-    IntegrationReceiptOutcome, IntegrationRunClaim, IntegrationRunState, IntegrationRunStatus,
-    InviteAcceptOutcome, InvitePreview, MembershipSource, NewFlowContinuation, NewFlowJob,
-    NewFlyteRun, NewInvite, NewOpenApiSpec, OpenApiSpecSummary, ResonatePromiseBinding, UserRecord,
-    UserRepository, Workspace, WorkspaceGroupMapping, WorkspaceHookMatch, WorkspaceInvite,
-    WorkspaceMember, WorkspaceMembership, WorkspaceRepository, WorkspaceRole,
+    personal_workspace_id, plan_group_memberships, AuditEvent, AuditEventQuery,
+    EncryptedFlowCheckpoint, ExecutionRecord, ExecutionRepository, FlowJobClaim, FlowJobState,
+    FlowRepository, FlowSchedule, FlowWithRevision, FlyteRunCreateOutcome, FlyteRunRecord,
+    FlyteRunState, FlyteRunUpdate, GroupMembershipChange, HookRoute, IntegrationIngressContext,
+    IntegrationKeyState, IntegrationReceiptOutcome, IntegrationRunClaim, IntegrationRunState,
+    IntegrationRunStatus, InviteAcceptOutcome, InvitePreview, MembershipSource, NewAuditEvent,
+    NewFlowContinuation, NewFlowJob, NewFlyteRun, NewInvite, NewOpenApiSpec, OpenApiSpecSummary,
+    ResonatePromiseBinding, UserRecord, UserRepository, Workspace, WorkspaceGroupMapping,
+    WorkspaceHookMatch, WorkspaceInvite, WorkspaceMember, WorkspaceMembership, WorkspaceRepository,
+    WorkspaceRole,
 };
 use crate::{conflict_or_db, oidc_username, StorageError};
 
@@ -98,6 +99,17 @@ impl SqliteStorage {
             .map_err(|e| StorageError::Database(format!("Failed to connect: {}", e)))?;
 
         Ok(Self { pool })
+    }
+
+    /// Starts a write transaction with the write lock taken up front.
+    ///
+    /// A deferred transaction that reads and then writes fails at once with
+    /// SQLITE_BUSY ("database is locked") when another pool connection commits
+    /// in between, and the busy timeout does not retry that. `BEGIN IMMEDIATE`
+    /// waits for the lock instead. Use it for any transaction that may write;
+    /// never call back into `self.pool` while holding the transaction.
+    async fn begin_write(&self) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>, sqlx::Error> {
+        self.pool.begin_with("BEGIN IMMEDIATE").await
     }
 
     /// Builds storage from an existing pool (used for embedding and tests).
@@ -340,13 +352,26 @@ impl FlowRepository for SqliteStorage {
         parse_flows(rows)
     }
 
+    async fn list_deployed_flow_ids_in_workspace(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<std::collections::HashSet<Uuid>, StorageError> {
+        let rows: Vec<(String,)> = sqlx::query_as(
+            "SELECT flow_id FROM flow_deployments WHERE workspace_id = ?1 AND revision_id IS NOT NULL",
+        )
+        .bind(workspace_id.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(|(id,)| parse_uuid(id)).collect()
+    }
+
     async fn delete_flow_in_workspace(
         &self,
         workspace_id: Uuid,
         id: Uuid,
     ) -> Result<(), StorageError> {
         let id_str = id.to_string();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
 
         let bound: Option<(i64,)> = sqlx::query_as(
             "SELECT 1 FROM integration_bindings WHERE workspace_id = ?1 AND flow_id = ?2",
@@ -412,7 +437,7 @@ impl FlowRepository for SqliteStorage {
 
         // Snapshot and routes change together or not at all, so a hook can
         // never match a route whose snapshot is missing or stale.
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
 
         let owned: Option<(i64,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = ?1 AND workspace_id = ?2")
@@ -494,7 +519,7 @@ impl FlowRepository for SqliteStorage {
         let now = chrono::Utc::now().to_rfc3339();
         let snapshot_json = serde_json::to_string(snapshot)
             .map_err(|e| StorageError::Serialization(e.to_string()))?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let owned: Option<(i64,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = ?1 AND workspace_id = ?2")
                 .bind(&flow_id_str)
@@ -639,7 +664,7 @@ impl FlowRepository for SqliteStorage {
         flow_id: Uuid,
     ) -> Result<(), StorageError> {
         let flow_id_str = flow_id.to_string();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let owned: Option<(i64,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = ?1 AND workspace_id = ?2")
                 .bind(&flow_id_str)
@@ -697,7 +722,7 @@ impl FlowRepository for SqliteStorage {
         binding_id: Uuid,
         key_id: Uuid,
     ) -> Result<(), StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let account_workspace: Option<(String,)> = sqlx::query_as(
             "SELECT workspace_id FROM integration_accounts WHERE connector = ?1 AND external_account_id = ?2",
         )
@@ -764,7 +789,7 @@ impl FlowRepository for SqliteStorage {
         binding_id: Uuid,
         new_key_id: Uuid,
     ) -> Result<Uuid, StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let status: Option<(String,)> = sqlx::query_as(
             "SELECT status FROM integration_bindings WHERE workspace_id = ?1 AND connector = ?2 AND q8_binding_id = ?3",
         )
@@ -844,7 +869,7 @@ impl FlowRepository for SqliteStorage {
         connector: &str,
         binding_id: Uuid,
     ) -> Result<Vec<Uuid>, StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let exists: Option<(i64,)> = sqlx::query_as(
             "SELECT 1 FROM integration_bindings WHERE workspace_id = ?1 AND connector = ?2 AND q8_binding_id = ?3",
         )
@@ -1151,7 +1176,7 @@ impl FlowRepository for SqliteStorage {
             .map(|value| serde_json::to_string(&value))
             .transpose()
             .map_err(|e| StorageError::Serialization(e.to_string()))?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let owned: Option<(i64,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = ?1 AND workspace_id = ?2")
                 .bind(job.flow_id.to_string())
@@ -1492,7 +1517,7 @@ impl FlowRepository for SqliteStorage {
         flow_id: Uuid,
         finished_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<u64, StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let flow_exists: Option<(i64,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = ?1 AND workspace_id = ?2")
                 .bind(flow_id.to_string())
@@ -1730,7 +1755,7 @@ impl FlowRepository for SqliteStorage {
         &self,
         run: NewFlyteRun,
     ) -> Result<FlyteRunCreateOutcome, StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let owned: Option<(i64,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = ?1 AND workspace_id = ?2")
                 .bind(run.flow_id.to_string())
@@ -2113,6 +2138,95 @@ fn parse_checkpoint(
 }
 #[async_trait::async_trait]
 impl WorkspaceRepository for SqliteStorage {
+    async fn append_audit_event(&self, event: NewAuditEvent) -> Result<(), StorageError> {
+        let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+        sqlx::query(
+            r#"INSERT INTO audit_events
+               (id, workspace_id, actor_user_id, actor_name, action, target_type, target_id, target_name, metadata, created_at)
+               VALUES (?1, ?2, ?3, (SELECT username FROM users WHERE id = ?3), ?4, ?5, ?6, ?7, ?8, ?9)"#,
+        )
+        .bind(Uuid::now_v7().to_string())
+        .bind(event.workspace_id.to_string())
+        .bind(event.actor_user_id.map(|id| id.to_string()))
+        .bind(&event.action)
+        .bind(&event.target_type)
+        .bind(&event.target_id)
+        .bind(&event.target_name)
+        .bind(event.metadata.to_string())
+        .bind(created_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn list_audit_events_in_workspace(
+        &self,
+        workspace_id: Uuid,
+        query: &AuditEventQuery,
+    ) -> Result<Vec<AuditEvent>, StorageError> {
+        let before = query.before.map(|(at, id)| {
+            (
+                at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+                id.to_string(),
+            )
+        });
+        #[allow(clippy::type_complexity)]
+        let rows: Vec<(
+            String,
+            Option<String>,
+            Option<String>,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            String,
+            String,
+        )> = sqlx::query_as(
+            r#"SELECT id, actor_user_id, actor_name, action, target_type, target_id, target_name, metadata, created_at
+               FROM audit_events
+               WHERE workspace_id = ?1
+                 AND (?2 IS NULL OR substr(action, 1, length(?2)) = ?2)
+                 AND (?3 IS NULL OR (created_at, id) < (?3, ?4))
+               ORDER BY created_at DESC, id DESC
+               LIMIT ?5"#,
+        )
+        .bind(workspace_id.to_string())
+        .bind(&query.action)
+        .bind(before.as_ref().map(|(at, _)| at.clone()))
+        .bind(before.as_ref().map(|(_, id)| id.clone()))
+        .bind(query.limit)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(
+                |(
+                    id,
+                    actor_id,
+                    actor_name,
+                    action,
+                    target_type,
+                    target_id,
+                    target_name,
+                    metadata,
+                    created_at,
+                )| {
+                    Ok(AuditEvent {
+                        id: parse_uuid(&id)?,
+                        actor_user_id: actor_id.as_deref().map(parse_uuid).transpose()?,
+                        actor_name,
+                        action,
+                        target_type,
+                        target_id,
+                        target_name,
+                        metadata: serde_json::from_str(&metadata)
+                            .map_err(|e| StorageError::Serialization(e.to_string()))?,
+                        created_at: parse_time(&created_at)?,
+                    })
+                },
+            )
+            .collect()
+    }
+
     async fn create_workspace(
         &self,
         owner_id: Uuid,
@@ -2121,7 +2235,7 @@ impl WorkspaceRepository for SqliteStorage {
     ) -> Result<Workspace, StorageError> {
         let id = Uuid::now_v7();
         let now = chrono::Utc::now();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let slug = match slug {
             Some(slug) => slug.to_owned(),
             None => free_slug(&mut tx, crate::slug::workspace_slug(name, id), id).await?,
@@ -2257,8 +2371,8 @@ impl WorkspaceRepository for SqliteStorage {
         &self,
         workspace_id: Uuid,
     ) -> Result<Vec<WorkspaceMember>, StorageError> {
-        let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
-            r#"SELECT u.id, u.email, u.username, m.role, m.source
+        let rows: Vec<(String, String, String, String, String, String)> = sqlx::query_as(
+            r#"SELECT u.id, u.email, u.username, m.role, m.source, m.created_at
                FROM workspace_members m JOIN users u ON u.id = m.user_id
                WHERE m.workspace_id = ?1
                ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, u.username"#,
@@ -2267,13 +2381,14 @@ impl WorkspaceRepository for SqliteStorage {
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter()
-            .map(|(id, email, username, role, source)| {
+            .map(|(id, email, username, role, source, created_at)| {
                 Ok(WorkspaceMember {
                     user_id: parse_uuid(&id)?,
                     email,
                     username,
                     role: WorkspaceRole::parse(&role)?,
                     source: MembershipSource::parse(&source)?,
+                    joined_at: parse_time(&created_at)?,
                 })
             })
             .collect()
@@ -2507,7 +2622,7 @@ impl WorkspaceRepository for SqliteStorage {
         user_id: Uuid,
         groups: &[String],
     ) -> Result<(), StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let existing = sqlite_user_memberships(&mut tx, user_id).await?;
         let mappings = sqlite_mappings(&mut tx, None).await?;
         let changes = plan_group_memberships(&existing, &mappings, groups);
@@ -2520,7 +2635,7 @@ impl WorkspaceRepository for SqliteStorage {
         &self,
         workspace_id: Uuid,
     ) -> Result<(), StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let mappings = sqlite_mappings(&mut tx, Some(workspace_id)).await?;
         let identities: Vec<(String, String)> =
             sqlx::query_as("SELECT user_id, groups_json FROM oidc_identities")
@@ -2814,6 +2929,7 @@ impl ExecutionRepository for SqliteStorage {
         status: &str,
         duration_ms: u64,
         error: Option<&str>,
+        node_logs: &serde_json::Value,
     ) -> Result<(), StorageError> {
         let id_str = execution_id.to_string();
         let owner_id_str = owner_id.to_string();
@@ -2823,14 +2939,15 @@ impl ExecutionRepository for SqliteStorage {
         sqlx::query(
             r#"
             UPDATE executions
-            SET status = ?1, completed_at = ?2, duration_ms = ?3, error = ?4
-            WHERE id = ?5 AND status = 'running' AND owner_id = ?6
+            SET status = ?1, completed_at = ?2, duration_ms = ?3, error = ?4, node_logs = ?5
+            WHERE id = ?6 AND status = 'running' AND owner_id = ?7
             "#,
         )
         .bind(status)
         .bind(&completed_at)
         .bind(dur)
         .bind(error)
+        .bind(node_logs.to_string())
         .bind(&id_str)
         .bind(&owner_id_str)
         .execute(&self.pool)
@@ -3242,6 +3359,148 @@ mod tests {
             .await
             .expect("run migrations");
         SqliteStorage::from_pool(pool)
+    }
+
+    #[tokio::test]
+    async fn audit_events_list_newest_first_by_workspace_page_and_action() {
+        use crate::repository::{AuditEventQuery, NewAuditEvent};
+        let storage = memory_storage().await;
+        let alice = user(&storage, "alice").await;
+        let bob = user(&storage, "bob").await;
+        let (ws_a, ws_b) = (personal_workspace_id(alice), personal_workspace_id(bob));
+        let event = |ws: Uuid, actor: Option<Uuid>, action: &str| NewAuditEvent {
+            workspace_id: ws,
+            actor_user_id: actor,
+            action: action.to_owned(),
+            target_type: action.split('.').next().unwrap().to_owned(),
+            target_id: Some("t1".to_owned()),
+            target_name: Some("Target".to_owned()),
+            metadata: serde_json::json!({"n": action}),
+        };
+        for action in ["flow.create", "vault.store", "flow.deploy", "member.add"] {
+            storage
+                .append_audit_event(event(ws_a, Some(alice), action))
+                .await
+                .unwrap();
+        }
+        storage
+            .append_audit_event(event(ws_b, Some(bob), "flow.create"))
+            .await
+            .unwrap();
+        storage
+            .append_audit_event(event(ws_a, None, "flow.run"))
+            .await
+            .unwrap();
+
+        let all = |limit| AuditEventQuery {
+            limit,
+            ..Default::default()
+        };
+        let list = storage
+            .list_audit_events_in_workspace(ws_a, &all(50))
+            .await
+            .unwrap();
+        let actions: Vec<_> = list.iter().map(|e| e.action.as_str()).collect();
+        assert_eq!(
+            actions,
+            [
+                "flow.run",
+                "member.add",
+                "flow.deploy",
+                "vault.store",
+                "flow.create"
+            ],
+            "newest first, own workspace only"
+        );
+        assert_eq!(list[1].actor_name.as_deref(), Some("alice"));
+        assert_eq!(list[0].actor_user_id, None, "system events have no actor");
+        assert_eq!(list[1].metadata["n"], "member.add");
+
+        // Keyset paging follows the same order without gaps or repeats.
+        let first = storage
+            .list_audit_events_in_workspace(ws_a, &all(2))
+            .await
+            .unwrap();
+        let cursor = first.last().map(|e| (e.created_at, e.id));
+        let rest = storage
+            .list_audit_events_in_workspace(
+                ws_a,
+                &AuditEventQuery {
+                    limit: 10,
+                    before: cursor,
+                    action: None,
+                },
+            )
+            .await
+            .unwrap();
+        let paged: Vec<_> = first.iter().chain(&rest).map(|e| e.id).collect();
+        assert_eq!(paged, list.iter().map(|e| e.id).collect::<Vec<_>>());
+
+        // Prefix and exact action filters.
+        let flows = storage
+            .list_audit_events_in_workspace(
+                ws_a,
+                &AuditEventQuery {
+                    limit: 10,
+                    before: None,
+                    action: Some("flow.".to_owned()),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(flows.len(), 3);
+        let exact = storage
+            .list_audit_events_in_workspace(
+                ws_a,
+                &AuditEventQuery {
+                    limit: 10,
+                    before: None,
+                    action: Some("member.add".to_owned()),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(exact.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn audit_events_cannot_be_changed_but_go_with_their_workspace() {
+        use crate::repository::NewAuditEvent;
+        let storage = memory_storage().await;
+        let alice = user(&storage, "alice").await;
+        let ws = personal_workspace_id(alice);
+        storage
+            .append_audit_event(NewAuditEvent {
+                workspace_id: ws,
+                actor_user_id: Some(alice),
+                action: "flow.create".to_owned(),
+                target_type: "flow".to_owned(),
+                target_id: None,
+                target_name: None,
+                metadata: serde_json::json!({}),
+            })
+            .await
+            .unwrap();
+
+        let update = sqlx::query("UPDATE audit_events SET action = 'flow.delete'")
+            .execute(&storage.pool)
+            .await;
+        assert!(update.is_err(), "events cannot be rewritten");
+        let delete = sqlx::query("DELETE FROM audit_events")
+            .execute(&storage.pool)
+            .await;
+        assert!(delete.is_err(), "events cannot be deleted on their own");
+
+        sqlx::query("DELETE FROM workspaces WHERE id = ?1")
+            .bind(ws.to_string())
+            .execute(&storage.pool)
+            .await
+            .expect("a workspace can still be deleted");
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_events")
+            .fetch_one(&storage.pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0, "events leave with their workspace");
     }
 
     #[tokio::test]
@@ -3754,6 +4013,59 @@ mod tests {
             .unwrap();
         assert_eq!(jobs, 0);
     }
+    /// Concurrent reservations on a file database (several pool connections) must
+    /// all succeed: a deferred read-then-write transaction fails at once with
+    /// SQLITE_BUSY when another connection commits in between.
+    #[tokio::test]
+    async fn concurrent_flyte_reservations_do_not_hit_sqlite_busy() {
+        let path = std::env::temp_dir().join(format!("q8run-flyte-busy-{}.db", Uuid::now_v7()));
+        let storage = SqliteStorage::new(&format!("sqlite://{}?mode=rwc", path.display()))
+            .await
+            .unwrap();
+        storage.migrate().await.unwrap();
+        let (owner, flow_id) = user_with_flow(&storage, "flyte-busy").await;
+        let workspace_id = personal_workspace_id(owner);
+        let now = chrono::Utc::now();
+        let mut tasks = Vec::new();
+        for i in 0..40 {
+            let storage = storage.clone();
+            tasks.push(tokio::spawn(async move {
+                storage
+                    .begin_flyte_run(NewFlyteRun {
+                        workspace_id,
+                        flow_id,
+                        trace_id: Uuid::now_v7(),
+                        node_id: Uuid::now_v7(),
+                        run_id: format!("flyte-busy-{i}"),
+                        server_url: "https://flyte.example.test".into(),
+                        vault_key: "flyte-token".into(),
+                        org: "acme".into(),
+                        project: "analytics".into(),
+                        domain: "development".into(),
+                        task_name: "summarize".into(),
+                        task_version: "v3".into(),
+                        input_hash: "input-hash".into(),
+                        poll_seconds: 5,
+                        max_wait_at: now + chrono::Duration::hours(24),
+                        created_at: now,
+                    })
+                    .await
+            }));
+        }
+        let mut failures = Vec::new();
+        for task in tasks {
+            match task.await.unwrap() {
+                Ok(FlyteRunCreateOutcome::Created) => {}
+                other => failures.push(format!("{other:?}")),
+            }
+        }
+        storage.pool().close().await;
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+        assert!(failures.is_empty(), "failed reservations: {failures:?}");
+    }
+
     async fn user_with_flow(storage: &SqliteStorage, name: &str) -> (Uuid, Uuid) {
         let owner = user(storage, name).await;
         let flow = Flow::new(name);
@@ -4095,14 +4407,57 @@ mod tests {
             .await
             .unwrap();
         storage
-            .record_completion(stopped, owner_id, "stopped", 5, None)
+            .record_completion(
+                stopped,
+                owner_id,
+                "stopped",
+                5,
+                None,
+                &serde_json::json!({}),
+            )
             .await
             .unwrap();
         storage
-            .record_completion(stopped, owner_id, "completed", 9, None)
+            .record_completion(
+                stopped,
+                owner_id,
+                "completed",
+                9,
+                None,
+                &serde_json::json!({}),
+            )
             .await
             .unwrap();
         assert_eq!(status(stopped).await.0, "stopped");
+
+        // The per-node log written at completion is returned with the history,
+        // and a later (ignored) completion does not replace it.
+        let logged = storage
+            .record_start(flow.id, Uuid::now_v7(), owner_id)
+            .await
+            .unwrap();
+        let log = serde_json::json!({ "version": 1, "nodes": { "n": { "status": "completed" } } });
+        storage
+            .record_completion(logged, owner_id, "completed", 3, None, &log)
+            .await
+            .unwrap();
+        storage
+            .record_completion(
+                logged,
+                owner_id,
+                "error",
+                4,
+                Some("late"),
+                &serde_json::json!({}),
+            )
+            .await
+            .unwrap();
+        let history = storage
+            .get_history_in_workspace(workspace_id, flow.id, 10)
+            .await
+            .unwrap();
+        let record = history.iter().find(|e| e.id == logged).unwrap();
+        assert_eq!(record.node_logs, log);
 
         // Startup reconciliation closes only runs started before the cutoff.
         let stale = storage

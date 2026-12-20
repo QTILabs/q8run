@@ -1,7 +1,8 @@
-import { api, inWorkspace } from "@/api/client";
-import { type McpTool, McpToolsResponseSchema } from "@/lib/schemas";
+import { parse } from "valibot";
+import { api, inWorkspace } from "~/api/client";
+import { type McpTool, McpToolsResponseSchema } from "~/lib/schemas";
 
-export type { McpTool } from "@/lib/schemas";
+export type { McpTool } from "~/lib/schemas";
 
 export const mcpApi = {
   listTools: (
@@ -19,6 +20,6 @@ export const mcpApi = {
         signal,
       })
       .json<unknown>()
-      .then((response) => McpToolsResponseSchema.parse(response).tools);
+      .then((response) => parse(McpToolsResponseSchema, response).tools);
   },
 };

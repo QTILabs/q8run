@@ -1,10 +1,11 @@
-import type { NodeDefinition } from "@/lib/nodeDefinitions";
-import { NODE_ICON_MAP } from "@/lib/nodeDefinitions";
+import * as v from "valibot";
+import type { NodeDefinition } from "~/lib/nodeDefinitions";
+import { NODE_ICON_MAP } from "~/lib/nodeDefinitions";
 import {
   type PluginEntry,
   PluginEntrySchema,
   PluginListSchema,
-} from "@/lib/schemas";
+} from "~/lib/schemas";
 import { api } from "./client";
 
 /** Converts a validated GET /plugins entry into a palette node definition. */
@@ -29,12 +30,13 @@ export const pluginsApi = {
    * than hiding every plugin.
    */
   list: async (): Promise<NodeDefinition[]> => {
-    const body = PluginListSchema.parse(
+    const body = v.parse(
+      PluginListSchema,
       await api.get("plugins").json<unknown>(),
     );
     return body.plugins.flatMap((raw) => {
-      const entry = PluginEntrySchema.safeParse(raw);
-      return entry.success ? [toDefinition(entry.data)] : [];
+      const entry = v.safeParse(PluginEntrySchema, raw);
+      return entry.success ? [toDefinition(entry.output)] : [];
     });
   },
 };

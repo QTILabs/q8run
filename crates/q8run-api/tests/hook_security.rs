@@ -500,4 +500,273 @@ async fn hook_and_flow_ownership_security() {
     .await;
     let (status, body) = deploy(&app, &alice, &dup).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "duplicate routes: {body}");
+
+    // ── A disabled middle node is bypassed and a sticky note never runs; the
+    // run's per-node log (what the editor replays) names only real nodes.
+    let passthrough = create_flow(
+        &app,
+        &alice,
+        vec![
+            trigger("t", "/pass", json!({"authType": "none"})),
+            json!({"id": "mid", "data": {"type": "debug", "label": "mid", "disabled": true}}),
+            http_out("out", 201),
+            json!({"id": "note", "data": {"type": "sticky_note", "label": "note",
+                "config": {"content": "explains the flow"}}}),
+        ],
+        vec![edge("t", "mid"), edge("mid", "out"), edge("note", "out")],
+    )
+    .await;
+    let (status, body) = deploy(&app, &alice, &passthrough).await;
+    assert_eq!(status, StatusCode::OK, "deploy: {body}");
+    assert_eq!(
+        hook(&app, &passthrough, "/pass", None).await,
+        StatusCode::CREATED,
+        "data must flow past the disabled node to http-out"
+    );
+
+    let passthrough_id: uuid::Uuid = passthrough.parse().unwrap();
+    let workspace = state
+        .storage
+        .get_flow_workspace(passthrough_id)
+        .await
+        .unwrap();
+    let mut logs = Value::Null;
+    for _ in 0..80 {
+        let history = state
+            .executions
+            .get_history_in_workspace(workspace, passthrough_id, 1)
+            .await
+            .unwrap();
+        if let Some(run) = history.first() {
+            if run.status != "running" && run.node_logs["nodes"].is_object() {
+                logs = run.node_logs.clone();
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let engine_id = |canvas_id: &str| uuid::Uuid::new_v5(&passthrough_id, canvas_id.as_bytes());
+    let nodes = logs["nodes"].as_object().expect("node log recorded");
+    assert_eq!(nodes[&engine_id("t").to_string()]["status"], "completed");
+    assert_eq!(nodes[&engine_id("out").to_string()]["status"], "completed");
+    assert!(
+        !nodes.contains_key(&engine_id("mid").to_string()),
+        "a disabled node must not run: {logs}"
+    );
+    assert!(
+        !nodes.contains_key(&engine_id("note").to_string()),
+        "a note must not run: {logs}"
+    );
+    assert_eq!(
+        logs["edges"][format!("{}>{}", engine_id("t"), engine_id("out"))],
+        1,
+        "the bridged connection carried one message: {logs}"
+    );
+
+    // ── The palette's Webhook node as an entry node sees the request.
+    webhook_entry_node_verifies_signatures_of_the_received_bytes(&app, &alice).await;
+
+    // ── A node that fails answers the caller at once with a generic error.
+    failing_flow_answers_the_caller_without_waiting_for_the_timeout(&app, &alice).await;
+}
+
+/// POSTs `raw` to a hook exactly as given, optionally with a signature header.
+async fn hook_signed(
+    app: &Router,
+    id: &str,
+    path: &str,
+    raw: &str,
+    signature: Option<&str>,
+    extra_headers: &[(&str, &str)],
+) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method("POST")
+        .uri(format!("/hook/u-alice/{id}{path}"))
+        .header("content-type", "application/json");
+    for (name, value) in extra_headers {
+        req = req.header(*name, *value);
+    }
+    if let Some(sig) = signature {
+        req = req.header("x-hub-signature-256", sig);
+    }
+    let res = app
+        .clone()
+        .oneshot(req.body(Body::from(raw.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = res.status();
+    let bytes = to_bytes(res.into_body(), 1 << 20).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+/// `sha256=<hex>` HMAC of `body`, from the `hmac` crate (independent of the node's own implementation).
+fn hmac_header(secret: &str, body: &str) -> String {
+    use hmac::{Hmac, Mac};
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(body.as_bytes());
+    let hex: String = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("sha256={hex}")
+}
+
+/// The palette's Webhook node as the entry node: it must see the request, so
+/// a genuine signature over the received bytes passes and anything else is
+/// rejected (it used to read `payload.req`, which only exists behind HTTP In).
+///
+/// Runs inside `hook_and_flow_ownership_security`: that app has a 1 s hook
+/// timeout, and a second test app in parallel starves it of CPU in debug builds.
+async fn webhook_entry_node_verifies_signatures_of_the_received_bytes(app: &Router, alice: &str) {
+    let flow = create_flow(
+        app,
+        alice,
+        vec![
+            json!({"id": "w", "data": {"type": "webhook", "label": "w",
+                "config": {"method": "POST", "path": "/pay", "secret": "whsec_test"}}}),
+            http_out("out", 201),
+        ],
+        vec![json!({"source": "w", "target": "out", "sourceHandle": "payload"})],
+    )
+    .await;
+    let (status, body) = deploy(app, alice, &flow).await;
+    assert_eq!(status, StatusCode::OK, "deploy: {body}");
+
+    // Spacing and key order a re-serialised body would not reproduce. The
+    // flow answers 201 whichever port fired, so the body tells them apart.
+    let raw = r#"{ "type": "ping",  "id": 7 }"#;
+    let (status, body) = hook_signed(
+        app,
+        &flow,
+        "/pay",
+        raw,
+        Some(&hmac_header("whsec_test", raw)),
+        &[
+            ("cookie", "q8_session=session-token-value"),
+            ("authorization", "Bearer caller-token-value"),
+            ("x-request-note", "kept"),
+        ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["verified"], true, "a genuine signature passes: {body}");
+    assert_eq!(body["event"], "ping");
+    assert_eq!(body["body"]["id"], 7);
+
+    // The caller's credentials authenticate the request at the route; they
+    // must not reach node payloads, run logs or stored executions.
+    let headers = body["headers"].as_object().expect("headers in the payload");
+    for name in ["cookie", "authorization"] {
+        assert!(!headers.contains_key(name), "{name} leaked: {body}");
+    }
+    assert!(!body.to_string().contains("session-token-value"), "{body}");
+    assert!(!body.to_string().contains("caller-token-value"), "{body}");
+    assert_eq!(headers["x-request-note"], "kept", "other headers stay");
+
+    let tampered = hmac_header("whsec_test", r#"{"type":"x"}"#);
+    let wrong_secret = hmac_header("other-secret", raw);
+    for (label, signature, error) in [
+        ("no signature", None, "Missing webhook signature"),
+        (
+            "another secret",
+            Some(wrong_secret.as_str()),
+            "Invalid webhook signature",
+        ),
+        (
+            "a different body",
+            Some(tampered.as_str()),
+            "Invalid webhook signature",
+        ),
+    ] {
+        let (_, body) = hook_signed(app, &flow, "/pay", raw, signature, &[]).await;
+        assert_eq!(body["error"], error, "{label}: {body}");
+        assert!(
+            body.get("verified").is_none(),
+            "{label} must not pass: {body}"
+        );
+    }
+
+    // The same check behind HTTP In: the request arrives wrapped in `req`
+    // and the signature is still over the bytes as received.
+    let chained = create_flow(
+        app,
+        alice,
+        vec![
+            json!({"id": "h", "data": {"type": "http-in", "label": "h",
+                "config": {"method": "POST", "path": "/chain"}}}),
+            // Same method and path as HTTP In: only HTTP In is the entry point.
+            json!({"id": "w", "data": {"type": "webhook", "label": "w",
+                "config": {"method": "POST", "path": "/chain", "secret": "whsec_test"}}}),
+            http_out("out", 201),
+        ],
+        vec![
+            json!({"source": "h", "target": "w", "sourceHandle": "output"}),
+            json!({"source": "w", "target": "out", "sourceHandle": "payload"}),
+        ],
+    )
+    .await;
+    let (status, body) = deploy(app, alice, &chained).await;
+    assert_eq!(status, StatusCode::OK, "deploy: {body}");
+    let (_, body) = hook_signed(
+        app,
+        &chained,
+        "/chain",
+        raw,
+        Some(&hmac_header("whsec_test", raw)),
+        &[],
+    )
+    .await;
+    assert_eq!(body["verified"], true, "behind HTTP In: {body}");
+    let (_, body) = hook_signed(
+        app,
+        &chained,
+        "/chain",
+        raw,
+        Some(&hmac_header("other-secret", raw)),
+        &[],
+    )
+    .await;
+    assert_eq!(body["error"], "Invalid webhook signature", "{body}");
+}
+
+/// A flow that fails before any node answers must not leave the caller waiting
+/// for the hook timeout (a 504), and must not leak the node's error text.
+async fn failing_flow_answers_the_caller_without_waiting_for_the_timeout(
+    app: &Router,
+    alice: &str,
+) {
+    let flow = create_flow(
+        app,
+        alice,
+        vec![
+            json!({"id": "h", "data": {"type": "http-in", "label": "h",
+                "config": {"method": "POST", "path": "/boom"}}}),
+            // Expects an array; the request object makes it fail.
+            json!({"id": "a", "data": {"type": "aggregator", "label": "a", "config": {}}}),
+            http_out("out", 201),
+        ],
+        vec![
+            json!({"source": "h", "target": "a", "sourceHandle": "output"}),
+            json!({"source": "a", "target": "out", "sourceHandle": "output"}),
+        ],
+    )
+    .await;
+    let (status, body) = deploy(app, alice, &flow).await;
+    assert_eq!(status, StatusCode::OK, "deploy: {body}");
+
+    let started = std::time::Instant::now();
+    let (status, body) = hook_signed(app, &flow, "/boom", "{}", None, &[]).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(body["error"], "Flow execution failed");
+    assert!(body["traceId"].is_string(), "{body}");
+    assert!(
+        !body.to_string().contains("array"),
+        "the node's error text stays in the run history: {body}"
+    );
+    assert!(started.elapsed() < std::time::Duration::from_millis(900));
 }

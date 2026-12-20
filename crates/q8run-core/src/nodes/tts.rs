@@ -20,6 +20,7 @@ pub struct TtsNode {
     name: String,
     provider: String, // "openai", "elevenlabs", "google"
     api_key: String,
+    base_url: String, // OpenAI-compatible endpoint; empty = api.openai.com
     model: String,
     voice: String,
     language: String, // for Google provider
@@ -86,6 +87,7 @@ impl NodeExecutor for TtsNode {
             "name" => name: str,
             "provider" => provider: str_lower,
             "apiKey" => api_key: str,
+            "baseUrl" => base_url: str,
             "model" => model: str,
             "voice" => voice: str,
             "language" => language: str,
@@ -111,6 +113,16 @@ impl NodeExecutor for TtsNode {
 }
 
 impl TtsNode {
+    /// The OpenAI-compatible endpoint, `baseUrl` when set. Requests still go
+    /// through the egress policy, so a private address needs `Q8_EGRESS_ALLOW`.
+    fn speech_url(&self) -> String {
+        crate::utils::http_helpers::resolve_api_url(
+            &self.base_url,
+            "https://api.openai.com/v1",
+            "/audio/speech",
+        )
+    }
+
     /// Call OpenAI Text-to-Speech API
     async fn call_openai(
         &self,
@@ -119,7 +131,7 @@ impl TtsNode {
         voice: &str,
         timeout: std::time::Duration,
     ) -> Result<serde_json::Value, String> {
-        let url = "https://api.openai.com/v1/audio/speech";
+        let url = self.speech_url();
 
         let model = if self.model.is_empty() {
             "tts-1".to_string()
@@ -140,7 +152,7 @@ impl TtsNode {
         });
 
         let resp = client
-            .post(url)?
+            .post(&url)?
             .bearer_auth(&self.api_key)
             .header("Content-Type", "application/json")
             .timeout(timeout)
@@ -340,6 +352,7 @@ node_factory!(TtsNodeFactory, TtsNode, "tts", {
     name: "Tts".to_string(),
     provider: "openai".to_string(),
     api_key: String::new(),
+    base_url: String::new(),
     model: String::new(),
     voice: String::new(),
     language: String::new(),
@@ -474,6 +487,7 @@ mod tests {
             name: "TTS Node".to_string(),
             provider: "openai".to_string(),
             api_key: "test-key".to_string(),
+            base_url: String::new(),
             model: "tts-1".to_string(),
             voice: "alloy".to_string(),
             language: "en-US".to_string(),
@@ -496,6 +510,7 @@ mod tests {
             name: "TTS ElevenLabs".to_string(),
             provider: "elevenlabs".to_string(),
             api_key: "test-key".to_string(),
+            base_url: String::new(),
             model: "eleven_monolingual_v1".to_string(),
             voice: "21m00Tcm4TlvDq8ikWAM".to_string(),
             language: String::new(),
@@ -512,6 +527,7 @@ mod tests {
             name: "TTS Google".to_string(),
             provider: "google".to_string(),
             api_key: "test-key".to_string(),
+            base_url: String::new(),
             model: String::new(),
             voice: "en-US-Standard-A".to_string(),
             language: "en-US".to_string(),
@@ -528,6 +544,7 @@ mod tests {
             name: "TTS Node".to_string(),
             provider: "openai".to_string(),
             api_key: String::new(),
+            base_url: String::new(),
             model: "tts-1".to_string(),
             voice: "alloy".to_string(),
             language: String::new(),
@@ -546,6 +563,7 @@ mod tests {
             name: "TTS Node".to_string(),
             provider: "invalid".to_string(),
             api_key: "test-key".to_string(),
+            base_url: String::new(),
             model: "tts-1".to_string(),
             voice: "alloy".to_string(),
             language: String::new(),
@@ -564,6 +582,7 @@ mod tests {
             name: "TTS Node".to_string(),
             provider: "openai".to_string(),
             api_key: "test-key".to_string(),
+            base_url: String::new(),
             model: "tts-1".to_string(),
             voice: "alloy".to_string(),
             language: String::new(),
@@ -587,5 +606,28 @@ mod tests {
         let data = b"Hello, world!";
         let encoded = base64_encode(data);
         assert_eq!(encoded, "SGVsbG8sIHdvcmxkIQ==");
+    }
+
+    #[tokio::test]
+    async fn base_url_points_the_openai_provider_at_a_compatible_endpoint() {
+        let mut node = TtsNode {
+            name: String::new(),
+            provider: "openai".into(),
+            api_key: "k".into(),
+            base_url: String::new(),
+            model: String::new(),
+            voice: String::new(),
+            language: String::new(),
+            timeout_ms: 1000,
+        };
+        assert_eq!(node.speech_url(), "https://api.openai.com/v1/audio/speech");
+
+        node.configure(serde_json::json!({"baseUrl": "http://speech.internal:8000/v1/"}))
+            .await
+            .unwrap();
+        assert_eq!(
+            node.speech_url(),
+            "http://speech.internal:8000/v1/audio/speech"
+        );
     }
 }

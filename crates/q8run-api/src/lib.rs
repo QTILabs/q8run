@@ -4,6 +4,7 @@
 //! Exposes REST API for flow management
 //! and WebSockets for real-time communication.
 
+pub mod audit;
 pub mod auth;
 pub mod cluster;
 pub mod error;

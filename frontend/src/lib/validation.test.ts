@@ -1,3 +1,4 @@
+import { parse, safeParse } from "valibot";
 import { describe, expect, it } from "vitest";
 import { AuthConfigSchema } from "./schemas";
 import {
@@ -157,7 +158,7 @@ describe("schemas", () => {
 
   it("normalizes plugin entries", async () => {
     const { PluginEntrySchema } = await import("./schemas");
-    const entry = PluginEntrySchema.parse({
+    const entry = parse(PluginEntrySchema, {
       type: "echo",
       inputs: [{ id: "in", name: "in", type: "table" }],
     });
@@ -165,13 +166,13 @@ describe("schemas", () => {
     expect(entry.inputs[0]?.required).toBe(false);
     expect(entry.outputs).toEqual([]);
     expect(entry.defaultConfig).toEqual({});
-    expect(PluginEntrySchema.safeParse({ type: "" }).success).toBe(false);
+    expect(safeParse(PluginEntrySchema, { type: "" }).success).toBe(false);
   });
 });
 
 describe("auth providers", () => {
   it("parses login modes", () => {
-    const parsed = AuthConfigSchema.parse({
+    const parsed = parse(AuthConfigSchema, {
       oidcEnabled: true,
       localEnabled: false,
       oidcOnly: true,
@@ -183,7 +184,7 @@ describe("auth providers", () => {
 
   it("rejects a response without localEnabled", () => {
     expect(() =>
-      AuthConfigSchema.parse({
+      parse(AuthConfigSchema, {
         oidcEnabled: false,
         oidcOnly: false,
         oidcButtonLabel: null,

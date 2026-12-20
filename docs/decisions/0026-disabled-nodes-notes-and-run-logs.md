@@ -1,0 +1,25 @@
+# 0026: Disabled nodes, canvas-only notes and per-node run logs
+
+Status: accepted
+
+## Context
+
+The editor needs n8n-style "deactivate" and sticky notes, and a way to look at what each node did in a past run. The API stored every canvas node as a flow node, never read `data.disabled`, and left `executions.node_logs` (present since the first migration) empty. Live engine events carry only the first output message as a preview and no trace id.
+
+## Decision
+
+- **Canvas-only nodes.** `canvas_to_flow` drops nodes whose `data.type` is in `CANVAS_ONLY_NODE_TYPES` (`sticky_note`) and every edge touching them. They are not engine nodes, and deploy, hook and schedule scans ignore them.
+- **Disabled nodes.** A node with `data.disabled == true` is removed and each of its incoming edges is joined to each of its outgoing edges, so data passes through it. A disabled node with no incoming edge (a trigger) is kept with `enabled = false`: it is never an entry node and its successors stay non-entry. Hook routes and cron/timer schedules are not created for a disabled trigger.
+- **Run logs.** The execution recorder accumulates node events and `message_sent` counts per run and writes them to `executions.node_logs` in `record_completion` (SQLite and PostgreSQL; no schema change):
+  `{ "version": 1, "partial": bool, "outputs_dropped": bool, "nodes": { "<engine node id>": { "status", "duration_us"?, "output"?, "error"? } }, "edges": { "<from id>><to id>": count } }`.
+  Statuses are `running`, `waiting_external`, `completed`, `skipped`, `error`. Engine node ids are `uuid_v5(flow id, canvas id)`.
+- **Limits.** At most 500 nodes are logged per run. A log over 256 KiB is stored without output previews (`outputs_dropped`). Node events have no trace id, so a run only receives events while it is the only in-flight run of its flow; overlapping runs of one flow are both marked `partial` and receive none.
+- **Editor.** Past runs are shown on the canvas from `node_logs`; the Run output panel lists nodes and shows the picked node's result. Output is the engine's preview of the first output message, not the full payload.
+
+## Consequences
+
+- Runs recorded before this change have `node_logs = {}` and cannot be shown on the canvas.
+- Output previews are truncated by the engine; full payloads are not stored.
+- Overlapping runs of one flow lose their per-node detail (flagged `partial`) until node events carry a trace id.
+- The 500-node and 256 KiB limits are fixed in code, not configurable.
+- Notes are plain text; markdown is not rendered.

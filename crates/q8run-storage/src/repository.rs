@@ -153,6 +153,45 @@ pub(crate) fn plan_group_memberships(
     changes
 }
 
+/// An audit event to record (ADR 0027). `actor_name` is filled in by storage
+/// from the user's current username.
+#[derive(Debug, Clone)]
+pub struct NewAuditEvent {
+    pub workspace_id: Uuid,
+    pub actor_user_id: Option<Uuid>,
+    pub action: String,
+    pub target_type: String,
+    pub target_id: Option<String>,
+    pub target_name: Option<String>,
+    /// Small JSON object built by the handler; never secrets or request bodies.
+    pub metadata: serde_json::Value,
+}
+
+/// A recorded audit event.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct AuditEvent {
+    pub id: Uuid,
+    pub actor_user_id: Option<Uuid>,
+    pub actor_name: Option<String>,
+    pub action: String,
+    pub target_type: String,
+    pub target_id: Option<String>,
+    pub target_name: Option<String>,
+    pub metadata: serde_json::Value,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Filter and page for [`WorkspaceRepository::list_audit_events_in_workspace`].
+#[derive(Debug, Clone, Default)]
+pub struct AuditEventQuery {
+    /// Maximum events to return.
+    pub limit: i64,
+    /// Only events strictly older than this `(created_at, id)` position.
+    pub before: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+    /// An exact action, or a prefix when it ends with `.` (for example `flow.`).
+    pub action: Option<String>,
+}
+
 /// A workspace member with account details, for the members list.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct WorkspaceMember {
@@ -161,6 +200,8 @@ pub struct WorkspaceMember {
     pub username: String,
     pub role: WorkspaceRole,
     pub source: MembershipSource,
+    /// When the membership was created.
+    pub joined_at: chrono::DateTime<chrono::Utc>,
 }
 
 impl serde::Serialize for MembershipSource {
@@ -247,6 +288,16 @@ pub struct NewOpenApiSpec {
 /// the `workspace_id` they are given.
 #[async_trait::async_trait]
 pub trait WorkspaceRepository: Send + Sync {
+    /// Appends one audit event. There is no update or delete (ADR 0027).
+    async fn append_audit_event(&self, event: NewAuditEvent) -> Result<(), StorageError>;
+
+    /// Audit events of one workspace, newest first.
+    async fn list_audit_events_in_workspace(
+        &self,
+        workspace_id: Uuid,
+        query: &AuditEventQuery,
+    ) -> Result<Vec<AuditEvent>, StorageError>;
+
     /// Creates a workspace and its owner membership atomically. The slug is
     /// `slug` when given (`Conflict` if taken), else derived from `name`
     /// with an id suffix on collision. `slug` must already be valid.
@@ -466,6 +517,12 @@ pub trait FlowRepository: Send + Sync {
         &self,
         workspace_id: Uuid,
     ) -> Result<Vec<FlowWithRevision>, StorageError>;
+
+    /// Ids of the workspace's flows that are currently deployed (a live deployment revision exists).
+    async fn list_deployed_flow_ids_in_workspace(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<std::collections::HashSet<Uuid>, StorageError>;
 
     /// Deletes a flow and its deployment history when no retained binding references it.
     async fn delete_flow_in_workspace(
@@ -1225,7 +1282,8 @@ pub trait ExecutionRepository: Send + Sync {
         owner_id: Uuid,
     ) -> Result<Uuid, StorageError>;
 
-    /// Records the end of an execution (`completed`, `error` or `stopped`).
+    /// Records the end of an execution (`completed`, `error` or `stopped`)
+    /// together with its per-node log (`node_logs`, see the API recorder).
     /// Only the owning process can update a running execution.
     async fn record_completion(
         &self,
@@ -1234,6 +1292,7 @@ pub trait ExecutionRepository: Send + Sync {
         status: &str,
         duration_ms: u64,
         error: Option<&str>,
+        node_logs: &serde_json::Value,
     ) -> Result<(), StorageError>;
 
     /// Refreshes the heartbeat for this process's running executions.

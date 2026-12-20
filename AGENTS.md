@@ -20,7 +20,7 @@ This file is canonical. `CLAUDE.md` points here.
 - `crates/q8run-runtime`: plugin registry, WASM sandbox, plugin execution.
 - `crates/q8run-api`: HTTP/WebSocket routes, auth, API state.
 - `bins/q8run-cli`: CLI commands and server startup.
-- `frontend`: React/Vite editor.
+- `frontend`: Solid/Vite editor (Bun for install and scripts).
 
 ## Change planning
 
@@ -47,7 +47,7 @@ This file is canonical. `CLAUDE.md` points here.
 - In `q8run-storage`, keep repository contracts and SQLite/PostgreSQL behavior aligned; update the versioned migration path when schema changes.
 - In `q8run-runtime`, treat manifest declarations and actual sandbox capabilities separately. Preserve fuel, memory, timeout, and cancellation limits.
 - In `q8run-core`, preserve graph and node semantics across triggers, execution state, and serialized flows.
-- In `frontend`, use existing React/Vite patterns and accessible controls; avoid adding a second component or styling convention.
+- In `frontend`, use existing Solid/Vite patterns and accessible controls; avoid adding a second component or styling convention.
 - In `q8run-cli`, keep startup and operator commands consistent with the API/runtime lifecycle.
 
 ## Cross-product work
@@ -68,7 +68,7 @@ Use the smallest check that covers the change:
 
 - `make check` runs Rust formatting, Clippy, and frontend checks.
 - Target Rust tests: `cargo test -p <crate> <filter>`.
-- Target UI tests: `cd frontend && npm run test -- <filter>`.
+- Target UI tests: `cd frontend && bun run test -- <filter>`.
 - Use `make ci` only when the change warrants the full build and test pipeline.
 
 Do not run migrations, production workflows, or broad tests just for documentation edits. Report checks actually run and any relevant risk.

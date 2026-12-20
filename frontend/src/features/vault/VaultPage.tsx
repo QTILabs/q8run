@@ -1,453 +1,341 @@
-import { vaultApi } from "@/api/vault";
-import { WorkspaceSelector } from "@/components/layout/WorkspaceSelector";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { generateRandomSecret } from "@/lib/crypto";
-import { canEdit } from "@/lib/returnTo";
-import { selectActiveRole, useAuthStore } from "@/stores/authStore";
+import { Field, Form, createForm, reset, setInput } from "@formisch/solid/v2";
 import {
-  AlertTriangle,
   Copy,
   Dices,
   Eye,
   EyeOff,
-  Loader2,
-  LogOut,
+  KeyRound,
   Plus,
-  Shield,
   Trash2,
-} from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+} from "@lucide/solid";
+import { useMutation, useQueryClient } from "@tanstack/solid-query";
+import { Errored, For, Loading, Show, createSignal } from "solid-js";
+import { vaultApi } from "~/api/vault";
+import { ConfirmDialog } from "~/components/common/ConfirmDialog";
+import { FormField } from "~/components/common/FormField";
+import { PageLoading, Spinner } from "~/components/common/Spinner";
+import { notifyError, notifySuccess } from "~/components/common/notify";
+import { PageShell } from "~/components/layout/AppShell";
+import { PageHeader } from "~/components/layout/PageHeader";
+import { Alert, AlertDescription } from "~/components/ui/alert";
+import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "~/components/ui/empty";
+import { Input } from "~/components/ui/input";
+import { Textarea } from "~/components/ui/textarea";
+import { generateRandomSecret } from "~/lib/crypto";
+import { VaultFormSchema } from "~/lib/formSchemas";
+import { formInput } from "~/lib/formisch";
+import { canEdit } from "~/lib/returnTo";
+import { useVault } from "~/queries/hooks";
+import { qk } from "~/queries/keys";
+import { useAuth } from "~/state/auth";
 
 export function VaultPage() {
-  const navigate = useNavigate();
-  const { logout, user } = useAuthStore();
-
-  const workspaceSlug = useAuthStore((s) => s.activeWorkspaceSlug);
+  const auth = useAuth();
+  const queryClient = useQueryClient();
   // Vault access is developer, admin or owner only (enforced by the backend).
-  const editable = canEdit(useAuthStore(selectActiveRole));
+  const editable = () => canEdit(auth.activeRole());
+  const vault = useVault();
+  const [showAdd, setShowAdd] = createSignal(false);
+  const [deleteTarget, setDeleteTarget] = createSignal<string | null>(null);
+  const [revealed, setRevealed] = createSignal<Record<string, string>>({});
+  const [copiedKey, setCopiedKey] = createSignal<string | null>(null);
+  const form = createForm({ schema: VaultFormSchema });
 
-  const [keys, setKeys] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [newKey, setNewKey] = useState("");
-  const [newValue, setNewValue] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [revealedValues, setRevealedValues] = useState<Record<string, string>>(
-    {},
-  );
-  const [visibleKeys, setVisibleKeys] = useState<Set<string>>(new Set());
-  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const refresh = () => {
+    const slug = auth.activeSlug();
+    if (slug) void queryClient.invalidateQueries({ queryKey: qk.vault(slug) });
+  };
 
-  const loadKeys = useCallback(
-    async (isCancelled: () => boolean = () => false) => {
-      if (isCancelled()) return;
-      setLoading(true);
-      setError(null);
-      try {
-        const res = await vaultApi.list();
-        if (!isCancelled()) setKeys(res.keys);
-      } catch (e) {
-        console.error("Failed to load vault keys", e);
-        if (!isCancelled()) setError("Failed to load credentials");
-      } finally {
-        if (!isCancelled()) setLoading(false);
-      }
+  const store = useMutation(() => ({
+    mutationFn: (input: { key: string; value: string }) =>
+      vaultApi.store(input.key, input.value),
+    onSuccess: () => {
+      refresh();
+      setShowAdd(false);
+      reset(form);
+      notifySuccess("Secret saved");
     },
-    [],
-  );
+    onError: (err) => notifyError(err, "Failed to store the credential"),
+  }));
 
-  // Drop everything from the previous workspace, then reload.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: workspaceSlug is the trigger
-  useEffect(() => {
-    let cancelled = false;
-    setKeys([]);
-    setRevealedValues({});
-    setVisibleKeys(new Set());
-    setShowAddForm(false);
-    if (editable) loadKeys(() => cancelled);
-    else setLoading(false);
-    return () => {
-      cancelled = true;
-    };
-  }, [loadKeys, workspaceSlug, editable]);
+  const remove = useMutation(() => ({
+    mutationFn: (key: string) => vaultApi.delete(key),
+    onSuccess: (_res, key) => {
+      setRevealed((prev) => {
+        const { [key]: _gone, ...rest } = prev;
+        return rest;
+      });
+      refresh();
+      notifySuccess("Secret deleted");
+    },
+    onError: (err) => notifyError(err, "Failed to delete the credential"),
+  }));
 
-  const handleStore = async () => {
-    if (!newKey.trim() || !newValue.trim()) {
-      setError("Key and value are required");
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    try {
-      await vaultApi.store(newKey.trim(), newValue.trim());
-      setNewKey("");
-      setNewValue("");
-      setShowAddForm(false);
-      await loadKeys();
-    } catch (e) {
-      console.error("Failed to store credential", e);
-      setError("Failed to store credential");
-    } finally {
-      setSaving(false);
+  const reveal = useMutation(() => ({
+    mutationFn: async (key: string) => ({ ...(await vaultApi.get(key)), key }),
+    onSuccess: ({ key, value }) =>
+      setRevealed((prev) => ({ ...prev, [key]: value })),
+    onError: (err) => notifyError(err, "Failed to retrieve the credential"),
+  }));
+
+  const toggleReveal = (key: string) => {
+    if (revealed()[key] !== undefined) {
+      setRevealed((prev) => {
+        const { [key]: _hidden, ...rest } = prev;
+        return rest;
+      });
+    } else {
+      reveal.mutate(key);
     }
   };
 
-  const handleDelete = async (key: string) => {
-    setSaving(true);
-    setError(null);
+  const copy = async (key: string) => {
     try {
-      await vaultApi.delete(key);
-      setRevealedValues((prev) => {
-        const n = { ...prev };
-        delete n[key];
-        return n;
-      });
-      setVisibleKeys((prev) => {
-        const n = new Set(prev);
-        n.delete(key);
-        return n;
-      });
-      setDeleteTarget(null);
-      await loadKeys();
-    } catch (e) {
-      console.error("Failed to delete credential", e);
-      setError("Failed to delete credential");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const toggleReveal = async (key: string) => {
-    const ws = useAuthStore.getState().activeWorkspaceSlug;
-    if (visibleKeys.has(key)) {
-      setVisibleKeys((prev) => {
-        const n = new Set(prev);
-        n.delete(key);
-        return n;
-      });
-      return;
-    }
-    try {
-      const res = await vaultApi.get(key);
-      if (useAuthStore.getState().activeWorkspaceSlug !== ws) return;
-      setRevealedValues((prev) => ({ ...prev, [key]: res.value }));
-      setVisibleKeys((prev) => new Set(prev).add(key));
-    } catch (e) {
-      console.error("Failed to retrieve credential", e);
-      if (useAuthStore.getState().activeWorkspaceSlug !== ws) return;
-      setError("Failed to retrieve credential");
-    }
-  };
-
-  const copyToClipboard = async (key: string) => {
-    try {
-      let value = revealedValues[key];
-      if (!value) {
-        const res = await vaultApi.get(key);
-        value = res.value;
-      }
+      const value = revealed()[key] ?? (await vaultApi.get(key)).value;
       await navigator.clipboard.writeText(value);
       setCopiedKey(key);
       setTimeout(() => setCopiedKey(null), 2000);
-    } catch (e) {
-      console.error("Failed to copy", e);
-      setError("Failed to copy to clipboard");
+    } catch (err) {
+      await notifyError(err, "Failed to copy to the clipboard");
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-950">
-      {/* Top bar */}
-      <div className="border-b border-slate-800">
-        <div className="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-q8-600 flex items-center justify-center">
-              <span className="text-xs font-bold text-white">q8</span>
-            </div>
-            <div>
-              <h1 className="text-lg font-semibold text-slate-100">q8run</h1>
-              <p className="text-xs text-slate-500">Credential Vault</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <WorkspaceSelector />
-            {user && (
-              <span className="text-xs text-slate-500">{user.email}</span>
-            )}
-            <button
-              type="button"
-              onClick={() => navigate("/")}
-              className="px-3 py-2 text-slate-300 hover:bg-slate-800 text-sm rounded-lg transition-colors border border-slate-700"
-              title="Back to flows"
+    <PageShell>
+      <PageHeader
+        title="Credential vault"
+        description="API keys and secrets, encrypted at rest (AES-256-GCM). Flows refer to them by key; values never enter a flow."
+        actions={
+          <Button disabled={!editable()} onClick={() => setShowAdd(true)}>
+            <Plus /> Add secret
+          </Button>
+        }
+      />
+
+      <Show
+        when={editable()}
+        fallback={
+          <Alert>
+            <AlertDescription>
+              Your role in this workspace does not allow access to credentials.
+            </AlertDescription>
+          </Alert>
+        }
+      >
+        <Errored
+          fallback={(err, retry) => (
+            <Alert variant="destructive" role="alert">
+              <AlertDescription class="flex items-center justify-between gap-4">
+                <span>Failed to load credentials: {String(err())}</span>
+                <Button size="sm" variant="outline" onClick={retry}>
+                  Try again
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
+        >
+          <Loading fallback={<PageLoading label="Loading credentials…" />}>
+            <Show
+              when={vault.data.length > 0}
+              fallback={
+                <Empty class="border">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <KeyRound />
+                    </EmptyMedia>
+                    <EmptyTitle>No secrets yet</EmptyTitle>
+                    <EmptyDescription>
+                      Add an API key or token once, then pick it from any node
+                      that needs credentials.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <Button onClick={() => setShowAdd(true)}>
+                      <Plus /> Add secret
+                    </Button>
+                  </EmptyContent>
+                </Empty>
+              }
             >
-              Back
-            </button>
-            <button
-              type="button"
-              onClick={logout}
-              className="p-2 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition-colors"
-              title="Sign out"
-            >
-              <LogOut size={16} />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Content */}
-      <div className="max-w-5xl mx-auto px-6 py-8">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-6">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-slate-800 flex items-center justify-center">
-              <Shield size={20} className="text-slate-400" />
-            </div>
-            <div>
-              <h2 className="text-xl font-semibold text-slate-100">
-                Credential Vault
-              </h2>
-              <p className="text-xs text-slate-500 mt-1">
-                Securely store and manage API keys and secrets (AES-256-GCM
-                encrypted)
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowAddForm(true)}
-            disabled={!editable}
-            className="flex items-center gap-2 px-4 py-2 bg-q8-600 hover:bg-q8-700
-              text-white text-sm font-medium rounded-lg transition-colors
-              disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Plus size={16} />
-            Add Secret
-          </button>
-        </div>
-
-        {/* Error banner */}
-        {error && (
-          <div className="mb-6 bg-red-900/20 border border-red-700 rounded-lg p-4 flex items-start gap-3">
-            <AlertTriangle
-              size={16}
-              className="text-red-400 mt-0.5 flex-shrink-0"
-            />
-            <div>
-              <p className="text-sm text-red-300">{error}</p>
-            </div>
-          </div>
-        )}
-
-        {/* Add credential form */}
-        {showAddForm && (
-          <div className="mb-6 bg-slate-900 border border-slate-700 rounded-lg p-6">
-            <h3 className="text-sm font-medium text-slate-200 mb-4">
-              Add New Credential
-            </h3>
-            <div className="space-y-4">
-              <div>
-                <label
-                  htmlFor="vault-key"
-                  className="block text-xs font-medium text-slate-400 mb-2"
-                >
-                  Key Name
-                </label>
-                <input
-                  id="vault-key"
-                  type="text"
-                  value={newKey}
-                  onChange={(e) => setNewKey(e.target.value)}
-                  onKeyDown={(e) =>
-                    e.key === "Enter" && !e.shiftKey && handleStore()
-                  }
-                  placeholder="e.g., openai_api_key"
-                  className="w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-2
-                    text-sm text-slate-200 placeholder-slate-500 focus:outline-none
-                    focus:border-q8-500"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="vault-value"
-                  className="block text-xs font-medium text-slate-400 mb-2"
-                >
-                  Secret Value
-                </label>
-                <textarea
-                  id="vault-value"
-                  value={newValue}
-                  onChange={(e) => setNewValue(e.target.value)}
-                  placeholder="Your API key or secret..."
-                  className="w-full bg-slate-800 border border-slate-700 rounded-md px-3 py-2
-                    text-sm text-slate-200 placeholder-slate-500 focus:outline-none
-                    focus:border-q8-500 font-mono resize-none"
-                  rows={3}
-                />
-                <button
-                  type="button"
-                  onClick={() => setNewValue(generateRandomSecret())}
-                  className="mt-2 flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700
-                    text-slate-300 text-xs rounded-md transition-colors border border-slate-700"
-                  title="Generate random 256-bit secret"
-                >
-                  <Dices size={14} />
-                  Generate Random Secret
-                </button>
-              </div>
-              <div className="flex gap-3 justify-end">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAddForm(false);
-                    setNewKey("");
-                    setNewValue("");
-                    setError(null);
-                  }}
-                  className="px-4 py-2 text-slate-400 hover:bg-slate-800 text-sm
-                    rounded-md transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleStore}
-                  disabled={saving || !newKey.trim() || !newValue.trim()}
-                  className="flex items-center gap-2 px-4 py-2 bg-q8-600 hover:bg-q8-700
-                    disabled:bg-slate-700 disabled:cursor-not-allowed text-white text-sm
-                    rounded-md transition-colors"
-                >
-                  {saving && <Loader2 size={14} className="animate-spin" />}
-                  Save
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Credentials list */}
-        {!editable ? (
-          <p className="text-center text-slate-500 py-20 text-sm">
-            Your role in this workspace does not allow access to credentials.
-          </p>
-        ) : loading ? (
-          <div className="text-center text-slate-500 py-20">
-            <Loader2 size={24} className="animate-spin mx-auto mb-3" />
-            <p>Loading credentials...</p>
-          </div>
-        ) : keys.length === 0 ? (
-          <div className="text-center py-20">
-            <div className="w-16 h-16 rounded-full bg-slate-800 flex items-center justify-center mx-auto mb-4">
-              <Shield size={24} className="text-slate-600" />
-            </div>
-            <h3 className="text-lg font-medium text-slate-300 mb-2">
-              No secrets yet
-            </h3>
-            <p className="text-sm text-slate-500 mb-4">
-              Add your first API key or secret
-            </p>
-            <button
-              type="button"
-              onClick={() => setShowAddForm(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-q8-600 hover:bg-q8-700
-                text-white text-sm font-medium rounded-lg transition-colors"
-            >
-              <Plus size={14} />
-              Add Secret
-            </button>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {keys.map((key) => {
-              const isVisible = visibleKeys.has(key);
-              const value = revealedValues[key];
-              const isCopied = copiedKey === key;
-
-              return (
-                <div
-                  key={key}
-                  className="bg-slate-900 border border-slate-800 hover:border-slate-700
-                    rounded-lg p-4 transition-colors group"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex-1 min-w-0">
-                      <h4 className="text-sm font-medium text-slate-200 group-hover:text-white break-all">
-                        {key}
-                      </h4>
-                      <div className="mt-2">
-                        {isVisible && value ? (
-                          <code
-                            className="text-xs bg-slate-800 text-slate-300 px-2 py-1 rounded
-                            block break-all max-w-lg overflow-x-auto font-mono"
-                          >
-                            {value}
+              <ul class="grid gap-2">
+                <For each={vault.data}>
+                  {(key) => (
+                    <li class="rounded-lg border bg-card p-4">
+                      <div class="flex items-center justify-between gap-4">
+                        <div class="min-w-0 flex-1">
+                          <h2 class="break-all text-sm font-medium">{key}</h2>
+                          <code class="mt-2 block max-w-lg overflow-x-auto break-all rounded bg-muted px-2 py-1 font-mono text-xs">
+                            {revealed()[key] ?? "••••••••••••••••"}
                           </code>
-                        ) : (
-                          <code
-                            className="text-xs bg-slate-800 text-slate-600 px-2 py-1 rounded
-                            block font-mono"
+                        </div>
+                        <div class="flex shrink-0 items-center gap-1">
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            aria-label={
+                              revealed()[key] !== undefined
+                                ? `Hide ${key}`
+                                : `Reveal ${key}`
+                            }
+                            onClick={() => toggleReveal(key)}
                           >
-                            ••••••••••••••••
-                          </code>
-                        )}
+                            {revealed()[key] !== undefined ? (
+                              <EyeOff />
+                            ) : (
+                              <Eye />
+                            )}
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            aria-label={`Copy ${key}`}
+                            onClick={() => copy(key)}
+                          >
+                            <Copy
+                              class={copiedKey() === key ? "text-success" : ""}
+                            />
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            class="text-destructive"
+                            aria-label={`Delete ${key}`}
+                            onClick={() => setDeleteTarget(key)}
+                          >
+                            <Trash2 />
+                          </Button>
+                        </div>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2 ml-4 flex-shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => toggleReveal(key)}
-                        className="p-2 text-slate-400 hover:text-slate-200 hover:bg-slate-800
-                          rounded transition-colors opacity-0 group-hover:opacity-100"
-                        title={isVisible ? "Hide" : "Reveal"}
-                      >
-                        {isVisible ? <EyeOff size={16} /> : <Eye size={16} />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard(key)}
-                        className="p-2 text-slate-400 hover:text-slate-200 hover:bg-slate-800
-                          rounded transition-colors opacity-0 group-hover:opacity-100"
-                        title="Copy to clipboard"
-                      >
-                        <Copy
-                          size={16}
-                          className={
-                            isCopied ? "text-green-400" : "text-slate-400"
-                          }
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(key)}
-                        className="p-2 text-slate-400 hover:text-red-400 hover:bg-red-900/30
-                          rounded transition-colors opacity-0 group-hover:opacity-100"
-                        title="Delete"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+          </Loading>
+        </Errored>
+      </Show>
+
+      <Dialog
+        open={showAdd()}
+        onOpenChange={(open) => {
+          setShowAdd(open);
+          if (!open) reset(form);
+        }}
+      >
+        <DialogContent>
+          <Form
+            of={form}
+            class="flex flex-col gap-4"
+            onSubmit={(output) =>
+              store.mutate({
+                key: output.key.trim(),
+                value: output.value.trim(),
+              })
+            }
+          >
+            <DialogHeader>
+              <DialogTitle>Add a secret</DialogTitle>
+              <DialogDescription>
+                Stored encrypted. Reading it back needs developer access or
+                above.
+              </DialogDescription>
+            </DialogHeader>
+            <Field of={form} path={["key"]}>
+              {(field) => (
+                <FormField
+                  label="Key name"
+                  htmlFor="vault-key"
+                  hint="Nodes refer to the secret by this name."
+                  error={field.errors?.[0]}
+                >
+                  <Input
+                    {...formInput(field)}
+                    id="vault-key"
+                    placeholder="e.g. openai_api_key"
+                    value={field.input ?? ""}
+                  />
+                </FormField>
+              )}
+            </Field>
+            <Field of={form} path={["value"]}>
+              {(field) => (
+                <FormField
+                  label="Secret value"
+                  htmlFor="vault-value"
+                  error={field.errors?.[0]}
+                >
+                  <Textarea
+                    {...formInput(field)}
+                    id="vault-value"
+                    rows={3}
+                    class="font-mono"
+                    placeholder="Your API key or secret…"
+                    value={field.input ?? ""}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    class="w-fit"
+                    onClick={() =>
+                      setInput(form, {
+                        path: ["value"],
+                        input: generateRandomSecret(),
+                      })
+                    }
+                  >
+                    <Dices /> Generate random 256-bit secret
+                  </Button>
+                </FormField>
+              )}
+            </Field>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setShowAdd(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={store.isPending}>
+                {store.isPending ? <Spinner /> : null} Save
+              </Button>
+            </DialogFooter>
+          </Form>
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
-        open={!!deleteTarget}
-        title="Delete Credential"
+        open={deleteTarget() !== null}
+        title="Delete credential"
+        subtitle="Nodes that use it will fail until it is replaced."
         confirmLabel="Delete"
-        loading={saving}
-        variant="danger"
-        onConfirm={() => deleteTarget && handleDelete(deleteTarget)}
+        onConfirm={() => {
+          const key = deleteTarget();
+          setDeleteTarget(null);
+          if (key) remove.mutate(key);
+        }}
         onCancel={() => setDeleteTarget(null)}
       >
-        Are you sure you want to delete{" "}
-        <span className="font-medium text-white">"{deleteTarget}"</span>?
+        Delete{" "}
+        <span class="font-medium text-foreground">“{deleteTarget()}”</span>?
       </ConfirmDialog>
-    </div>
+    </PageShell>
   );
 }

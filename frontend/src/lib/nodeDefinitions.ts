@@ -1,4 +1,3 @@
-import type { NodeCategory, PortDefinition, Q8NodeData } from "@/types/flow";
 import {
   AlignLeft,
   ArrowRightLeft,
@@ -35,12 +34,14 @@ import {
   Volume2,
   Webhook,
   Zap,
-} from "lucide-react";
+} from "@lucide/solid";
+import type { Component } from "solid-js";
+import type { NodeCategory, PortDefinition, Q8NodeData } from "~/types/flow";
 
 /** Centralized icon registry - add new icons here only. */
 export const NODE_ICON_MAP: Record<
   string,
-  React.ComponentType<{ size?: number; className?: string }>
+  Component<{ size?: number; class?: string }>
 > = {
   Globe,
   ArrowRightLeft,
@@ -843,6 +844,7 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
       accountSid: "",
       authToken: "",
       fromNumber: "",
+      baseUrl: "",
       timeout: 10000,
     },
   },
@@ -880,6 +882,7 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
       provider: "openai",
       model: "whisper-1",
       apiKey: "",
+      baseUrl: "",
       language: "",
       timeout: 30000,
     },
@@ -899,6 +902,7 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
       provider: "openai",
       model: "tts-1",
       apiKey: "",
+      baseUrl: "",
       voice: "alloy",
       timeout: 30000,
     },
@@ -986,7 +990,19 @@ export function createNodeData(def: NodeDefinition): Q8NodeData {
     icon: def.icon,
     config: { ...def.defaultConfig },
     status: "idle",
+    disabled: false,
     inputs: def.inputs,
     outputs: def.outputs,
   };
+}
+
+/** Finds a definition among the built-in nodes and the given plugin nodes. */
+export function findNodeDefinitionIn(
+  type: string,
+  pluginDefinitions: readonly NodeDefinition[],
+): NodeDefinition | undefined {
+  return (
+    NODE_DEFINITIONS.find((d) => d.type === type) ??
+    pluginDefinitions.find((d) => d.type === type)
+  );
 }

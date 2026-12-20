@@ -1,0 +1,162 @@
+/*
+ * Design tokens: the only file with literal colours.
+ *
+ * Brand: ONE flat signal colour, vermilion (the logo's colour), carried into
+ * the UI as the single accent: primary buttons, the focus ring, selection and
+ * "on" states. Everything else stays neutral greys from the SolidUI preset.
+ * Vermilion is used as a FILL or ring only, never for small text (3.29:1 on
+ * white), so links and labels stay in the foreground colour. Fills that carry
+ * text (primary buttons, "on" states) use --brand-strong, the same hue a step
+ * deeper, with white on top (4.72:1). Status colours sit on other hues so
+ * they cannot be mistaken for it:
+ *
+ *   hue   token
+ *    10   --error            crimson/pink-red
+ *    38   --brand            vermilion
+ *    85   --warning          amber
+ *   150   --success          green
+ *   255   --info             blue
+ *
+ * No gradients, no glow. Status text tokens hold >= 4.5:1 on the page and on a
+ * 12% tint of themselves in both themes; category and port colours >= 3:1.
+ */
+
+:root {
+  /* The logo's vermilion: logo, focus ring, anything that is not behind text. */
+  --brand: #ff4f1f;
+  --brand-foreground: #0b0b0c;
+  /*
+   * The same hue (OKLCH 35) one step deeper, for fills that carry text: white
+   * on it is 4.72:1, where white on --brand is 3.29:1 and near-black on --brand
+   * (5.99:1) reads weakly on such a saturated orange.
+   */
+  --brand-strong: #d63907;
+  --brand-strong-foreground: #ffffff;
+
+  /* The accent: primary and sidebar primary are the deeper brand (white text); the rings keep the logo colour. */
+  --primary: var(--brand-strong);
+  --primary-foreground: var(--brand-strong-foreground);
+  --ring: var(--brand);
+  --sidebar-primary: var(--brand-strong);
+  --sidebar-primary-foreground: var(--brand-strong-foreground);
+  --sidebar-ring: var(--brand);
+
+  /* Status: text-safe on the page and on a 12% tint of itself. */
+  --success: oklch(0.5 0.13 150);
+  --success-foreground: oklch(0.985 0 0);
+  --warning: oklch(0.52 0.12 75);
+  --warning-foreground: oklch(0.985 0 0);
+  --info: oklch(0.5 0.15 255);
+  --info-foreground: oklch(0.985 0 0);
+  --error: oklch(0.5 0.2 10);
+  --error-foreground: oklch(0.985 0 0);
+
+  /* Control outlines (inputs, selects, outline buttons) must reach 3:1 against the page (WCAG 1.4.11). */
+  --input: oklch(0.62 0 0);
+
+  /* Preset muted text is 4.34:1 on muted surfaces; this holds 4.5:1 there. */
+  --muted-foreground: oklch(0.5 0 0);
+
+  /* SolidUI's destructive is the error colour, not a red-orange next to the brand. */
+  --destructive: var(--error);
+
+  /* Node categories: flat, same lightness and chroma, hues clear of the brand. */
+  --cat-input: oklch(0.5 0.09 150);
+  --cat-process: oklch(0.5 0.09 255);
+  --cat-output: oklch(0.5 0.09 85);
+  --cat-logic: oklch(0.5 0.09 295);
+  --cat-data: oklch(0.5 0.09 200);
+  --cat-ai: oklch(0.5 0.09 335);
+  --cat-communication: oklch(0.5 0.09 120);
+  --cat-security: oklch(0.5 0.09 260);
+  --cat-plugin: oklch(0.5 0 0);
+
+  /* Port data types share the category hues; errors use the error colour. */
+  --port-any: oklch(0.55 0 0);
+  --port-string: var(--cat-input);
+  --port-number: var(--cat-process);
+  --port-boolean: var(--cat-output);
+  --port-object: var(--cat-logic);
+  --port-array: var(--cat-ai);
+  --port-binary: var(--cat-data);
+  --port-error: var(--error);
+
+  /* Code highlighting. */
+  --cm-keyword: #7c3aed;
+  --cm-string: #047857;
+  --cm-number: #b45309;
+  --cm-comment: #6b7280;
+  --cm-function: #1d4ed8;
+  --cm-type: #0e7490;
+  --cm-property: #be185d;
+  --cm-punctuation: #6b7280;
+}
+
+.dark {
+  /* Same accent; control outlines are white at 40% to reach 3:1 on the dark page. */
+  --input: oklch(1 0 0 / 40%);
+  --primary: var(--brand-strong);
+  --primary-foreground: var(--brand-strong-foreground);
+  --ring: var(--brand);
+  --sidebar-primary: var(--brand-strong);
+  --sidebar-primary-foreground: var(--brand-strong-foreground);
+  --sidebar-ring: var(--brand);
+
+  --success: oklch(0.82 0.15 150);
+  --success-foreground: oklch(0.145 0 0);
+  --warning: oklch(0.84 0.14 85);
+  --warning-foreground: oklch(0.145 0 0);
+  --info: oklch(0.8 0.11 250);
+  --info-foreground: oklch(0.145 0 0);
+  --error: oklch(0.8 0.14 10);
+  --error-foreground: oklch(0.145 0 0);
+
+  --cat-input: oklch(0.76 0.09 150);
+  --cat-process: oklch(0.76 0.09 255);
+  --cat-output: oklch(0.76 0.09 85);
+  --cat-logic: oklch(0.76 0.09 295);
+  --cat-data: oklch(0.76 0.09 200);
+  --cat-ai: oklch(0.76 0.09 335);
+  --cat-communication: oklch(0.76 0.09 120);
+  --cat-security: oklch(0.76 0.09 260);
+  --cat-plugin: oklch(0.76 0 0);
+  --port-any: oklch(0.7 0 0);
+
+  --primary: var(--brand-strong);
+  --primary-foreground: var(--brand-strong-foreground);
+  --ring: var(--brand);
+  --sidebar-primary: var(--brand-strong);
+  --sidebar-primary-foreground: var(--brand-strong-foreground);
+  --sidebar-ring: var(--brand);
+
+  --cm-keyword: #c4b5fd;
+  --cm-string: #6ee7b7;
+  --cm-number: #fcd34d;
+  --cm-comment: #94a3b8;
+  --cm-function: #93c5fd;
+  --cm-type: #67e8f9;
+  --cm-property: #f9a8d4;
+  --cm-punctuation: #94a3b8;
+}
+
+@theme inline {
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-error: var(--error);
+  --color-error-foreground: var(--error-foreground);
+  --color-cat-input: var(--cat-input);
+  --color-cat-process: var(--cat-process);
+  --color-cat-output: var(--cat-output);
+  --color-cat-logic: var(--cat-logic);
+  --color-cat-data: var(--cat-data);
+  --color-cat-ai: var(--cat-ai);
+  --color-cat-communication: var(--cat-communication);
+  --color-cat-security: var(--cat-security);
+  --color-cat-plugin: var(--cat-plugin);
+}

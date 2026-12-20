@@ -19,6 +19,7 @@ pub struct SttNode {
     name: String,
     provider: String, // "openai", "google", "deepgram"
     api_key: String,
+    base_url: String, // OpenAI-compatible endpoint; empty = api.openai.com
     model: String,
     language: String, // default ""
     timeout_ms: u64,
@@ -98,6 +99,7 @@ impl NodeExecutor for SttNode {
             "name" => name: str,
             "provider" => provider: str_lower,
             "apiKey" => api_key: str,
+            "baseUrl" => base_url: str,
             "model" => model: str,
             "language" => language: str,
             "timeout" => timeout_ms: u64,
@@ -122,6 +124,16 @@ impl NodeExecutor for SttNode {
 }
 
 impl SttNode {
+    /// The OpenAI-compatible endpoint, `baseUrl` when set. Requests still go
+    /// through the egress policy, so a private address needs `Q8_EGRESS_ALLOW`.
+    fn transcription_url(&self) -> String {
+        crate::utils::http_helpers::resolve_api_url(
+            &self.base_url,
+            "https://api.openai.com/v1",
+            "/audio/transcriptions",
+        )
+    }
+
     /// Call OpenAI Whisper API for transcription
     async fn call_openai(
         &self,
@@ -130,7 +142,7 @@ impl SttNode {
         language: &str,
         timeout: std::time::Duration,
     ) -> Result<serde_json::Value, String> {
-        let url = "https://api.openai.com/v1/audio/transcriptions";
+        let url = self.transcription_url();
 
         let model = if self.model.is_empty() {
             "whisper-1".to_string()
@@ -153,7 +165,7 @@ impl SttNode {
         };
 
         let resp = client
-            .post(url)?
+            .post(&url)?
             .bearer_auth(&self.api_key)
             .timeout(timeout)
             .multipart(form)
@@ -425,6 +437,7 @@ node_factory!(SttNodeFactory, SttNode, "stt", {
     name: "STT".to_string(),
     provider: "openai".to_string(),
     api_key: String::new(),
+    base_url: String::new(),
     model: "whisper-1".to_string(),
     language: String::new(),
     timeout_ms: 30000
@@ -534,6 +547,7 @@ mod tests {
             name: "STT Node".to_string(),
             provider: "openai".to_string(),
             api_key: "test-key".to_string(),
+            base_url: String::new(),
             model: "whisper-1".to_string(),
             language: "en".to_string(),
             timeout_ms: 60000,
@@ -554,6 +568,7 @@ mod tests {
             name: "STT Node".to_string(),
             provider: "openai".to_string(),
             api_key: String::new(),
+            base_url: String::new(),
             model: "whisper-1".to_string(),
             language: String::new(),
             timeout_ms: 30000,
@@ -571,6 +586,7 @@ mod tests {
             name: "STT Node".to_string(),
             provider: "invalid".to_string(),
             api_key: "test-key".to_string(),
+            base_url: String::new(),
             model: "whisper-1".to_string(),
             language: String::new(),
             timeout_ms: 30000,
@@ -586,5 +602,31 @@ mod tests {
     fn test_stt_node_factory() {
         let factory = SttNodeFactory;
         assert_eq!(factory.node_type(), "stt");
+    }
+
+    #[tokio::test]
+    async fn base_url_points_the_openai_provider_at_a_compatible_endpoint() {
+        let mut node = SttNode {
+            name: String::new(),
+            provider: "openai".into(),
+            api_key: "k".into(),
+            base_url: String::new(),
+            model: String::new(),
+
+            language: String::new(),
+            timeout_ms: 1000,
+        };
+        assert_eq!(
+            node.transcription_url(),
+            "https://api.openai.com/v1/audio/transcriptions"
+        );
+
+        node.configure(serde_json::json!({"baseUrl": "http://speech.internal:8000/v1/"}))
+            .await
+            .unwrap();
+        assert_eq!(
+            node.transcription_url(),
+            "http://speech.internal:8000/v1/audio/transcriptions"
+        );
     }
 }

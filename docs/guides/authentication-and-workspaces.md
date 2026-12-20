@@ -82,9 +82,13 @@ An unknown or foreign slug returns the same 404. A slug is a label, not a secret
 
 All of these are under `/api/v1/w/{slug}` and need admin or owner (the member list is readable by any member).
 
-- Members: `GET|POST /members` (add an existing user by `email` and `role`), `DELETE /members/{user_id}`.
+- Members: `GET|POST /members` (add an existing user by `email` and `role`), `DELETE /members/{user_id}`. Each member in the list carries `joined_at`.
 - Invite links: `GET|POST /invites` (`role`, optional `email` pin, `expires_in_hours`, `max_uses`), `DELETE /invites/{invite_id}` ([ADR 0006](../decisions/0006-workspace-invitations.md)). The token (prefix `q8inv_`) is shown once. Defaults: 7 days, single use. The invitee opens `/invite/{token}`, signs in or registers, and `POST /api/v1/invites/{token}/accept` joins them. Invalid, expired, revoked and used-up invites are one indistinguishable 404.
 - Group mappings: `GET|POST /group-mappings` (`oidc_group`, `role`), `DELETE /group-mappings/{mapping_id}` ([ADR 0005](../decisions/0005-oidc-group-role-mapping.md)). Reconciled at OIDC login and when mappings change; the highest mapped role wins. Manual memberships are never changed. Group names are case-sensitive exact matches (Keycloak full-path groups need the path). IdP revocations apply at the user's next SSO login; sessions last 24 hours.
+
+## Activity log
+
+Admins and owners can read who did what in a workspace: `GET /audit-events?limit=&before=&action=` (newest first, at most 200 per page, `before` is the `next_cursor` of the previous page, `action` is an exact action such as `flow.deploy` or a prefix such as `flow.`). The editor shows it under workspace settings, Activity. Recorded: flow create, delete, deploy, manual run (not runs started by hooks or schedules, which are in the flow's execution history) and stop; vault store and delete (key name only); member add and remove; invite create, revoke and accept; SSO group mapping create and delete. Credential values, invite tokens and invited email addresses are never recorded. Events cannot be changed or deleted through the application (database policies and triggers enforce it). There is no export or retention setting, and a database administrator can still alter them; an event is skipped, with an error in the server log, if its write fails ([ADR 0027](../decisions/0027-workspace-audit-log.md)).
 
 ## Flow revisions and presence
 

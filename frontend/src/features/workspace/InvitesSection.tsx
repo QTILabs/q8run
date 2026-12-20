@@ -1,60 +1,63 @@
+import { Field, Form, createForm } from "@formisch/solid/v2";
+import { Copy, Plus, Trash2 } from "@lucide/solid";
+import { useMutation, useQueryClient } from "@tanstack/solid-query";
+import { Errored, For, Loading, Show, createSignal } from "solid-js";
+import { workspacesApi } from "~/api/workspaces";
+import { FormField } from "~/components/common/FormField";
+import { FORM_GRID, FormAction } from "~/components/common/FormGrid";
+import { OptionSelect } from "~/components/common/OptionSelect";
+import { RoleBadge } from "~/components/common/RoleBadge";
+import { PageLoading } from "~/components/common/Spinner";
+import { notifyError } from "~/components/common/notify";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
 import {
-  type CreatedInvite,
-  type GrantableRole,
-  type Invite,
-  workspacesApi,
-} from "@/api/workspaces";
-import { Copy, Loader2, Plus, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "~/components/ui/table";
+import { InviteFormSchema } from "~/lib/formSchemas";
+import { formInput } from "~/lib/formisch";
+import type { CreatedInvite, GrantableRole } from "~/lib/schemas";
+import { useInvites } from "~/queries/hooks";
+import { qk } from "~/queries/keys";
+import { GRANTABLE_ROLES } from "./MembersSection";
 
-const inputClass =
-  "bg-slate-800 border border-slate-700 rounded-md px-3 py-2 text-sm text-slate-200";
+export function InvitesSection(props: { slug: string }) {
+  const queryClient = useQueryClient();
+  const invites = useInvites();
+  const [created, setCreated] = createSignal<CreatedInvite | null>(null);
+  const [copied, setCopied] = createSignal(false);
+  const form = createForm({
+    schema: InviteFormSchema,
+    initialInput: {
+      role: "viewer",
+      email: "",
+      expiresInHours: 168,
+      maxUses: "1",
+    },
+  });
 
-export function InvitesSection({ slug }: { slug: string }) {
-  const [invites, setInvites] = useState<Invite[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [role, setRole] = useState<GrantableRole>("viewer");
-  const [email, setEmail] = useState("");
-  const [hours, setHours] = useState(168);
-  const [maxUses, setMaxUses] = useState(1);
-  const [saving, setSaving] = useState(false);
-  const [created, setCreated] = useState<CreatedInvite | null>(null);
-  const [copied, setCopied] = useState(false);
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: qk.invites(props.slug) });
 
-  const load = useCallback(async (id: string, isCancelled: () => boolean) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const list = await workspacesApi.listInvites(id);
-      if (!isCancelled()) setInvites(list);
-    } catch {
-      if (!isCancelled()) setError("Failed to load invites");
-    } finally {
-      if (!isCancelled()) setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    setInvites([]);
-    setCreated(null);
-    load(slug, () => cancelled);
-    return () => {
-      cancelled = true;
-    };
-  }, [load, slug]);
-
-  const create = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      const invite = await workspacesApi.createInvite(slug, {
-        role,
-        email: email.trim() || undefined,
-        expires_in_hours: hours,
-        max_uses: maxUses,
-      });
+  const create = useMutation(() => ({
+    mutationFn: (output: {
+      role: GrantableRole;
+      email: string;
+      expiresInHours: number;
+      maxUses: string;
+    }) =>
+      workspacesApi.createInvite(props.slug, {
+        role: output.role,
+        email: output.email || undefined,
+        expires_in_hours: output.expiresInHours,
+        max_uses: output.maxUses === "" ? null : Number(output.maxUses),
+      }),
+    onSuccess: (invite) => {
       // The token is shown once; the server stores only its hash.
       setCreated({
         ...invite,
@@ -63,190 +66,202 @@ export function InvitesSection({ slug }: { slug: string }) {
           : invite.url,
       });
       setCopied(false);
-      setEmail("");
-      await load(slug, () => false);
-    } catch {
-      setError("Failed to create invite");
-    } finally {
-      setSaving(false);
-    }
-  };
+      return refresh();
+    },
+    onError: (err) => notifyError(err, "Failed to create invite"),
+  }));
 
-  const revoke = async (id: string) => {
-    try {
-      await workspacesApi.revokeInvite(slug, id);
-      await load(slug, () => false);
-    } catch {
-      setError("Failed to revoke invite");
-    }
-  };
+  const revoke = useMutation(() => ({
+    mutationFn: (id: string) => workspacesApi.revokeInvite(props.slug, id),
+    onSuccess: () => refresh(),
+    onError: (err) => notifyError(err, "Failed to revoke invite"),
+  }));
 
   const copy = async () => {
-    if (!created) return;
+    const invite = created();
+    if (!invite) return;
     try {
-      await navigator.clipboard.writeText(created.url);
+      await navigator.clipboard.writeText(invite.url);
       setCopied(true);
     } catch {
-      setError("Copy failed; select the link and copy it manually");
+      await notifyError(
+        new Error("Copy failed; select the link and copy it manually"),
+        "Copy failed",
+      );
     }
   };
 
   return (
-    <section className="mb-10">
-      <h2 className="text-base font-medium text-slate-100">Invite links</h2>
-      <p className="text-sm text-slate-500 mt-1 mb-4">
+    <section class="mb-10">
+      <h2 class="text-base font-medium">Invite links</h2>
+      <p class="mb-4 mt-1 max-w-prose text-sm text-muted-foreground">
         Anyone with a link can join with the chosen role after signing in. Pin
-        an email to restrict who can accept.
+        an email to restrict who can accept; leave max uses empty for an
+        unlimited link (not allowed with an email).
       </p>
-      {error && (
-        <p role="alert" className="text-sm text-red-400 mb-3">
-          {error}
-        </p>
-      )}
-      <form
-        className="flex flex-wrap items-end gap-3 mb-6"
-        onSubmit={(e) => {
-          e.preventDefault();
-          create();
-        }}
+      <Form
+        of={form}
+        class={`${FORM_GRID} mb-6`}
+        onSubmit={(output) => create.mutate(output)}
       >
-        <div className="flex flex-col gap-1">
-          <label htmlFor="inv-role" className="text-xs text-slate-500">
-            Role
-          </label>
-          <select
-            id="inv-role"
-            value={role}
-            onChange={(e) => setRole(e.target.value as GrantableRole)}
-            className={inputClass}
-          >
-            <option value="viewer">viewer</option>
-            <option value="admin">admin</option>
-            <option value="developer">developer</option>
-          </select>
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="inv-email" className="text-xs text-slate-500">
-            Email (optional)
-          </label>
-          <input
-            id="inv-email"
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className={inputClass}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="inv-hours" className="text-xs text-slate-500">
-            Expires in (hours)
-          </label>
-          <input
-            id="inv-hours"
-            type="number"
-            min={1}
-            max={720}
-            value={hours}
-            onChange={(e) => setHours(Number(e.target.value))}
-            className={`${inputClass} w-28`}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="inv-uses" className="text-xs text-slate-500">
-            Max uses
-          </label>
-          <input
-            id="inv-uses"
-            type="number"
-            min={1}
-            max={1000}
-            value={maxUses}
-            onChange={(e) => setMaxUses(Number(e.target.value))}
-            className={`${inputClass} w-24`}
-          />
-        </div>
-        <button
-          type="submit"
-          disabled={saving}
-          className="flex items-center gap-2 px-3 py-2 bg-q8-600 hover:bg-q8-500 disabled:opacity-50 text-white text-sm rounded-lg"
-        >
-          <Plus size={14} aria-hidden="true" /> Create link
-        </button>
-      </form>
-
-      {created && (
-        <div className="mb-6 rounded-lg border border-slate-700 bg-slate-900 p-3">
-          <p className="text-xs text-slate-400 mb-2">
-            Copy this link now; it will not be shown again.
-          </p>
-          <div className="flex items-center gap-2">
-            <input
-              readOnly
-              aria-label="Invite link"
-              value={created.url}
-              onFocus={(e) => e.currentTarget.select()}
-              className={`${inputClass} flex-1 font-mono`}
-            />
-            <button
-              type="button"
-              onClick={copy}
-              className="flex items-center gap-2 px-3 py-2 text-slate-300 hover:bg-slate-800 text-sm rounded-lg border border-slate-700"
+        <Field of={form} path={["role"]}>
+          {(field) => (
+            <FormField label="Role" htmlFor="inv-role" class="sm:col-span-4">
+              <OptionSelect
+                id="inv-role"
+                value={field.input ?? "viewer"}
+                options={GRANTABLE_ROLES}
+                onChange={(next) => field.onInput(next as GrantableRole)}
+              />
+            </FormField>
+          )}
+        </Field>
+        <Field of={form} path={["email"]}>
+          {(field) => (
+            <FormField
+              label="Email (optional)"
+              htmlFor="inv-email"
+              class="sm:col-span-8"
+              error={field.errors?.[0]}
             >
-              <Copy size={14} aria-hidden="true" /> {copied ? "Copied" : "Copy"}
-            </button>
-          </div>
-        </div>
-      )}
+              <Input
+                {...formInput(field)}
+                id="inv-email"
+                type="email"
+                value={field.input ?? ""}
+              />
+            </FormField>
+          )}
+        </Field>
+        <Field of={form} path={["expiresInHours"]}>
+          {(field) => (
+            <FormField
+              label="Expires in (hours)"
+              htmlFor="inv-hours"
+              class="sm:col-span-4"
+              error={field.errors?.[0]}
+            >
+              <Input
+                {...formInput(field, { number: true })}
+                id="inv-hours"
+                type="number"
+                min={1}
+                max={720}
+                value={field.input === undefined ? "" : String(field.input)}
+              />
+            </FormField>
+          )}
+        </Field>
+        <Field of={form} path={["maxUses"]}>
+          {(field) => (
+            <FormField
+              label="Max uses"
+              htmlFor="inv-uses"
+              class="sm:col-span-4"
+              error={field.errors?.[0]}
+            >
+              <Input
+                {...formInput(field)}
+                id="inv-uses"
+                inputmode="numeric"
+                value={field.input ?? ""}
+              />
+            </FormField>
+          )}
+        </Field>
+        <FormAction class="sm:col-span-4">
+          <Button type="submit" disabled={create.isPending}>
+            <Plus /> Create link
+          </Button>
+        </FormAction>
+      </Form>
 
-      {loading ? (
-        <Loader2 className="animate-spin text-slate-500" size={20} />
-      ) : invites.length === 0 ? (
-        <p className="text-sm text-slate-500">No invite links yet.</p>
-      ) : (
-        <table className="w-full text-sm text-left">
-          <thead className="text-xs text-slate-500">
-            <tr>
-              <th className="py-2">Role</th>
-              <th className="py-2">Email</th>
-              <th className="py-2">Uses</th>
-              <th className="py-2">Expires</th>
-              <th className="py-2">Status</th>
-              <th className="py-2">
-                <span className="sr-only">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody className="text-slate-200">
-            {invites.map((i) => (
-              <tr key={i.id} className="border-t border-slate-800">
-                <td className="py-2">{i.role}</td>
-                <td className="py-2 break-all">
-                  {i.invited_email ?? "Anyone"}
-                </td>
-                <td className="py-2">
-                  {i.uses_count}/{i.max_uses ?? "∞"}
-                </td>
-                <td className="py-2">
-                  {new Date(i.expires_at).toLocaleString()}
-                </td>
-                <td className="py-2">{i.status}</td>
-                <td className="py-2 text-right">
-                  {i.status === "active" && (
-                    <button
-                      type="button"
-                      onClick={() => revoke(i.id)}
-                      aria-label="Revoke invite"
-                      className="p-2 text-slate-400 hover:text-red-400"
-                    >
-                      <Trash2 size={14} />
-                    </button>
+      <Show when={created()}>
+        {(invite) => (
+          <div class="mb-6 rounded-lg border bg-card p-4">
+            <p class="mb-2 text-sm">
+              Copy this link now; it will not be shown again.
+            </p>
+            <div class="flex items-center gap-2">
+              <Input
+                readonly
+                aria-label="Invite link"
+                value={invite().url}
+                onFocus={(e) => e.currentTarget.select()}
+              />
+              <Button type="button" variant="outline" onClick={copy}>
+                <Copy /> {copied() ? "Copied" : "Copy"}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Show>
+
+      <Errored
+        fallback={
+          <p role="alert" class="text-sm text-destructive">
+            Failed to load invites.
+          </p>
+        }
+      >
+        <Loading fallback={<PageLoading label="Loading invites…" />}>
+          <Show
+            when={invites.data.length > 0}
+            fallback={
+              <p class="text-sm text-muted-foreground">No invite links yet.</p>
+            }
+          >
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>For</TableHead>
+                  <TableHead>Role</TableHead>
+                  <TableHead>Uses</TableHead>
+                  <TableHead>Expires</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>
+                    <span class="sr-only">Actions</span>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <For each={invites.data}>
+                  {(invite) => (
+                    <TableRow>
+                      <TableCell class="break-all">
+                        {invite.invited_email ?? "Anyone"}
+                      </TableCell>
+                      <TableCell>
+                        <RoleBadge role={invite.role} />
+                      </TableCell>
+                      <TableCell>
+                        {invite.uses_count}/{invite.max_uses ?? "∞"}
+                      </TableCell>
+                      <TableCell>
+                        {new Date(invite.expires_at).toLocaleString()}
+                      </TableCell>
+                      <TableCell>{invite.status}</TableCell>
+                      <TableCell class="text-right">
+                        <Show when={invite.status === "active"}>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            class="text-destructive"
+                            aria-label="Revoke invite"
+                            onClick={() => revoke.mutate(invite.id)}
+                          >
+                            <Trash2 />
+                          </Button>
+                        </Show>
+                      </TableCell>
+                    </TableRow>
                   )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+                </For>
+              </TableBody>
+            </Table>
+          </Show>
+        </Loading>
+      </Errored>
     </section>
   );
 }

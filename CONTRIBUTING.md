@@ -52,7 +52,7 @@ q8run/
 │   └── q8run-api        # REST + WebSocket server (Axum)
 ├── bins/
 │   └── q8run-cli        # CLI binary (serves the editor with --features embed-ui)
-├── frontend/            # React + TypeScript visual editor
+├── frontend/            # Solid + TypeScript visual editor
 └── Cargo.toml           # Workspace root
 ```
 
@@ -96,8 +96,8 @@ cargo run --bin q8run -- serve
 
 ```bash
 cd frontend
-npm install
-npm run dev
+bun install
+bun run dev
 ```
 
 ### With Docker (local build)
@@ -116,8 +116,8 @@ cargo fmt --all
 cargo clippy --workspace -- -D warnings
 
 # Frontend
-npm run check
-npm run check:fix
+bun run check
+bun run check:fix
 ```
 
 All CI checks must pass before a PR can be merged.
@@ -210,7 +210,7 @@ q8run supports plugins compiled to WebAssembly. To create one:
 
 ## Frontend Contributions
 
-The frontend lives in `frontend/` and is built with React, TypeScript, React Flow, Zustand, and Tailwind CSS.
+The frontend lives in `frontend/` and is built with Solid 2, TypeScript, solid-flow, TanStack Query, SolidUI, and Tailwind CSS; Bun runs installs and scripts.
 
 - Node definitions are in `frontend/src/lib/`
 - The editor canvas and node palette are in `frontend/src/features/`

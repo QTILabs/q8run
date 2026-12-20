@@ -49,6 +49,8 @@ export interface Q8NodeData {
   icon: string;
   config: Record<string, unknown>;
   status: NodeStatus;
+  /** Switched off by the user: the run skips it and passes data through. */
+  disabled?: boolean;
   lastOutput?: unknown;
   inputs: PortDefinition[];
   outputs: PortDefinition[];
@@ -60,33 +62,40 @@ export type {
   FlowDetail,
   FlowListResponse,
   FlowSummary,
-} from "@/lib/schemas";
+} from "~/lib/schemas";
 
 export interface CreateFlowRequest {
   name: string;
   description?: string;
 }
 
-/** Port type color mapping */
+/** Port type colours: theme tokens (see styles/tokens.css), not literals. */
 export const PORT_COLORS: Record<PortType, string> = {
-  any: "#94A3B8",
-  string: "#22C55E",
-  number: "#3B82F6",
-  boolean: "#F59E0B",
-  object: "#8B5CF6",
-  array: "#EC4899",
-  binary: "#EF4444",
+  any: "var(--port-any)",
+  string: "var(--port-string)",
+  number: "var(--port-number)",
+  boolean: "var(--port-boolean)",
+  object: "var(--port-object)",
+  array: "var(--port-array)",
+  binary: "var(--port-binary)",
 };
 
-/** Node category color mapping */
+/** Colour of a port that carries errors. */
+export const ERROR_PORT_COLOR = "var(--port-error)";
+
+/** Node category colours: theme tokens (see styles/tokens.css), not literals. */
 export const CATEGORY_COLORS: Record<NodeCategory, string> = {
-  input: "#22C55E",
-  process: "#3B82F6",
-  output: "#F59E0B",
-  logic: "#8B5CF6",
-  data: "#06B6D4",
-  ai: "#EC4899",
-  communication: "#F97316",
-  security: "#EF4444",
-  plugin: "#A3A3A3",
+  input: "var(--cat-input)",
+  process: "var(--cat-process)",
+  output: "var(--cat-output)",
+  logic: "var(--cat-logic)",
+  data: "var(--cat-data)",
+  ai: "var(--cat-ai)",
+  communication: "var(--cat-communication)",
+  security: "var(--cat-security)",
+  plugin: "var(--cat-plugin)",
 };
+
+/** `color` as a translucent tint (header / icon chip backgrounds). */
+export const tint = (color: string, percent: number) =>
+  `color-mix(in oklab, ${color} ${percent}%, transparent)`;

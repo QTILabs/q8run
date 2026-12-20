@@ -1,70 +1,113 @@
-import { useAuthStore } from "@/stores/authStore";
-import { useFlowStore } from "@/stores/flowStore";
-import { ChevronDown } from "lucide-react";
-import { useEffect } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { ChevronsUpDown } from "@lucide/solid";
+import { useLocation, useNavigate } from "@solidjs/router";
+import { For, Show } from "solid-js";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "~/components/ui/dropdown-menu";
+import {
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+} from "~/components/ui/sidebar";
+import { cn } from "~/lib/utils";
+import { useAuth } from "~/state/auth";
+import { useEditor } from "~/state/editor";
 
-/** Native <select>: keyboard and screen-reader accessible out of the box. */
+/** First letters of a workspace name, for its square badge. */
+export function workspaceInitials(name: string | undefined): string {
+  const words = (name ?? "").split(/[\s_-]+/).filter(Boolean);
+  const letters =
+    words.length > 1
+      ? words.slice(0, 2).map((w) => w[0])
+      : [(words[0] ?? "?").slice(0, 2)];
+  return letters.join("").toUpperCase();
+}
+
+/**
+ * Workspace switcher at the top of the sidebar. Every request names its
+ * workspace slug, so switching drops any open flow and returns to the list.
+ */
 export function WorkspaceSelector() {
-  const activeSlug = useAuthStore((s) => s.activeWorkspaceSlug);
-  const workspaces = useAuthStore((s) => s.workspaces);
-  const loadWorkspaces = useAuthStore((s) => s.loadWorkspaces);
-  const switchWorkspace = useAuthStore((s) => s.switchWorkspace);
+  const auth = useAuth();
+  const editor = useEditor();
   const navigate = useNavigate();
   const location = useLocation();
 
-  // Pick up workspaces created or joined since the session was loaded.
-  useEffect(() => {
-    loadWorkspaces();
-  }, [loadWorkspaces]);
-
-  if (workspaces.length === 0) return null;
+  const switchTo = (slug: string) => {
+    if (slug === auth.activeSlug()) return;
+    if (
+      editor.meta.dirty &&
+      !window.confirm("Discard unsaved changes and switch workspace?")
+    ) {
+      return;
+    }
+    auth.switchWorkspace(slug);
+    if (location.pathname.startsWith("/flow/")) navigate("/");
+  };
 
   return (
-    <div className="flex items-center gap-2">
-      <label htmlFor="workspace-select" className="text-xs text-slate-500">
-        Workspace
-      </label>
-      <div className="relative">
-        <select
-          id="workspace-select"
-          value={activeSlug ?? ""}
-          onChange={(e) => {
-            if (
-              useFlowStore.getState().dirty &&
-              !window.confirm("Discard unsaved changes and switch workspace?")
-            ) {
-              return;
-            }
-            switchWorkspace(e.target.value);
-            if (location.pathname.startsWith("/flow/")) navigate("/");
-          }}
-          className="appearance-none bg-slate-800 border border-slate-700 rounded-md px-2 pr-7 py-1 text-xs
-            text-slate-200 focus:outline-none focus:border-q8-500"
-        >
-          {!workspaces.some((w) => w.slug === activeSlug) && (
-            <option value="" disabled>
-              No access
-            </option>
-          )}
-          {workspaces.map((w) => (
-            <option key={w.id} value={w.slug}>
-              {w.name} ({w.role})
-            </option>
-          ))}
-        </select>
-        <ChevronDown
-          size={12}
-          aria-hidden="true"
-          className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-slate-400"
-        />
-      </div>
-      <Link
-        to="/workspace/settings"
-        className="text-xs text-slate-400 hover:text-slate-200"
-      >
-        Settings
-      </Link>
-    </div>
+    <Show when={auth.workspaces().length > 0}>
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={(p) => (
+                <SidebarMenuButton
+                  {...p}
+                  size="lg"
+                  tooltip="Switch workspace"
+                  aria-label="Workspace"
+                >
+                  <span class="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
+                    {workspaceInitials(auth.activeWorkspace()?.name)}
+                  </span>
+                  <span class="grid min-w-0 flex-1 text-left leading-tight">
+                    <span class="truncate text-sm font-medium">
+                      {auth.activeWorkspace()?.name ?? "No access"}
+                    </span>
+                    <span class="truncate text-xs capitalize text-muted-foreground">
+                      {auth.activeRole() ?? ""}
+                    </span>
+                  </span>
+                  <ChevronsUpDown class="ml-auto size-4 shrink-0 opacity-60" />
+                </SidebarMenuButton>
+              )}
+            />
+            <DropdownMenuContent
+              align="start"
+              class="w-(--anchor-width) min-w-56"
+            >
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
+                <For each={auth.workspaces()}>
+                  {(w) => (
+                    <DropdownMenuItem
+                      class={cn(w.slug === auth.activeSlug() && "bg-accent")}
+                      aria-current={
+                        w.slug === auth.activeSlug() ? "true" : undefined
+                      }
+                      onClick={() => switchTo(w.slug)}
+                    >
+                      <span class="flex size-5 items-center justify-center rounded bg-muted text-xs font-semibold">
+                        {workspaceInitials(w.name)}
+                      </span>
+                      <span class="flex-1 truncate">{w.name}</span>
+                      <span class="text-muted-foreground capitalize">
+                        {w.role}
+                      </span>
+                    </DropdownMenuItem>
+                  )}
+                </For>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </SidebarMenuItem>
+      </SidebarMenu>
+    </Show>
   );
 }

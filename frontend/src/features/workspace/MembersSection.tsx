@@ -1,202 +1,216 @@
-import {
-  type GrantableRole,
-  type WorkspaceMember,
-  workspacesApi,
-} from "@/api/workspaces";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { selectActiveRole, useAuthStore } from "@/stores/authStore";
+import { Field, Form, createForm, reset } from "@formisch/solid/v2";
+import { Plus, Trash2 } from "@lucide/solid";
+import { useMutation, useQueryClient } from "@tanstack/solid-query";
 import { HTTPError } from "ky";
-import { Loader2, Plus, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { Errored, For, Loading, createSignal } from "solid-js";
+import { workspacesApi } from "~/api/workspaces";
+import { ConfirmDialog } from "~/components/common/ConfirmDialog";
+import { FormField } from "~/components/common/FormField";
+import { FORM_GRID, FormAction } from "~/components/common/FormGrid";
+import { OptionSelect } from "~/components/common/OptionSelect";
+import { RoleBadge } from "~/components/common/RoleBadge";
+import { PageLoading } from "~/components/common/Spinner";
+import { notifyError, notifySuccess } from "~/components/common/notify";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "~/components/ui/table";
+import { AddMemberFormSchema } from "~/lib/formSchemas";
+import { formInput } from "~/lib/formisch";
+import type { GrantableRole, WorkspaceMember } from "~/lib/schemas";
+import { useMembers } from "~/queries/hooks";
+import { qk } from "~/queries/keys";
+import { useAuth } from "~/state/auth";
 
-export function MembersSection({
-  slug,
-  canManage,
-}: {
-  slug: string;
-  canManage: boolean;
-}) {
-  const selfId = useAuthStore((s) => s.user?.id);
-  const selfRole = useAuthStore(selectActiveRole);
-  const [members, setMembers] = useState<WorkspaceMember[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [email, setEmail] = useState("");
-  const [role, setRole] = useState<GrantableRole>("viewer");
-  const [saving, setSaving] = useState(false);
-  const [removeTarget, setRemoveTarget] = useState<WorkspaceMember | null>(
+export const GRANTABLE_ROLES: { value: GrantableRole; label: string }[] = [
+  { value: "viewer", label: "viewer — read only" },
+  { value: "developer", label: "developer — edit flows and vault" },
+  { value: "admin", label: "admin — also manage members" },
+];
+
+export function MembersSection(props: { slug: string; canManage: boolean }) {
+  const auth = useAuth();
+  const queryClient = useQueryClient();
+  const members = useMembers();
+  const [removeTarget, setRemoveTarget] = createSignal<WorkspaceMember | null>(
     null,
   );
+  const form = createForm({
+    schema: AddMemberFormSchema,
+    initialInput: { email: "", role: "viewer" },
+  });
 
-  const load = useCallback(async (id: string, isCancelled: () => boolean) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const list = await workspacesApi.listMembers(id);
-      if (!isCancelled()) setMembers(list);
-    } catch {
-      if (!isCancelled()) setError("Failed to load members");
-    } finally {
-      if (!isCancelled()) setLoading(false);
-    }
-  }, []);
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: qk.members(props.slug) });
 
-  useEffect(() => {
-    let cancelled = false;
-    setMembers([]);
-    load(slug, () => cancelled);
-    return () => {
-      cancelled = true;
-    };
-  }, [load, slug]);
+  const add = useMutation(() => ({
+    mutationFn: (input: { email: string; role: GrantableRole }) =>
+      workspacesApi.addMember(props.slug, input.email, input.role),
+    onSuccess: () => {
+      reset(form);
+      notifySuccess("Member added");
+      return refresh();
+    },
+    onError: (err) => {
+      const status = err instanceof HTTPError ? err.response.status : 0;
+      if (status === 404) {
+        return notifyError(
+          err,
+          "No user with that email; send an invite link instead",
+        );
+      }
+      if (status === 409)
+        return notifyError(err, "That user is already a member");
+      return notifyError(err, "Failed to add member");
+    },
+  }));
 
-  const add = async () => {
-    if (!email.trim()) return;
-    setSaving(true);
-    setError(null);
-    try {
-      await workspacesApi.addMember(slug, email.trim(), role);
-      setEmail("");
-      await load(slug, () => false);
-    } catch (e) {
-      const status = e instanceof HTTPError ? e.response.status : 0;
-      setError(
-        status === 404
-          ? "No user with that email; send an invite link instead"
-          : status === 409
-            ? "That user is already a member"
-            : "Failed to add member",
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const remove = async () => {
-    if (!removeTarget) return;
-    setSaving(true);
-    try {
-      await workspacesApi.removeMember(slug, removeTarget.user_id);
-      setMembers((prev) =>
-        prev.filter((m) => m.user_id !== removeTarget.user_id),
-      );
-    } catch {
-      setError("Failed to remove member");
-    } finally {
-      setRemoveTarget(null);
-      setSaving(false);
-    }
-  };
+  const remove = useMutation(() => ({
+    mutationFn: (userId: string) =>
+      workspacesApi.removeMember(props.slug, userId),
+    onSuccess: () => {
+      notifySuccess("Member removed");
+      return refresh();
+    },
+    onError: (err) => notifyError(err, "Failed to remove member"),
+  }));
 
   return (
-    <section className="mb-10">
-      <h2 className="text-base font-medium text-slate-100">Members</h2>
-      <p className="text-sm text-slate-500 mt-1 mb-4">
+    <section class="mb-10">
+      <h2 class="text-base font-medium">Members</h2>
+      <p class="mb-4 mt-1 max-w-prose text-sm text-muted-foreground">
         People with access to this workspace.
       </p>
-      {error && (
-        <p role="alert" className="text-sm text-red-400 mb-3">
-          {error}
-        </p>
-      )}
-      {canManage && (
-        <form
-          className="flex items-end gap-3 mb-6"
-          onSubmit={(e) => {
-            e.preventDefault();
-            add();
-          }}
+      {props.canManage ? (
+        <Form
+          of={form}
+          class={`${FORM_GRID} mb-6`}
+          onSubmit={(output) => add.mutate(output)}
         >
-          <div className="flex flex-col gap-1">
-            <label htmlFor="member-email" className="text-xs text-slate-500">
-              Existing user email
-            </label>
-            <input
-              id="member-email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="bg-slate-800 border border-slate-700 rounded-md px-3 py-2 text-sm text-slate-200"
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="member-role" className="text-xs text-slate-500">
-              Role
-            </label>
-            <select
-              id="member-role"
-              value={role}
-              onChange={(e) => setRole(e.target.value as GrantableRole)}
-              className="bg-slate-800 border border-slate-700 rounded-md px-3 py-2 text-sm text-slate-200"
-            >
-              <option value="viewer">viewer</option>
-              <option value="admin">admin</option>
-              <option value="developer">developer</option>
-            </select>
-          </div>
-          <button
-            type="submit"
-            disabled={saving || !email.trim()}
-            className="flex items-center gap-2 px-3 py-2 bg-q8-600 hover:bg-q8-500 disabled:opacity-50 text-white text-sm rounded-lg"
-          >
-            <Plus size={14} aria-hidden="true" /> Add
-          </button>
-        </form>
-      )}
-      {loading ? (
-        <Loader2 className="animate-spin text-slate-500" size={20} />
-      ) : (
-        <table className="w-full text-sm text-left">
-          <thead className="text-xs text-slate-500">
-            <tr>
-              <th className="py-2">User</th>
-              <th className="py-2">Role</th>
-              <th className="py-2">Access</th>
-              <th className="py-2">
-                <span className="sr-only">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody className="text-slate-200">
-            {members.map((m) => (
-              <tr key={m.user_id} className="border-t border-slate-800">
-                <td className="py-2 break-all">
-                  {m.username} <span className="text-slate-500">{m.email}</span>
-                </td>
-                <td className="py-2">{m.role}</td>
-                <td className="py-2">
-                  {m.source === "oidc_group" ? "SSO group" : "Direct"}
-                </td>
-                <td className="py-2 text-right">
-                  {canManage &&
-                    m.user_id !== selfId &&
-                    (m.role !== "owner" || selfRole === "owner") && (
-                      <button
-                        type="button"
-                        onClick={() => setRemoveTarget(m)}
-                        aria-label={`Remove ${m.username}`}
-                        className="p-2 text-slate-400 hover:text-red-400"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+          <Field of={form} path={["email"]}>
+            {(field) => (
+              <FormField
+                label="Existing user email"
+                htmlFor="member-email"
+                class="sm:col-span-6"
+                error={field.errors?.[0]}
+              >
+                <Input
+                  {...formInput(field)}
+                  id="member-email"
+                  type="email"
+                  value={field.input ?? ""}
+                />
+              </FormField>
+            )}
+          </Field>
+          <Field of={form} path={["role"]}>
+            {(field) => (
+              <FormField
+                label="Role"
+                htmlFor="member-role"
+                class="sm:col-span-3"
+              >
+                <OptionSelect
+                  id="member-role"
+                  value={field.input ?? "viewer"}
+                  options={GRANTABLE_ROLES}
+                  onChange={(next) => field.onInput(next as GrantableRole)}
+                />
+              </FormField>
+            )}
+          </Field>
+          <FormAction class="sm:col-span-3">
+            <Button type="submit" disabled={add.isPending}>
+              <Plus /> Add
+            </Button>
+          </FormAction>
+        </Form>
+      ) : null}
+      <Errored
+        fallback={
+          <p role="alert" class="text-sm text-destructive">
+            Failed to load members.
+          </p>
+        }
+      >
+        <Loading fallback={<PageLoading label="Loading members…" />}>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>User</TableHead>
+                <TableHead>Role</TableHead>
+                <TableHead>Access</TableHead>
+                <TableHead>Joined</TableHead>
+                <TableHead>
+                  <span class="sr-only">Actions</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <For each={members.data}>
+                {(m) => (
+                  <TableRow>
+                    <TableCell class="break-all">
+                      {m.username}{" "}
+                      <span class="text-muted-foreground">{m.email}</span>
+                    </TableCell>
+                    <TableCell>
+                      <RoleBadge role={m.role} />
+                    </TableCell>
+                    <TableCell>
+                      {m.source === "oidc_group" ? "SSO group" : "Direct"}
+                    </TableCell>
+                    <TableCell class="whitespace-nowrap text-muted-foreground">
+                      {m.joined_at ? (
+                        <time datetime={m.joined_at}>
+                          {new Date(m.joined_at).toLocaleDateString()}
+                        </time>
+                      ) : (
+                        "—"
+                      )}
+                    </TableCell>
+                    <TableCell class="text-right">
+                      {props.canManage &&
+                      m.user_id !== auth.user()?.id &&
+                      (m.role !== "owner" || auth.activeRole() === "owner") ? (
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          class="text-destructive"
+                          aria-label={`Remove ${m.username}`}
+                          onClick={() => setRemoveTarget(m)}
+                        >
+                          <Trash2 />
+                        </Button>
+                      ) : null}
+                    </TableCell>
+                  </TableRow>
+                )}
+              </For>
+            </TableBody>
+          </Table>
+        </Loading>
+      </Errored>
       <ConfirmDialog
-        open={removeTarget !== null}
+        open={removeTarget() !== null}
         title="Remove member"
         confirmLabel="Remove"
-        variant="danger"
-        loading={saving}
-        onConfirm={remove}
+        onConfirm={() => {
+          const target = removeTarget();
+          setRemoveTarget(null);
+          if (target) remove.mutate(target.user_id);
+        }}
         onCancel={() => setRemoveTarget(null)}
       >
-        <strong>{removeTarget?.username}</strong> loses access to this workspace
-        immediately.
+        <strong>{removeTarget()?.username}</strong> loses access to this
+        workspace immediately.
       </ConfirmDialog>
     </section>
   );

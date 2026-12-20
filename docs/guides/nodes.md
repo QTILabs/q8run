@@ -26,7 +26,15 @@ Credentials are never typed into a flow. A config value of the form `vault:<key>
 - Generic fields resolve a missing key by leaving the `vault:<key>` string unchanged. The `mcp`, `openapi`, `duckle`, `flyte2`, `resonate` and `script` nodes validate their credentials at save/import time and reject raw tokens: the credential field must be `vault:<key>` with a non-reserved key.
 - Duckle `params` values may also be `vault:<key>`; an unresolved one stops the node before any request is sent ([ADR 0018](../decisions/0018-duckle-mcp-and-vault-params.md)).
 
+## Deactivate and sticky notes
+
+- **Deactivate** (node toolbar, context menu or the `D` key) switches a node off. The run skips it and passes its input on to whatever it was connected to. A deactivated trigger is never started: a webhook trigger accepts no calls and a cron or timer trigger no longer fires. Deactivating a node only takes effect once the flow is saved; a deployed flow keeps running its deployed snapshot until it is redeployed ([ADR 0026](../decisions/0026-disabled-nodes-notes-and-run-logs.md)).
+- **Sticky notes** (canvas controls, context menu or `Shift+S`) are resizable text cards in one of four colours. They are plain text, have no ports and are never part of a run.
+- **Run output** lists the nodes of the latest run with status, duration, a preview of the first output message and any error. **Past runs** can be shown on the canvas from their stored node log; runs recorded before node logs existed cannot, and a run that overlapped another run of the same flow is marked partial.
+
 ## Triggers
+
+Hook requests (`webhook-trigger`, `http-in`, `webhook`) reach the flow with their `headers` minus the caller's credentials: `Cookie`, `Set-Cookie`, `Authorization` and `Proxy-Authorization` are used at the route and never put into the payload, run logs or stored executions. A flow that needs a secret from the caller should use the `webhook` node's HMAC signature or a custom header.
 
 | Type | Purpose | Key config | Output |
 |---|---|---|---|
@@ -34,7 +42,7 @@ Credentials are never typed into a flow. A config value of the form `vault:<key>
 | `cron-trigger` | Starts the flow on a cron schedule | `cron` (5 or 6 fields, default `0 * * * *`), `timezone` (default `UTC`), `payload` | `output`: `{trigger: "cron", cron, timezone, …}` |
 | `timer` | Starts the flow on an interval | `interval` (default 5000), `unit` (`ms`, `s`, `m`) | `tick`: `{tick, timestamp, interval_ms}` |
 | `http-in` | Generic HTTP entry that restructures the request | `method`, `path` | `{req: {method, path, headers, query, body}}` |
-| `webhook` | Event webhook with HMAC-SHA256 signature check and event filtering | `path`, `method`, `secret`, `signatureHeader`, `eventHeader`, `events` | event payload |
+| `webhook` | Event webhook with HMAC-SHA256 signature check and event filtering; works as an entry node (the signature is checked over the bytes received) or behind HTTP In, where it only checks what arrives and does not register a public route of its own (a hook node with an incoming connection is never an entry point) | `path`, `method`, `secret`, `signatureHeader`, `eventHeader`, `events` | event payload |
 
 Cron and timer starts persist schedules; stopping the flow retires them. Schedule occurrences are de-duplicated, and an expired worker lease becomes `indeterminate` instead of being retried. See [status](../status.md).
 
@@ -50,7 +58,7 @@ Cron and timer starts persist schedules; stopping the flow retires them. Schedul
 | `loop` | Emit one message per array element | array field | one message per item (`item`, `index`, `total`) |
 | `batch` | Split an array into chunks | `size`, `field` | one message per chunk |
 | `aggregator` | `count`, `sum`, `avg`, `min`, `max`, `group_by` over an array | `operation`, `field`, `groupBy` | result |
-| `delay` | Pause a message | `delayMs` | passes through |
+| `delay` | Pause a message | `delayMs`, or `delay` with `unit` (`ms`, `s`, `m`) as the editor writes it; `delayMs` wins when both are set | passes through |
 | `function` | Template, static value or pass-through | `template`, `outputValue` | transformed payload |
 | `mapper` | Pick and rename fields | `mappings[] {from, to}`, `passThrough` | mapped payload |
 | `json` | JSON `parse`, `stringify`, `extract` | `action`, `path` | result |
@@ -66,9 +74,9 @@ Cron and timer starts persist schedules; stopping the flow retires them. Schedul
 | `http-request` | Outbound HTTP call; `response` for any status, `error` for network/timeout/parse failures | `url`, `method`, `headers`, `bodyPath`, `timeout` |
 | `database` | SQL against PostgreSQL, MySQL, SQLite or SQL Server | `dbType`, `host`, `port`, `database`, `user`, `password`, `query`, `params`, or `connectionString` |
 | `mqtt` | `subscribe` (waits for one message) or `publish` | `action`, `broker`, `topic`, `clientId`, `username`, `password`, `useTls`, `keepAlive`, `timeout` |
-| `twilio` | SMS, call, number lookup | `action` (`sms`, `call`, `lookup`), `accountSid`, `authToken`, `fromNumber` |
+| `twilio` | SMS, call, number lookup | `action` (`sms`, `call`, `lookup`), `accountSid`, `authToken`, `fromNumber`, `baseUrl` (optional; replaces both `api.twilio.com` and `lookups.twilio.com`, and may be `http://` for a mock or internal host the egress policy allows) |
 | `whatsapp` | WhatsApp Business Cloud API messages | `action` (`send_text`, `send_template`, `send_media`), `phoneNumberId`, `accessToken`, `apiVersion` |
-| `crm` | HubSpot or Salesforce contacts and deals | `provider`, `apiKey`, `baseUrl`, `action`, `timeoutMs` |
+| `crm` | HubSpot or Salesforce contacts and deals | `provider`, `apiKey`, `baseUrl` (the Salesforce instance; for HubSpot an optional replacement of `https://api.hubapi.com`), `action`, `timeoutMs` |
 | `human-handoff` | Escalation tickets with optional webhook | `action`, `webhookUrl`, `priority`, `timeoutMs` |
 
 :::warning
@@ -92,8 +100,8 @@ All use `provider` (`openai`, `anthropic`, `ollama` where listed in the node sou
 | `vector-store` | In-memory cosine search; actions `store`, `search`, `delete`, `clear` | outputs `stored`, `results`, `deleted`, `cleared` |
 | `conversation-memory` | `save`, `load`, `clear`, `list` conversation history | outputs `saved`, `history`, `cleared`, `listed` |
 | `image-gen` | DALL-E or Stability AI images | `size`, `quality`, `style`; output `image` |
-| `stt` | Speech to text | `language`; output `transcript` |
-| `tts` | Text to speech | `voice`, `language`; output `audio` (base64) |
+| `stt` | Speech to text | `language`, `baseUrl` (OpenAI-compatible endpoint for the `openai` provider; default `https://api.openai.com/v1`); output `transcript` |
+| `tts` | Text to speech | `voice`, `language`, `baseUrl` (as for `stt`); output `audio` (base64) |
 
 ## MCP (`mcp`)
 

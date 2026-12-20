@@ -1,12 +1,15 @@
 import path from "node:path";
-import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import solid from "@solidjs/vite-plugin";
+import tailwindcss from "@tailwindcss/vite";
+import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [solid(), tailwindcss()],
   resolve: {
+    // Solid ships separate server and browser builds; tests need the browser one.
+    conditions: process.env.VITEST ? ["browser", "development"] : undefined,
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "~": path.resolve(import.meta.dirname, "./src"),
     },
   },
   server: {
@@ -24,6 +27,23 @@ export default defineConfig({
         target: "http://localhost:7700",
         ws: true,
         changeOrigin: true,
+      },
+    },
+  },
+  test: {
+    // Component tests opt into a DOM per file (`@vitest-environment happy-dom`).
+    environment: "node",
+    server: {
+      deps: {
+        inline: [
+          /solid-js/,
+          /@solidjs/,
+          /@ui-sdk/,
+          /@dschz/,
+          /@tanstack/,
+          /@formisch/,
+          /@lucide/,
+        ],
       },
     },
   },

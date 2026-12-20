@@ -877,7 +877,11 @@ impl FlowEngine {
                 let registry = self.node_registry.clone();
                 let trigger_clone = trigger_msg.cloned();
 
-                let handle = tokio::spawn(async move {
+                let handle =
+                    tokio::spawn(async move {
+                        // A node that fails reports it with its own id before the flow
+                        // fails, so the editor and run log can mark that node.
+                        let outcome: Result<Vec<SuspendedNodeInvocation>, Q8Error> = async {
                     let start = std::time::Instant::now();
 
                     // First output payload, captured for the UI preview.
@@ -1010,7 +1014,17 @@ impl FlowEngine {
                     }
 
                     Ok::<Vec<SuspendedNodeInvocation>, Q8Error>(suspended)
-                });
+                    }
+                    .await;
+                        if let Err(error) = &outcome {
+                            let _ = event_tx.send(EngineEvent::NodeError {
+                                flow_id,
+                                node_id,
+                                error: error.to_string(),
+                            });
+                        }
+                        outcome
+                    });
 
                 handles.push(handle);
             }
@@ -1272,6 +1286,41 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(matches!(outcome, ExecutionOutcome::Failed(e) if e.contains("missing_type")));
+    }
+
+    #[tokio::test]
+    async fn a_failing_node_reports_its_own_error_before_the_flow_fails() {
+        let engine = FlowEngine::new();
+        let mut bad = Flow::new("Bad");
+        let n = Node::new("X", "missing_type").with_input("input", PortType::Any);
+        let nid = n.id;
+        bad.add_node(n);
+        let mut events = engine.subscribe_events();
+        let msg = FlowMessage::new(nid, "trigger", serde_json::json!({}), Uuid::now_v7());
+        let outcome = engine
+            .execute_with_trigger_and_wait(bad, msg)
+            .await
+            .unwrap();
+        assert!(matches!(outcome, ExecutionOutcome::Failed(_)));
+
+        let mut node_error = None;
+        let mut saw_flow_error_after = false;
+        while let Ok(event) = events.try_recv() {
+            match event {
+                EngineEvent::NodeError { node_id, error, .. } => {
+                    node_error = Some((node_id, error))
+                }
+                EngineEvent::FlowError { .. } => saw_flow_error_after = node_error.is_some(),
+                _ => {}
+            }
+        }
+        let (node_id, error) = node_error.expect("the failing node reports an error");
+        assert_eq!(node_id, nid);
+        assert!(error.contains("missing_type"), "{error}");
+        assert!(
+            saw_flow_error_after,
+            "the node error comes before FlowError"
+        );
     }
 
     #[tokio::test]

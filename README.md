@@ -6,7 +6,7 @@
 
 <p align="center">
   Build, connect, and automate anything - visually.<br/>
-  Self-hosted alternative to <b>n8n</b> and <b>Node-RED</b>, built with Rust + React.
+  Self-hosted alternative to <b>n8n</b> and <b>Node-RED</b>, built with Rust + Solid.
 </p>
 
 <p align="center">
@@ -108,18 +108,18 @@ credentials stored in the vault can't be decrypted.
 
 ### From Source
 
-**Requirements:** [Rust](https://rustup.rs/) 1.94+, Node.js 22+ and `npm` (for frontend)
+**Requirements:** [Rust](https://rustup.rs/) 1.94+ and [Bun](https://bun.sh) 1.4+ (for the frontend)
 
 ```bash
 git clone https://github.com/QTILabs/q8run.git
 cd q8run
-npm --prefix frontend ci && npm --prefix frontend run build
+bun install --cwd frontend --frozen-lockfile && bun run --cwd frontend build
 cargo build --release --features embed-ui
 ./target/release/q8run        # desktop mode, as above
 ```
 
 Without `--features embed-ui` the binary serves only the API, and the editor
-runs from the Vite dev server (`npm --prefix frontend run dev`, port 5173),
+runs from the Vite dev server (`bun run --cwd frontend dev`, port 5173),
 which proxies to the API on port 7700.
 
 ### With Docker
@@ -179,9 +179,9 @@ q8run/
 │   └── q8run-api        # REST + WebSocket server (Axum)
 ├── bins/
 │   └── q8run-cli        # q8run binary (serves the editor with --features embed-ui)
-├── frontend/            # React + TypeScript visual editor
+├── frontend/            # Solid + TypeScript visual editor
 │   ├── src/features/    # Editor canvas, node palette, config panel
-│   ├── src/stores/      # Zustand state management
+│   ├── src/state/       # Editor, engine and auth state
 │   └── src/lib/         # Node definitions, utilities
 └── Cargo.toml           # Workspace root
 ```
@@ -324,7 +324,7 @@ q8run ships with 41 built-in nodes (the authoritative list is the `register_node
 - [x] Core engine with DAG validation and topological scheduling
 - [x] REST API (Axum 0.8)
 - [x] SQLite / PostgreSQL persistence
-- [x] Visual node editor (React Flow + Zustand + Tailwind)
+- [x] Visual node editor (Solid, solid-flow, Tailwind)
 - [x] 41 built-in nodes (HTTP In/Out/Request, MCP Tool, OpenAPI Operation, Debug, Function, Switch, Filter, Delay, Timer, Webhook, JSON Transform, Database, MQTT, CSV, Aggregator, Batch, Mapper, Sanitize, If/Else, Loop, triggers + 12 AI nodes)
 - [x] Real-time WebSocket execution events
 - [x] Namespaced hook routes (`/hook/{workspace_slug}/{flow_id}/{path}`)

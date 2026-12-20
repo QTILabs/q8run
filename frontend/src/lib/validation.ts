@@ -5,7 +5,7 @@
  * the schemas in `./schemas`, so they can't drift apart.
  */
 
-import { z } from "zod";
+import * as v from "valibot";
 import {
   type AuthResponse,
   AuthResponseSchema,
@@ -13,6 +13,8 @@ import {
   CreateFlowResponseSchema,
   type EngineEvent,
   EngineEventSchema,
+  type ExecutionListResponse,
+  ExecutionListResponseSchema,
   type FlowDetail,
   FlowDetailSchema,
   type FlowListResponse,
@@ -28,16 +30,16 @@ import {
 } from "./schemas";
 
 /** Parses `value` with `schema`, throwing `Invalid <what>: <details>`. */
-function parseOrThrow<T extends z.ZodType>(
+function parseOrThrow<T extends v.GenericSchema>(
   schema: T,
   value: unknown,
   what: string,
-): z.infer<T> {
-  const result = schema.safeParse(value);
+): v.InferOutput<T> {
+  const result = v.safeParse(schema, value);
   if (!result.success) {
-    throw new Error(`Invalid ${what}: ${z.prettifyError(result.error)}`);
+    throw new Error(`Invalid ${what}: ${v.summarize(result.issues)}`);
   }
-  return result.data;
+  return result.output;
 }
 
 /** Login/register response, before it is trusted and stored. */
@@ -51,6 +53,10 @@ export const assertSessionResponse = (value: unknown): SessionResponse =>
 /** Workspaces the user belongs to. */
 export const assertWorkspaceList = (value: unknown): WorkspaceListResponse =>
   parseOrThrow(WorkspaceListResponseSchema, value, "workspace list");
+
+/** Persisted run history of a flow. */
+export const assertExecutionList = (value: unknown): ExecutionListResponse =>
+  parseOrThrow(ExecutionListResponseSchema, value, "execution history");
 
 /** The flow the editor loads onto the canvas. */
 export const assertFlowDetail = (value: unknown): FlowDetail =>
@@ -89,8 +95,8 @@ export function parseEngineEvent(raw: unknown): EngineEvent | null {
   ) {
     return null;
   }
-  const result = EngineEventSchema.safeParse(value);
-  return result.success ? result.data : null;
+  const result = v.safeParse(EngineEventSchema, value);
+  return result.success ? result.output : null;
 }
 
 /** Parses workspace-scoped editor presence from a WebSocket frame. */
@@ -102,6 +108,6 @@ export function parseFlowPresenceEvent(raw: unknown): FlowPresenceEvent | null {
   } catch {
     return null;
   }
-  const result = FlowPresenceEventSchema.safeParse(value);
-  return result.success ? result.data : null;
+  const result = v.safeParse(FlowPresenceEventSchema, value);
+  return result.success ? result.output : null;
 }

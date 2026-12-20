@@ -32,16 +32,21 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       # --all-features includes embed-ui, which compiles frontend/dist in.
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          bun-version-file: .bun-version
+
+      - name: Cache Bun packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('frontend/bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
 
       - name: Build web UI
         working-directory: frontend
-        run: npm ci && npm run build
+        run: bun install --frozen-lockfile && bun run build
 
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -122,7 +127,7 @@ jobs:
       - name: Webhook, deploy and replica integration tests
         run: cargo test -p q8run-api --test hook_security --test blueprint_pipeline --test replica_safety
 
-  # Known vulnerabilities in dependencies (RustSec and npm). Reviewed
+  # Known vulnerabilities in dependencies (RustSec and the npm registry). Reviewed
   # exceptions live in .cargo/audit.toml with their reasons.
   audit:
     name: Dependency audit
@@ -139,14 +144,14 @@ jobs:
       - name: RustSec advisories (cargo audit)
         run: cargo audit
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .node-version
+          bun-version-file: .bun-version
 
-      - name: npm advisories (npm audit)
+      - name: npm advisories (bun audit)
         working-directory: frontend
-        run: npm audit --audit-level=high
+        run: bun audit --audit-level=high
 
   # Frontend
   frontend:
@@ -156,28 +161,33 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          bun-version-file: .bun-version
+
+      - name: Cache Bun packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('frontend/bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
 
       - name: Install dependencies
         working-directory: frontend
-        run: npm ci
+        run: bun install --frozen-lockfile
 
-      - name: Lint & format (Biome)
+      - name: Lint & format (oxlint, oxfmt)
         working-directory: frontend
-        run: npm run check
+        run: bun run check
 
       - name: Unit tests (Vitest)
         working-directory: frontend
-        run: npm test
+        run: bun run test
 
       - name: Type check & build
         working-directory: frontend
-        run: npm run build
+        run: bun run build
 
   # Helm chart: lint, render, validate against Kubernetes schemas
   helm:

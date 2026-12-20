@@ -200,8 +200,18 @@ impl NodeExecutor for WebhookNode {
     async fn process(&self, msg: FlowMessage) -> Q8Result<Vec<FlowMessage>> {
         debug!(node = %self.name, path = %self.path, "Processing webhook event");
 
-        let headers = msg.payload.get("req").and_then(|r| r.get("headers"));
-        let body = msg.payload.get("req").and_then(|r| r.get("body"));
+        // Behind an HTTP In node the request is wrapped as `{ req: ... }`. As the
+        // entry node the hook route hands over the request itself (`method`,
+        // `headers`, `body`, and `raw_body`, the bytes exactly as received).
+        let request = msg
+            .payload
+            .get("req")
+            .or_else(|| msg.payload.get("method").map(|_| &msg.payload));
+        let headers = request.and_then(|r| r.get("headers"));
+        let body = request.and_then(|r| r.get("body"));
+        let raw_body = request
+            .and_then(|r| r.get("raw_body"))
+            .and_then(|v| v.as_str());
 
         // 1. Signature validation (if secret is configured)
         if !self.secret.is_empty() {
@@ -221,13 +231,17 @@ impl NodeExecutor for WebhookNode {
                 return Ok(vec![out]);
             }
 
-            let raw_body = match body {
-                Some(Value::String(s)) => s.clone(),
-                Some(v) => serde_json::to_string(v).unwrap_or_default(),
-                None => String::new(),
+            // Sign-check the received bytes when we have them: re-serialising a
+            // parsed JSON body changes key order and spacing and would reject
+            // every genuine request.
+            let signed_body = match (raw_body, body) {
+                (Some(raw), _) => raw.to_string(),
+                (None, Some(Value::String(s))) => s.clone(),
+                (None, Some(v)) => serde_json::to_string(v).unwrap_or_default(),
+                (None, None) => String::new(),
             };
 
-            if !verify_hmac_sha256(&self.secret, &raw_body, sig) {
+            if !verify_hmac_sha256(&self.secret, &signed_body, sig) {
                 warn!(node = %self.name, "Invalid webhook signature");
                 let err = serde_json::json!({
                     "error": "Invalid webhook signature",
@@ -435,5 +449,105 @@ mod tests {
 
         let results = node.process(msg).await.unwrap();
         assert_eq!(results[0].source_port, "filtered");
+    }
+
+    fn signed_node() -> WebhookNode {
+        WebhookNode {
+            name: "test".into(),
+            path: "/pay".into(),
+            method: "POST".into(),
+            secret: "whsec_test".into(),
+            signature_header: "X-Hub-Signature-256".into(),
+            event_header: String::new(),
+            events: vec![],
+        }
+    }
+
+    fn signature_of(body: &str) -> String {
+        let mac = hmac_sha256(b"whsec_test", body.as_bytes());
+        let hex: String = mac.iter().map(|b| format!("{:02x}", b)).collect();
+        format!("sha256={hex}")
+    }
+
+    /// What the hook route sends an entry node.
+    fn entry_payload(raw: &str, signature: Option<&str>) -> serde_json::Value {
+        let mut headers = serde_json::Map::new();
+        if let Some(sig) = signature {
+            headers.insert("x-hub-signature-256".into(), sig.into());
+        }
+        serde_json::json!({
+            "method": "POST",
+            "path": "/",
+            "headers": headers,
+            "query": {},
+            "body": serde_json::from_str::<serde_json::Value>(raw).unwrap(),
+            "raw_body": raw,
+        })
+    }
+
+    async fn run(node: &WebhookNode, payload: serde_json::Value) -> FlowMessage {
+        let msg = FlowMessage::new(
+            uuid::Uuid::now_v7(),
+            "trigger",
+            payload,
+            uuid::Uuid::now_v7(),
+        );
+        node.process(msg).await.unwrap().remove(0)
+    }
+
+    #[tokio::test]
+    async fn an_entry_webhook_verifies_the_signature_over_the_received_bytes() {
+        // Spacing and key order that a re-serialised JSON value would not keep.
+        let raw = r#"{ "type": "ping",  "id": 7, "a": [1, 2] }"#;
+        let out = run(&signed_node(), entry_payload(raw, Some(&signature_of(raw)))).await;
+        assert_eq!(out.source_port, "payload");
+        assert_eq!(out.payload["verified"], true);
+        assert_eq!(out.payload["event"], "ping");
+        assert_eq!(out.payload["body"]["id"], 7);
+    }
+
+    #[tokio::test]
+    async fn an_entry_webhook_rejects_missing_wrong_and_tampered_signatures() {
+        let raw = r#"{"type":"ping"}"#;
+        let missing = run(&signed_node(), entry_payload(raw, None)).await;
+        assert_eq!(missing.source_port, "rejected");
+        assert_eq!(missing.payload["error"], "Missing webhook signature");
+
+        let wrong = run(&signed_node(), entry_payload(raw, Some("sha256=deadbeef"))).await;
+        assert_eq!(wrong.source_port, "rejected");
+        assert_eq!(wrong.payload["error"], "Invalid webhook signature");
+
+        // A valid signature for another body must not pass.
+        let other = signature_of(r#"{"type":"other"}"#);
+        let tampered = run(&signed_node(), entry_payload(raw, Some(&other))).await;
+        assert_eq!(tampered.source_port, "rejected");
+    }
+
+    #[tokio::test]
+    async fn a_webhook_behind_http_in_still_reads_the_wrapped_request() {
+        let body = r#"{"type":"ping"}"#;
+        let out = run(
+            &signed_node(),
+            serde_json::json!({ "req": {
+                "headers": { "x-hub-signature-256": signature_of(body) },
+                "body": body,
+            }}),
+        )
+        .await;
+        assert_eq!(out.source_port, "payload");
+        assert_eq!(out.payload["verified"], true);
+    }
+
+    #[tokio::test]
+    async fn an_entry_webhook_without_a_secret_exposes_the_request() {
+        let node = WebhookNode {
+            secret: String::new(),
+            ..signed_node()
+        };
+        let raw = r#"{"type":"ping"}"#;
+        let out = run(&node, entry_payload(raw, None)).await;
+        assert_eq!(out.payload["verified"], false);
+        assert_eq!(out.payload["event"], "ping");
+        assert_eq!(out.payload["body"]["type"], "ping");
     }
 }

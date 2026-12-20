@@ -543,6 +543,10 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     type: "text",
     placeholder: "+1234567890",
   },
+  "twilio:baseUrl": {
+    type: "text",
+    placeholder: "Custom endpoint (optional)",
+  },
 
   // ─── WhatsApp ──────────────────────────────────────────────────
   "whatsapp:action": {
@@ -627,7 +631,8 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
   },
   "crm:baseUrl": {
     type: "text",
-    placeholder: "Salesforce instance URL (optional)",
+    placeholder:
+      "Salesforce instance URL, or a custom HubSpot endpoint (optional)",
   },
 
   // ─── Human Handoff ─────────────────────────────────────────────
