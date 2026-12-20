@@ -573,7 +573,7 @@ impl CrmNode {
 
     async fn execute_salesforce(&self, msg: &FlowMessage) -> Q8Result<Vec<FlowMessage>> {
         let client = crate::egress::client();
-        let base = &self.base_url;
+        let base = self.base_url.trim_end_matches('/');
 
         match self.action.as_str() {
             "create_contact" => {
