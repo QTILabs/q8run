@@ -74,9 +74,9 @@ Cron and timer starts persist schedules; stopping the flow retires them. Schedul
 | `http-request` | Outbound HTTP call; `response` for any status, `error` for network/timeout/parse failures | `url`, `method`, `headers`, `bodyPath`, `timeout` |
 | `database` | SQL against PostgreSQL, MySQL, SQLite or SQL Server | `dbType`, `host`, `port`, `database`, `user`, `password`, `query`, `params`, or `connectionString` |
 | `mqtt` | `subscribe` (waits for one message) or `publish` | `action`, `broker`, `topic`, `clientId`, `username`, `password`, `useTls`, `keepAlive`, `timeout` |
-| `twilio` | SMS, call, number lookup | `action` (`sms`, `call`, `lookup`), `accountSid`, `authToken`, `fromNumber` |
+| `twilio` | SMS, call, number lookup | `action` (`sms`, `call`, `lookup`), `accountSid`, `authToken`, `fromNumber`, `baseUrl` (optional; replaces both `api.twilio.com` and `lookups.twilio.com`, and may be `http://` for a mock or internal host the egress policy allows) |
 | `whatsapp` | WhatsApp Business Cloud API messages | `action` (`send_text`, `send_template`, `send_media`), `phoneNumberId`, `accessToken`, `apiVersion` |
-| `crm` | HubSpot or Salesforce contacts and deals | `provider`, `apiKey`, `baseUrl`, `action`, `timeoutMs` |
+| `crm` | HubSpot or Salesforce contacts and deals | `provider`, `apiKey`, `baseUrl` (the Salesforce instance; for HubSpot an optional replacement of `https://api.hubapi.com`), `action`, `timeoutMs` |
 | `human-handoff` | Escalation tickets with optional webhook | `action`, `webhookUrl`, `priority`, `timeoutMs` |
 
 :::warning
