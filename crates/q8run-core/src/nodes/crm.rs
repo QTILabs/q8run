@@ -52,6 +52,12 @@ pub struct CrmNode {
 
 impl CrmNode {
     /// Extract a value from payload using multiple possible field names
+    /// The HubSpot API root: `baseUrl` when set (a mock or compatible
+    /// endpoint), else `https://api.hubapi.com`. Requests still pass the egress policy.
+    fn hubspot_base(&self) -> String {
+        crate::utils::http_helpers::resolve_api_url(&self.base_url, "https://api.hubapi.com", "")
+    }
+
     fn extract_field(payload: &Value, keys: &[&str]) -> Option<String> {
         for key in keys {
             if let Some(val) = json_path_lookup(payload, key).as_str() {
@@ -184,7 +190,8 @@ impl CrmNode {
 
     async fn execute_hubspot(&self, msg: &FlowMessage) -> Q8Result<Vec<FlowMessage>> {
         let client = crate::egress::client();
-        let base = "https://api.hubapi.com";
+        let base = self.hubspot_base();
+        let base = base.as_str();
 
         match self.action.as_str() {
             "create_contact" => {
@@ -1170,5 +1177,22 @@ mod tests {
         };
 
         assert_eq!(node.node_type(), "crm");
+    }
+
+    #[tokio::test]
+    async fn hubspot_uses_its_own_host_unless_a_base_url_is_set() {
+        let mut node = CrmNode {
+            name: String::new(),
+            provider: "hubspot".into(),
+            api_key: "k".into(),
+            base_url: String::new(),
+            action: "create_contact".into(),
+            timeout_ms: 1000,
+        };
+        assert_eq!(node.hubspot_base(), "https://api.hubapi.com");
+        node.configure(json!({"baseUrl": "http://crm.internal:8080/"}))
+            .await
+            .unwrap();
+        assert_eq!(node.hubspot_base(), "http://crm.internal:8080");
     }
 }

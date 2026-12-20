@@ -26,6 +26,9 @@ pub struct TwilioNode {
     from_number: String,
     action: String, // "sms", "call", or "lookup"
     timeout_ms: u64,
+    /// Optional root replacing both Twilio hosts (api.twilio.com and
+    /// lookups.twilio.com), for a mock or a compatible endpoint.
+    base_url: String,
 }
 
 #[async_trait::async_trait]
@@ -55,6 +58,7 @@ impl NodeExecutor for TwilioNode {
             "fromNumber" => from_number: str,
             "action" => action: str,
             "timeout" => timeout_ms: u64,
+            "baseUrl" => base_url: str,
         );
         Ok(())
     }
@@ -90,6 +94,18 @@ impl NodeExecutor for TwilioNode {
 }
 
 impl TwilioNode {
+    /// `path` under `baseUrl` when set, else under the Twilio host `default_root`.
+    fn url(&self, default_root: &str, path: &str) -> String {
+        crate::utils::http_helpers::resolve_api_url(&self.base_url, default_root, path)
+    }
+
+    /// Twilio itself is only reached over HTTPS. A configured `baseUrl` may use
+    /// http (a mock or an internal host); the egress policy still decides
+    /// whether the destination may be contacted at all.
+    fn scheme_allowed(&self, url: &str) -> bool {
+        !self.base_url.is_empty() || url.starts_with("https://")
+    }
+
     /// Send SMS via Twilio REST API
     async fn handle_sms(&self, msg: FlowMessage) -> Q8Result<Vec<FlowMessage>> {
         let to = extract_field(&msg.payload, &["to", "phone", "phoneNumber", "number"]);
@@ -112,12 +128,12 @@ impl TwilioNode {
             "Twilio SMS send request"
         );
 
-        let url = format!(
-            "https://api.twilio.com/2010-04-01/Accounts/{}/Messages.json",
-            self.account_sid
+        let url = self.url(
+            "https://api.twilio.com",
+            &format!("/2010-04-01/Accounts/{}/Messages.json", self.account_sid),
         );
 
-        if !url.starts_with("https://") {
+        if !self.scheme_allowed(&url) {
             return Ok(error_output(&msg, "URL must use HTTPS"));
         }
 
@@ -212,12 +228,12 @@ impl TwilioNode {
             "Twilio call initiation request"
         );
 
-        let url = format!(
-            "https://api.twilio.com/2010-04-01/Accounts/{}/Calls.json",
-            self.account_sid
+        let url = self.url(
+            "https://api.twilio.com",
+            &format!("/2010-04-01/Accounts/{}/Calls.json", self.account_sid),
         );
 
-        if !url.starts_with("https://") {
+        if !self.scheme_allowed(&url) {
             return Ok(error_output(&msg, "URL must use HTTPS"));
         }
 
@@ -306,9 +322,12 @@ impl TwilioNode {
             "Twilio phone number lookup request"
         );
 
-        let url = format!("https://lookups.twilio.com/v1/PhoneNumbers/{}", number);
+        let url = self.url(
+            "https://lookups.twilio.com",
+            &format!("/v1/PhoneNumbers/{}", number),
+        );
 
-        if !url.starts_with("https://") {
+        if !self.scheme_allowed(&url) {
             return Ok(error_output(&msg, "URL must use HTTPS"));
         }
 
@@ -391,7 +410,8 @@ node_factory!(TwilioNodeFactory, TwilioNode, "twilio", {
     auth_token: String::new(),
     from_number: String::new(),
     action: "sms".to_string(),
-    timeout_ms: 10000
+    timeout_ms: 10000,
+    base_url: String::new()
 });
 
 #[cfg(test)]
@@ -497,6 +517,7 @@ mod tests {
             from_number: "+1234567890".to_string(),
             action: "sms".to_string(),
             timeout_ms: 5000,
+            base_url: String::new(),
         };
         let result = node.validate().await;
         assert!(result.is_err());
@@ -511,6 +532,7 @@ mod tests {
             from_number: "+1234567890".to_string(),
             action: "sms".to_string(),
             timeout_ms: 5000,
+            base_url: String::new(),
         };
         let result = node.validate().await;
         assert!(result.is_err());
@@ -525,6 +547,7 @@ mod tests {
             from_number: String::new(),
             action: "sms".to_string(),
             timeout_ms: 5000,
+            base_url: String::new(),
         };
         let result = node.validate().await;
         assert!(result.is_err());
@@ -539,6 +562,7 @@ mod tests {
             from_number: String::new(),
             action: "lookup".to_string(),
             timeout_ms: 5000,
+            base_url: String::new(),
         };
         let result = node.validate().await;
         assert!(result.is_ok());
@@ -553,6 +577,7 @@ mod tests {
             from_number: "+1234567890".to_string(),
             action: "unknown".to_string(),
             timeout_ms: 5000,
+            base_url: String::new(),
         };
 
         let msg = FlowMessage::new(
@@ -579,6 +604,7 @@ mod tests {
             from_number: "+1234567890".to_string(),
             action: "sms".to_string(),
             timeout_ms: 5000,
+            base_url: String::new(),
         };
 
         let msg = FlowMessage::new(
@@ -605,6 +631,7 @@ mod tests {
             from_number: "+1234567890".to_string(),
             action: "sms".to_string(),
             timeout_ms: 5000,
+            base_url: String::new(),
         };
 
         let msg = FlowMessage::new(
@@ -631,6 +658,7 @@ mod tests {
             from_number: "+1234567890".to_string(),
             action: "call".to_string(),
             timeout_ms: 5000,
+            base_url: String::new(),
         };
 
         let msg = FlowMessage::new(
@@ -657,6 +685,7 @@ mod tests {
             from_number: String::new(),
             action: "lookup".to_string(),
             timeout_ms: 5000,
+            base_url: String::new(),
         };
 
         let msg = FlowMessage::new(
@@ -672,5 +701,40 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("No phone number found"));
+    }
+
+    #[tokio::test]
+    async fn twilio_uses_its_own_hosts_unless_a_base_url_is_set() {
+        let mut node = TwilioNode {
+            name: String::new(),
+            account_sid: "ACtest".into(),
+            auth_token: "token".into(),
+            from_number: "+1".into(),
+            action: "sms".into(),
+            timeout_ms: 1000,
+            base_url: String::new(),
+        };
+        assert_eq!(
+            node.url(
+                "https://api.twilio.com",
+                "/2010-04-01/Accounts/ACtest/Messages.json"
+            ),
+            "https://api.twilio.com/2010-04-01/Accounts/ACtest/Messages.json"
+        );
+        assert_eq!(
+            node.url("https://lookups.twilio.com", "/v1/PhoneNumbers/+1"),
+            "https://lookups.twilio.com/v1/PhoneNumbers/+1"
+        );
+        assert!(node.scheme_allowed("https://api.twilio.com/x"));
+        assert!(!node.scheme_allowed("http://api.twilio.com/x"));
+
+        node.configure(serde_json::json!({"baseUrl": "http://mock.internal:9000/"}))
+            .await
+            .unwrap();
+        assert_eq!(
+            node.url("https://lookups.twilio.com", "/v1/PhoneNumbers/+1"),
+            "http://mock.internal:9000/v1/PhoneNumbers/+1"
+        );
+        assert!(node.scheme_allowed("http://mock.internal:9000/x"));
     }
 }
