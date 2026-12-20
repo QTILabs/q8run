@@ -1,0 +1,14 @@
+[
+  {"name": "typed lone placeholder", "template": {"n": "{a}"}, "input": {"a": 1}, "output": {"n": 1}},
+  {"name": "two placeholders stay text", "template": "{a}{b}", "input": {"a": 1, "b": 2}, "output": "12"},
+  {"name": "missing lone placeholder is null", "template": {"v": "{missing}"}, "input": {"a": 1}, "output": {"v": null}},
+  {"name": "missing inside text is nothing", "template": "x{missing}y", "input": {}, "output": "xy"},
+  {"name": "self reference stays text", "template": "Hi {n}", "input": {"n": "{n}"}, "output": "Hi {n}"},
+  {"name": "injected placeholder stays literal", "template": "v={a}", "input": {"a": "{secret}", "secret": "S"}, "output": "v={secret}"},
+  {"name": "object in text is key-sorted json", "template": "o={o}", "input": {"o": {"b": 2, "a": 1}}, "output": "o={\"a\":1,\"b\":2}"},
+  {"name": "array index", "template": {"id": "{rows.0.id}"}, "input": {"rows": [{"id": 7}]}, "output": {"id": 7}},
+  {"name": "hyphenated key", "template": "{headers.content-type}", "input": {"headers": {"content-type": "text/plain"}}, "output": "text/plain"},
+  {"name": "nested template", "template": {"a": ["{x}", "k {x}"], "b": {"c": "{x}"}}, "input": {"x": "v"}, "output": {"a": ["v", "k v"], "b": {"c": "v"}}},
+  {"name": "braces without a path stay", "template": "a {} b", "input": {}, "output": "a {} b"},
+  {"name": "non string leaves unchanged", "template": {"n": 3, "t": true, "z": null}, "input": {}, "output": {"n": 3, "t": true, "z": null}}
+]
