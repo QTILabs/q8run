@@ -24,6 +24,10 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::info;
 
+/// Conversations of every flow, shared across runs (see `scoped_store`).
+static STORES: crate::utils::scoped_store::ScopedStores<ConversationData> =
+    crate::utils::scoped_store::ScopedStores::new();
+
 /// Stores conversation history and metadata.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConversationData {
@@ -72,7 +76,8 @@ pub struct ConversationMemoryNode {
     max_messages: usize,
     /// Time-to-live in seconds. Conversations older than this are removed on load.
     ttl_seconds: u64,
-    /// Thread-safe storage of conversations.
+    /// Storage of conversations: shared per (workspace, flow) when the server
+    /// gave the node its scope, private to this instance otherwise.
     conversations: Arc<RwLock<HashMap<String, ConversationData>>>,
 }
 
@@ -156,6 +161,9 @@ impl NodeExecutor for ConversationMemoryNode {
         }
         if let Some(v) = config.get("ttlSeconds").and_then(|v| v.as_u64()) {
             self.ttl_seconds = v;
+        }
+        if let Some(scope) = crate::utils::scoped_store::scope_from_config(&config) {
+            self.conversations = STORES.get(scope);
         }
         Ok(())
     }
