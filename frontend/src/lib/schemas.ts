@@ -195,6 +195,33 @@ export const FlowDetailSchema = v.looseObject({
 });
 export type FlowDetail = v.InferOutput<typeof FlowDetailSchema>;
 
+/**
+ * What a run did per node and per connection (`executions.node_logs`, written
+ * by the API's execution recorder). Keys are engine node ids. Runs recorded
+ * before the log existed carry `{}`, which parses to no nodes.
+ */
+export const NodeLogsSchema = v.looseObject({
+  version: v.optional(v.number()),
+  /** Events of an overlapping run of the same flow may be missing. */
+  partial: v.optional(v.boolean()),
+  /** The log was too large to keep the output previews. */
+  outputs_dropped: v.optional(v.boolean()),
+  nodes: v.optional(
+    v.record(
+      v.string(),
+      v.looseObject({
+        status: v.string(),
+        duration_us: v.optional(v.number()),
+        output: v.optional(v.unknown()),
+        error: v.optional(v.string()),
+      }),
+    ),
+  ),
+  /** `"{from engine id}>{to engine id}"` → messages sent. */
+  edges: v.optional(v.record(v.string(), v.number())),
+});
+export type NodeLogs = v.InferOutput<typeof NodeLogsSchema>;
+
 /** One persisted run of a flow (`GET /flows/{id}/executions`). */
 export const ExecutionRecordSchema = v.looseObject({
   id: v.string(),

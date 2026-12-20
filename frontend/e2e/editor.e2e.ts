@@ -1,0 +1,155 @@
+import { expect, test } from "@playwright/test";
+import { uuidV5 } from "../src/lib/uuidV5";
+import { FLOW_ID, mockApi } from "./mockApi";
+
+const engineId = (canvasId: string) => uuidV5(canvasId, FLOW_ID) as string;
+
+const pastRun = {
+  id: "e0000000-0000-4000-8000-000000000001",
+  flow_id: FLOW_ID,
+  trace_id: "t0000000-0000-4000-8000-000000000001",
+  status: "error",
+  started_at: "2026-12-19T09:30:00Z",
+  completed_at: "2026-12-19T09:30:01Z",
+  duration_ms: 1200,
+  error: "Notify failed",
+  node_logs: {
+    version: 1,
+    partial: false,
+    outputs_dropped: false,
+    nodes: {
+      [engineId("n1")]: {
+        status: "completed",
+        duration_us: 800,
+        output: { path: "/orders" },
+      },
+      [engineId("n2")]: {
+        status: "completed",
+        duration_us: 2400,
+        output: { valid: true },
+      },
+      [engineId("n3")]: { status: "error", error: "connection refused" },
+    },
+    edges: {
+      [`${engineId("n1")}>${engineId("n2")}`]: 1,
+      [`${engineId("n2")}>${engineId("n3")}`]: 3,
+    },
+  },
+};
+
+const olderRun = {
+  ...pastRun,
+  id: "e0000000-0000-4000-8000-000000000002",
+  status: "completed",
+  error: null,
+  node_logs: {},
+};
+
+test.describe("editor", () => {
+  test.beforeEach(async ({ page }) => {
+    await mockApi(page, { executions: [pastRun, olderRun] });
+    await page.goto(`/flow/${FLOW_ID}`);
+    await expect(page.locator(".solid-flow__node")).toHaveCount(3);
+  });
+
+  test("a node can be deactivated from its toolbar and from the keyboard", async ({
+    page,
+  }) => {
+    const node = page.getByTestId("node-n2");
+    await node.click();
+    await page.getByRole("button", { name: /^Deactivate/ }).click();
+    await expect(node).toHaveAttribute("data-disabled", "true");
+    await expect(node).toContainText("Off");
+
+    await page.keyboard.press("d");
+    await expect(node).not.toHaveAttribute("data-disabled", "true");
+    await page.keyboard.press("d");
+    await expect(node).toHaveAttribute("data-disabled", "true");
+  });
+
+  test("a sticky note is added, written, recoloured and resized", async ({
+    page,
+  }) => {
+    await page.getByRole("button", { name: "Add sticky note" }).click();
+    const note = page.locator("[data-testid^=note-]");
+    await expect(note).toHaveCount(1);
+
+    await note.dblclick();
+    await page.getByRole("textbox", { name: "Note text" }).fill("Retry twice");
+    await page.getByRole("textbox", { name: "Note text" }).blur();
+    await expect(note).toContainText("Retry twice");
+
+    await page.getByRole("button", { name: "Note colour: warning" }).click();
+    await expect(
+      page.getByRole("button", { name: "Note colour: warning" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    const before = await note.boundingBox();
+    const handle = page
+      .locator(
+        ".solid-flow__resize-control.handle.bottom.right, .react-flow__resize-control.handle.bottom.right, [class*=resize-control][class*=bottom][class*=right]",
+      )
+      .first();
+    const box = await handle.boundingBox();
+    if (!before || !box) throw new Error("note or handle not measurable");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 120, box.y + 80, { steps: 6 });
+    await page.mouse.up();
+    const after = await note.boundingBox();
+    expect(after?.width).toBeGreaterThan(before.width + 80);
+
+    // Notes are not flow nodes: no Run-output row, no config dialog.
+    await note.dblclick();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("a past run is put on the canvas and read in two columns", async ({
+    page,
+  }, info) => {
+    await page.getByRole("tab", { name: "Past runs" }).click();
+    // The older run has no node log to show.
+    const buttons = page.getByRole("button", { name: /Show on canvas/ });
+    await expect(buttons).toHaveCount(2);
+    await expect(buttons.nth(1)).toBeDisabled();
+    await buttons.first().click();
+
+    await expect(page.getByTestId("node-n1")).toHaveAttribute(
+      "data-status",
+      "success",
+    );
+    await expect(page.getByTestId("node-n3")).toHaveAttribute(
+      "data-status",
+      "error",
+    );
+    await expect(page.locator(".q8-edge-count")).toContainText([
+      "1 item",
+      "3 items",
+    ]);
+
+    const banner = page.getByTestId("replay-banner");
+    await expect(banner).toContainText("Past run");
+    // Opens on the failed node.
+    await expect(page.getByTestId("node-run-detail")).toContainText(
+      "connection refused",
+    );
+    await page
+      .getByRole("button", { name: /Validate/ })
+      .last()
+      .click();
+    await expect(page.getByTestId("node-run-detail")).toContainText(
+      '"valid": true',
+    );
+    await page.screenshot({
+      path: `/tmp/q8run-shots/${info.project.name}-editor-replay.png`,
+    });
+
+    await banner.getByRole("button", { name: "Back to live" }).click();
+    await expect(page.getByTestId("node-n3")).toHaveAttribute(
+      "data-status",
+      "idle",
+    );
+    await expect(banner).toHaveCount(0);
+  });
+});

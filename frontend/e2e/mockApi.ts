@@ -109,7 +109,10 @@ const json = (body: unknown, status = 200) => ({
 });
 
 /** Signed-in session with a small, fixed workspace. No network leaves the page. */
-export async function mockApi(page: Page) {
+export async function mockApi(
+  page: Page,
+  options: { executions?: unknown[] } = {},
+) {
   await page.route("**/api/v1/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/auth/session"))
@@ -128,7 +131,13 @@ export async function mockApi(page: Page) {
       return route.fulfill(json({ workspaces: me.workspaces }));
     if (path.endsWith("/plugins")) return route.fulfill(json({ plugins: [] }));
     if (path.endsWith("/executions"))
-      return route.fulfill(json({ executions: [], total: 0 }));
+      return route.fulfill(
+        json({
+          flow_id: FLOW_ID,
+          executions: options.executions ?? [],
+          total: options.executions?.length ?? 0,
+        }),
+      );
     if (path.endsWith(`/flows/${FLOW_ID}`)) return route.fulfill(json(flow));
     if (path.endsWith("/flows"))
       return route.fulfill(

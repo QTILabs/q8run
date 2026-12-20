@@ -8,7 +8,12 @@ import {
   createStore,
   useContext,
 } from "solid-js";
-import type { EngineEvent, FlowPresenceUser } from "~/lib/schemas";
+import { type NodeRun, nodeStatusFromLog, parseNodeLogs } from "~/lib/runLog";
+import type {
+  EngineEvent,
+  ExecutionRecord,
+  FlowPresenceUser,
+} from "~/lib/schemas";
 import { uuidV5 } from "~/lib/uuidV5";
 import { parseEngineEvent, parseFlowPresenceEvent } from "~/lib/validation";
 import { qk } from "~/queries/keys";
@@ -32,6 +37,21 @@ export interface NodeInfo {
 }
 
 type NodeMap = Record<string, string>;
+
+/** A past run shown on the canvas and in the output panel. */
+export interface ReplayInfo {
+  executionId: string;
+  status: string;
+  startedAt: string;
+  durationMs: number | null;
+  error: string | null;
+  /** Events of an overlapping run of the same flow may be missing. */
+  partial: boolean;
+  /** The log was too large to keep the output previews. */
+  outputsDropped: boolean;
+  /** Logged nodes that are no longer on the canvas. */
+  unplaced: number;
+}
 
 /** Finished-run statuses stay visible this long before nodes go idle. */
 export const STATUS_RESET_MS = 4000;
@@ -89,6 +109,10 @@ export function createEngineState(deps: EngineDeps) {
     presence: {} as Record<string, FlowPresenceUser[]>,
     /** Messages the last run sent along each connection, `source>target` canvas ids. */
     edgeItems: {} as Record<string, number>,
+    /** What each node did in the current run (or the past run on show), in order. */
+    nodeRuns: [] as NodeRun[],
+    /** Set while a past run is on the canvas instead of the live one. */
+    replay: null as ReplayInfo | null,
   });
 
   // Bookkeeping that must read its own writes immediately is kept in plain
@@ -149,7 +173,32 @@ export function createEngineState(deps: EngineDeps) {
     if (!node) return false;
     const status = statusFor(event.type);
     if (status) deps.setNodeStatus(node.canvasId, status);
+    recordNodeRun(node.canvasId, event, status);
     return true;
+  };
+
+  /** Keeps the per-node result the output panel lists. */
+  const recordNodeRun = (
+    canvasId: string,
+    event: EngineEvent,
+    status: NodeStatus | null,
+  ) => {
+    if (!status || !event.node_id) return;
+    const engineId = event.node_id;
+    setState((s) => {
+      let run = s.nodeRuns.find((r) => r.canvasId === canvasId);
+      if (!run) {
+        run = { canvasId, engineId, status };
+        s.nodeRuns.push(run);
+      }
+      run.status = status;
+      if (event.type === "node_completed") {
+        run.durationUs = event.duration_us;
+        run.output = event.output ?? undefined;
+      } else if (event.type === "node_error") {
+        run.error = event.error ?? "Unknown error";
+      }
+    });
   };
 
   /** Records the start response's mapping; replays events that waited for it. */
@@ -216,6 +265,8 @@ export function createEngineState(deps: EngineDeps) {
       setState((s) => {
         s.running = true;
         s.edgeItems = {};
+        s.nodeRuns = [];
+        s.replay = null;
       });
       pendingNodeEvents = []; // clear any stale queue
       deps.resetAllNodeStatus();
@@ -262,6 +313,76 @@ export function createEngineState(deps: EngineDeps) {
       s.streamingNodes = {};
       s.presence = {};
       s.edgeItems = {};
+      s.nodeRuns = [];
+      s.replay = null;
+    });
+  };
+
+  /**
+   * Puts a past run on the canvas: node badges, connection counts and the
+   * output panel's node list all come from its stored node log. Returns false
+   * when the run has no node log (it ran before logs were kept).
+   */
+  const showRun = (record: ExecutionRecord): boolean => {
+    const logs = parseNodeLogs(record.node_logs);
+    if (!logs) return false;
+    if (resetTimer) {
+      clearTimeout(resetTimer);
+      resetTimer = null;
+    }
+    deps.resetAllNodeStatus();
+    const runs: NodeRun[] = [];
+    let unplaced = 0;
+    for (const [engineId, entry] of Object.entries(logs.nodes ?? {})) {
+      const node = resolveNode(engineId);
+      if (!node) {
+        unplaced++;
+        continue;
+      }
+      const status = nodeStatusFromLog(entry.status);
+      deps.setNodeStatus(node.canvasId, status);
+      runs.push({
+        canvasId: node.canvasId,
+        engineId,
+        status,
+        durationUs: entry.duration_us,
+        output: entry.output,
+        error: entry.error,
+      });
+    }
+    const items: Record<string, number> = {};
+    for (const [key, count] of Object.entries(logs.edges ?? {})) {
+      const [from, to] = key.split(">");
+      const source = from ? resolveNode(from) : undefined;
+      const target = to ? resolveNode(to) : undefined;
+      if (source && target)
+        items[`${source.canvasId}>${target.canvasId}`] = count;
+    }
+    setState((s) => {
+      s.nodeRuns = runs;
+      s.edgeItems = items;
+      s.replay = {
+        executionId: record.id,
+        status: record.status,
+        startedAt: record.started_at,
+        durationMs: record.duration_ms ?? null,
+        error: record.error ?? null,
+        partial: logs.partial === true,
+        outputsDropped: logs.outputs_dropped === true,
+        unplaced,
+      };
+    });
+    return true;
+  };
+
+  /** Takes the past run off the canvas. */
+  const clearReplay = () => {
+    if (!state.replay) return;
+    deps.resetAllNodeStatus();
+    setState((s) => {
+      s.nodeRuns = [];
+      s.edgeItems = {};
+      s.replay = null;
     });
   };
 
@@ -281,6 +402,8 @@ export function createEngineState(deps: EngineDeps) {
     addLog,
     clearPresence,
     clearLogs,
+    showRun,
+    clearReplay,
     setNodeMap,
     resolveNode,
     reset,

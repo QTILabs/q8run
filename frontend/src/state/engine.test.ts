@@ -179,6 +179,111 @@ describe("engine events for a loaded deployed flow", () => {
     expect(engine.state.edgeItems["node_a>node_b"]).toBeUndefined();
   });
 
+  it("lists what each node did in the run, with duration, output and error", () => {
+    const { engine } = loadDeployed();
+    engine.addLog({ type: "flow_started", flow_id: FLOW_ID });
+    engine.addLog({ type: "node_started", node_id: ENGINE_A });
+    engine.addLog({
+      type: "node_completed",
+      node_id: ENGINE_A,
+      duration_us: 1500,
+      output: { order: 7 },
+    });
+    engine.addLog({ type: "node_started", node_id: ENGINE_B });
+    engine.addLog({ type: "node_error", node_id: ENGINE_B, error: "boom" });
+    flush();
+
+    expect(engine.state.nodeRuns).toMatchObject([
+      {
+        canvasId: "node_a",
+        status: "success",
+        durationUs: 1500,
+        output: { order: 7 },
+      },
+      { canvasId: "node_b", status: "error", error: "boom" },
+    ]);
+
+    engine.addLog({ type: "flow_started", flow_id: FLOW_ID });
+    flush();
+    expect(engine.state.nodeRuns).toEqual([]);
+  });
+
+  describe("past runs on the canvas", () => {
+    const record = (node_logs: unknown) => ({
+      id: "exec-1",
+      flow_id: FLOW_ID,
+      trace_id: "trace-1",
+      status: "error",
+      started_at: "2026-12-20T10:00:00Z",
+      duration_ms: 42,
+      node_logs,
+    });
+    const log = {
+      version: 1,
+      partial: true,
+      nodes: {
+        [ENGINE_A]: {
+          status: "completed",
+          duration_us: 900,
+          output: { ok: true },
+        },
+        [ENGINE_B]: { status: "error", error: "boom" },
+        "00000000-0000-5000-8000-000000000000": { status: "completed" },
+      },
+      edges: { [`${ENGINE_A}>${ENGINE_B}`]: 3 },
+    };
+
+    it("shows statuses, results and connection counts from the stored log", () => {
+      const { editor, engine } = loadDeployed();
+      expect(engine.showRun(record(log))).toBe(true);
+      flush();
+
+      expect(editor.meta.nodeStatus).toEqual({
+        node_a: "success",
+        node_b: "error",
+      });
+      expect(engine.state.edgeItems["node_a>node_b"]).toBe(3);
+      expect(engine.state.nodeRuns.map((r) => r.canvasId)).toEqual([
+        "node_a",
+        "node_b",
+      ]);
+      expect(engine.state.nodeRuns[0]).toMatchObject({
+        durationUs: 900,
+        output: { ok: true },
+      });
+      expect(engine.state.replay).toMatchObject({
+        executionId: "exec-1",
+        status: "error",
+        partial: true,
+        unplaced: 1,
+      });
+    });
+
+    it("refuses a run that has no node log", () => {
+      const { engine } = loadDeployed();
+      expect(engine.showRun(record({}))).toBe(false);
+      expect(engine.state.replay).toBeNull();
+    });
+
+    it("goes back to a clean canvas, and a live run replaces it", () => {
+      const { editor, engine } = loadDeployed();
+      engine.showRun(record(log));
+      flush();
+      engine.clearReplay();
+      flush();
+      expect(editor.meta.nodeStatus).toEqual({});
+      expect(engine.state.nodeRuns).toEqual([]);
+      expect(engine.state.edgeItems).toEqual({});
+      expect(engine.state.replay).toBeNull();
+
+      engine.showRun(record(log));
+      engine.addLog({ type: "flow_started", flow_id: FLOW_ID });
+      flush();
+      expect(engine.state.replay).toBeNull();
+      expect(engine.state.nodeRuns).toEqual([]);
+    });
+  });
+
   it("follows canvas edits instead of a stale start mapping", () => {
     const { editor, engine } = loadDeployed();
     // First start: mapping covers only node_a.

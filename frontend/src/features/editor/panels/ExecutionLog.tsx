@@ -5,8 +5,10 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Circle,
   Clock3,
   Globe,
+  LoaderCircle,
   MessageSquare,
   Play,
   SkipForward,
@@ -19,6 +21,7 @@ import { For, Show, createEffect, createSignal } from "solid-js";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { type NodeRun, formatDuration, parseNodeLogs } from "~/lib/runLog";
 import { cn } from "~/lib/utils";
 import { useExecutions } from "~/queries/hooks";
 import { useEditor } from "~/state/editor";
@@ -29,6 +32,7 @@ import {
   useEngine,
 } from "~/state/engine";
 import { logPanel } from "~/state/logPanel";
+import type { NodeStatus } from "~/types/flow";
 
 type ResolveFn = (id: string) => NodeInfo | undefined;
 
@@ -280,6 +284,290 @@ const STATUS_COLOR: Record<string, string> = {
   stopped: "text-warning",
 };
 
+const NODE_STATUS_VIEW: Record<
+  NodeStatus,
+  { text: string; color: string; icon: Component<{ class?: string }> }
+> = {
+  idle: { text: "Not run", color: "text-muted-foreground", icon: Circle },
+  running: { text: "Running", color: "text-info", icon: LoaderCircle },
+  waiting_external: {
+    text: "Waiting",
+    color: "text-warning",
+    icon: Clock3,
+  },
+  success: { text: "Done", color: "text-success", icon: CheckCircle2 },
+  error: { text: "Error", color: "text-error", icon: XCircle },
+  disabled: {
+    text: "Skipped",
+    color: "text-muted-foreground",
+    icon: SkipForward,
+  },
+};
+
+const EVENTS = "events";
+
+/** Detail of one node's result in the run on show. */
+function NodeDetail(props: { run: NodeRun; label: string; type?: string }) {
+  const { engine } = useEngine();
+  const view = () => NODE_STATUS_VIEW[props.run.status];
+  const hasOutput = () => props.run.output != null;
+  const replay = () => engine.state.replay;
+  return (
+    <div class="space-y-3 p-3 text-xs" data-testid="node-run-detail">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h3 class="text-sm font-semibold">{props.label}</h3>
+        <span class={cn("flex items-center gap-1 font-semibold", view().color)}>
+          {(() => {
+            const I = view().icon;
+            return <I class="size-3" />;
+          })()}
+          {view().text}
+        </span>
+        <Show when={props.run.durationUs !== undefined}>
+          <span class="text-muted-foreground">
+            {formatDuration(props.run.durationUs)}
+          </span>
+        </Show>
+        <Show when={props.type}>
+          <span class="font-mono text-muted-foreground">{props.type}</span>
+        </Show>
+      </div>
+      <Show when={props.run.error}>
+        {(error) => (
+          <section aria-label="Error">
+            <h4 class="mb-1 font-semibold uppercase text-error">Error</h4>
+            <pre class="max-h-48 overflow-auto rounded-md bg-error/10 p-2 whitespace-pre-wrap break-words text-error">
+              {error()}
+            </pre>
+          </section>
+        )}
+      </Show>
+      <section aria-label="Output">
+        <h4 class="mb-1 font-semibold uppercase text-muted-foreground">
+          Output
+        </h4>
+        <Show
+          when={hasOutput()}
+          fallback={
+            <p class="text-muted-foreground">
+              {replay()?.outputsDropped
+                ? "This run's log was too large to keep output previews."
+                : props.run.status === "success"
+                  ? "No output preview for this node."
+                  : "This node has no output."}
+            </p>
+          }
+        >
+          <pre class="max-h-64 overflow-auto rounded-md bg-muted/50 p-2 font-mono">
+            {JSON.stringify(props.run.output, null, 2)}
+          </pre>
+          <p class="mt-1 text-muted-foreground">
+            Preview of the first output message; large payloads are shortened.
+          </p>
+        </Show>
+      </section>
+    </div>
+  );
+}
+
+/**
+ * Run output: nodes of the run on the left (live, or a past run put on the
+ * canvas), the picked node's result on the right. "All events" keeps the raw
+ * engine log, including flow-level events no node owns.
+ */
+export function RunOutput(props: { resolve: ResolveFn }) {
+  const { engine } = useEngine();
+  const editor = useEditor();
+  const [picked, setPicked] = createSignal<string | null>(null);
+  let eventsScroller: HTMLDivElement | undefined;
+
+  const runs = () => engine.state.nodeRuns;
+  const info = (run: NodeRun) => props.resolve(run.engineId);
+  /** The picked row; with none picked, the first failed node, else the log. */
+  const selected = (): string => {
+    const wanted = picked();
+    if (wanted === EVENTS) return EVENTS;
+    if (wanted && runs().some((r) => r.canvasId === wanted)) return wanted;
+    return runs().find((r) => r.status === "error")?.canvasId ?? EVENTS;
+  };
+  const selectedRun = () => runs().find((r) => r.canvasId === selected());
+
+  // Selecting a node on the canvas shows its result here.
+  createEffect(
+    () => editor.meta.selectedNodeId,
+    (id) => {
+      if (id && runs().some((r) => r.canvasId === id)) setPicked(id);
+    },
+  );
+  // A new run starts from the default pick.
+  createEffect(
+    () => engine.state.running,
+    (running) => {
+      if (running) setPicked(null);
+    },
+  );
+  // Follow the newest event while the raw log is on show.
+  createEffect(
+    () => engine.state.logs.length,
+    () => {
+      if (eventsScroller && selected() === EVENTS)
+        eventsScroller.scrollTop = eventsScroller.scrollHeight;
+    },
+  );
+
+  const replay = () => engine.state.replay;
+
+  return (
+    <div class="flex h-full flex-col">
+      <Show when={replay()}>
+        {(r) => (
+          <div
+            class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-muted/50 px-3 py-1.5 text-xs"
+            data-testid="replay-banner"
+          >
+            <span class="font-semibold">Past run</span>
+            <span
+              class={cn("font-semibold uppercase", STATUS_COLOR[r().status])}
+            >
+              {r().status}
+            </span>
+            <span class="text-muted-foreground">
+              {new Date(r().startedAt).toLocaleString()}
+            </span>
+            <Show when={r().durationMs != null}>
+              <span class="text-muted-foreground">{r().durationMs} ms</span>
+            </Show>
+            <Show when={r().partial}>
+              <span class="text-warning">
+                Partial: another run of this flow overlapped, so some nodes may
+                be missing.
+              </span>
+            </Show>
+            <Show when={r().unplaced > 0}>
+              <span class="text-muted-foreground">
+                {r().unplaced} logged node{r().unplaced === 1 ? "" : "s"} no
+                longer on the canvas.
+              </span>
+            </Show>
+            <div class="flex-1" />
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={engine.clearReplay}
+            >
+              Back to live
+            </Button>
+          </div>
+        )}
+      </Show>
+      <div class="grid min-h-0 flex-1 grid-cols-[16rem_1fr]">
+        <ul
+          class="min-h-0 overflow-y-auto border-r"
+          aria-label="Nodes in this run"
+        >
+          <Show when={!replay()}>
+            <li>
+              <button
+                type="button"
+                class={cn(
+                  "flex w-full items-center gap-2 border-b border-border/50 px-3 py-1.5 text-left text-xs hover:bg-muted/50",
+                  selected() === EVENTS && "bg-muted",
+                )}
+                aria-current={selected() === EVENTS ? "true" : undefined}
+                onClick={() => setPicked(EVENTS)}
+              >
+                <MessageSquare class="size-3 shrink-0 text-muted-foreground" />
+                <span class="flex-1 font-medium">All events</span>
+                <Show when={engine.state.logs.length > 0}>
+                  <Badge variant="secondary">{engine.state.logs.length}</Badge>
+                </Show>
+              </button>
+            </li>
+          </Show>
+          <For each={runs()}>
+            {(run) => {
+              const view = () => NODE_STATUS_VIEW[run.status];
+              return (
+                <li>
+                  <button
+                    type="button"
+                    class={cn(
+                      "flex w-full items-center gap-2 border-b border-border/50 px-3 py-1.5 text-left text-xs hover:bg-muted/50",
+                      selected() === run.canvasId && "bg-muted",
+                    )}
+                    aria-current={
+                      selected() === run.canvasId ? "true" : undefined
+                    }
+                    onClick={() => setPicked(run.canvasId)}
+                  >
+                    {(() => {
+                      const I = view().icon;
+                      return (
+                        <I
+                          class={cn(
+                            "size-3 shrink-0",
+                            view().color,
+                            run.status === "running" && "animate-spin",
+                          )}
+                          aria-label={view().text}
+                        />
+                      );
+                    })()}
+                    <span class="min-w-0 flex-1 truncate font-medium">
+                      {info(run)?.label ?? `Node ${shortId(run.engineId)}`}
+                    </span>
+                    <Show when={run.durationUs !== undefined}>
+                      <span class="shrink-0 text-muted-foreground">
+                        {formatDuration(run.durationUs)}
+                      </span>
+                    </Show>
+                  </button>
+                </li>
+              );
+            }}
+          </For>
+        </ul>
+        <div
+          ref={(el) => {
+            eventsScroller = el;
+          }}
+          class="min-h-0 overflow-y-auto"
+        >
+          <Show
+            when={selectedRun()}
+            fallback={
+              <Show
+                when={engine.state.logs.length > 0}
+                fallback={
+                  <p class="px-4 py-6 text-center text-xs text-muted-foreground">
+                    Nothing has run yet. Press <strong>Run</strong> to start the
+                    flow and watch each node here.
+                  </p>
+                }
+              >
+                <For each={engine.state.logs}>
+                  {(entry) => (
+                    <LogEntry entry={entry} resolve={props.resolve} />
+                  )}
+                </For>
+              </Show>
+            }
+          >
+            {(run) => (
+              <NodeDetail
+                run={run()}
+                label={info(run())?.label ?? `Node ${shortId(run().engineId)}`}
+                type={info(run())?.nodeType}
+              />
+            )}
+          </Show>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const MIN_HEIGHT = 80;
 const DEFAULT_HEIGHT = 224;
 const MAX_HEIGHT = 600;
@@ -290,20 +578,11 @@ export function ExecutionLog() {
   const editor = useEditor();
   const { expanded, setExpanded, tab, setTab } = logPanel;
   const [height, setHeight] = createSignal(DEFAULT_HEIGHT);
-  let scroller: HTMLDivElement | undefined;
 
   const history = useExecutions(() => editor.meta.flowId ?? "");
   const executions = () =>
     history.status === "success" ? history.data.executions : [];
   const resolve: ResolveFn = (uuid) => engine.resolveNode(uuid);
-
-  // Follow the newest event.
-  createEffect(
-    () => engine.state.logs.length,
-    () => {
-      if (scroller) scroller.scrollTop = scroller.scrollHeight;
-    },
-  );
 
   const startResize = (e: MouseEvent) => {
     e.preventDefault();
@@ -379,67 +658,80 @@ export function ExecutionLog() {
         </Show>
       </div>
       <Show when={expanded()}>
-        <div
-          ref={(el) => {
-            scroller = el;
-          }}
-          class="overflow-y-auto"
-          style={{ height: `${height()}px` }}
-        >
+        <div style={{ height: `${height()}px` }}>
           <Show when={tab() === "live"}>
-            <Show
-              when={engine.state.logs.length > 0}
-              fallback={
-                <p class="px-4 py-6 text-center text-xs text-muted-foreground">
-                  Nothing has run yet. Press <strong>Run</strong> to start the
-                  flow and watch each node here.
-                </p>
-              }
-            >
-              <For each={engine.state.logs}>
-                {(entry) => <LogEntry entry={entry} resolve={resolve} />}
-              </For>
-            </Show>
+            <RunOutput resolve={resolve} />
           </Show>
           <Show when={tab() === "history"}>
-            <Show
-              when={executions().length > 0}
-              fallback={
-                <p class="px-4 py-6 text-center text-xs text-muted-foreground">
-                  {history.status === "error"
-                    ? "Could not load past runs."
-                    : "No runs recorded for this flow yet."}
-                </p>
-              }
-            >
-              <ul>
-                <For each={executions()}>
-                  {(run) => (
-                    <li class="flex items-center gap-3 border-b border-border/50 px-3 py-1.5 text-xs">
-                      <span
-                        class={cn(
-                          "w-24 shrink-0 font-semibold uppercase",
-                          STATUS_COLOR[run.status],
-                        )}
-                      >
-                        {run.status}
-                      </span>
-                      <span class="shrink-0 text-muted-foreground">
-                        {new Date(run.started_at).toLocaleString()}
-                      </span>
-                      <Show when={run.duration_ms != null}>
-                        <span class="shrink-0 text-muted-foreground">
-                          {run.duration_ms}ms
-                        </span>
-                      </Show>
-                      <span class="min-w-0 flex-1 truncate font-mono text-muted-foreground">
-                        {run.error ?? run.trace_id}
-                      </span>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </Show>
+            <div class="h-full overflow-y-auto">
+              <Show
+                when={executions().length > 0}
+                fallback={
+                  <p class="px-4 py-6 text-center text-xs text-muted-foreground">
+                    {history.status === "error"
+                      ? "Could not load past runs."
+                      : "No runs recorded for this flow yet."}
+                  </p>
+                }
+              >
+                <ul>
+                  <For each={executions()}>
+                    {(run) => {
+                      const hasLog = () =>
+                        parseNodeLogs(run.node_logs) !== null;
+                      const shown = () =>
+                        engine.state.replay?.executionId === run.id;
+                      return (
+                        <li
+                          class={cn(
+                            "flex items-center gap-3 border-b border-border/50 px-3 py-1.5 text-xs",
+                            shown() && "bg-muted",
+                          )}
+                        >
+                          <span
+                            class={cn(
+                              "w-24 shrink-0 font-semibold uppercase",
+                              STATUS_COLOR[run.status],
+                            )}
+                          >
+                            {run.status}
+                          </span>
+                          <span class="shrink-0 text-muted-foreground">
+                            {new Date(run.started_at).toLocaleString()}
+                          </span>
+                          <Show when={run.duration_ms != null}>
+                            <span class="shrink-0 text-muted-foreground">
+                              {run.duration_ms}ms
+                            </span>
+                          </Show>
+                          <span class="min-w-0 flex-1 truncate font-mono text-muted-foreground">
+                            {run.error ?? run.trace_id}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            disabled={!hasLog() || engine.state.running}
+                            title={
+                              !hasLog()
+                                ? "No per-node log was recorded for this run"
+                                : engine.state.running
+                                  ? "Wait for the current run to finish"
+                                  : "Show this run on the canvas"
+                            }
+                            onClick={() => {
+                              if (engine.showRun(run)) setTab("live");
+                            }}
+                          >
+                            {shown() ? "Shown on canvas" : "Show on canvas"}
+                          </Button>
+                        </li>
+                      );
+                    }}
+                  </For>
+                </ul>
+              </Show>
+            </div>
           </Show>
         </div>
       </Show>
