@@ -44,6 +44,8 @@ pub fn get_webhook_responders() -> Option<&'static WebhookResponders> {
 pub struct HttpOutNode {
     name: String,
     status_code: u16,
+    /// Why the configured status cannot be used; `validate()` reports it.
+    status_error: Option<String>,
 }
 
 #[async_trait::async_trait]
@@ -90,14 +92,30 @@ impl NodeExecutor for HttpOutNode {
         configure_fields!(config, self,
             "name" => name: str,
         );
-        if let Some(code) = config.get("statusCode").and_then(|v| v.as_u64()) {
-            self.status_code = code as u16;
+        self.status_error = None;
+        if let Some(raw) = config.get("statusCode") {
+            // A number, or the digits typed into the editor's text box. An
+            // out-of-range value must not wrap around to some other status.
+            let code = raw
+                .as_u64()
+                .or_else(|| raw.as_str().and_then(|s| s.trim().parse().ok()));
+            match code {
+                Some(c) if (200..=599).contains(&c) => self.status_code = c as u16,
+                _ => {
+                    self.status_error = Some(format!(
+                        "HTTP Response statusCode must be a status from 200 to 599, got {raw}"
+                    ))
+                }
+            }
         }
         Ok(())
     }
 
     async fn validate(&self) -> Q8Result<()> {
-        Ok(())
+        match &self.status_error {
+            Some(error) => Err(crate::error::Q8Error::Internal(error.clone())),
+            None => Ok(()),
+        }
     }
 
     fn node_type(&self) -> &str {
@@ -106,4 +124,29 @@ impl NodeExecutor for HttpOutNode {
 }
 
 node_factory!(HttpOutNodeFactory, HttpOutNode, "http-out", {     name: String::new(),
-status_code: 200 });
+status_code: 200, status_error: None });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::NodeExecutorFactory;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn only_real_statuses_are_accepted() {
+        for bad in [json!(99), json!(600), json!(70000), json!("abc"), json!(-1)] {
+            let node = HttpOutNodeFactory
+                .create(json!({"statusCode": bad}))
+                .await
+                .unwrap();
+            assert!(node.validate().await.is_err(), "{bad} was accepted");
+        }
+        for good in [json!(200), json!(204), json!("404"), json!(503)] {
+            let node = HttpOutNodeFactory
+                .create(json!({"statusCode": good}))
+                .await
+                .unwrap();
+            assert!(node.validate().await.is_ok(), "{good} was refused");
+        }
+    }
+}

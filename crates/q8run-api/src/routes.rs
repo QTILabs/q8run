@@ -2608,6 +2608,27 @@ pub(crate) fn restrict_to_trigger(flow: &mut Flow, trigger: Uuid) {
 ///   POST /hook/{slug}/{flow_id}/branch       → matches http-in with path="/branch"
 ///   GET  /hook/{slug}/{flow_id}/users?id=5   → matches http-in with path="/users"
 async fn hook_handler(
+    state: State<Arc<AppState>>,
+    params: Path<HashMap<String, String>>,
+    query_params: Query<HashMap<String, String>>,
+    method: axum::http::Method,
+    headers: HeaderMap,
+    body: String,
+) -> axum::response::Response {
+    let response = hook_run(state, params, query_params, method, headers, body)
+        .await
+        .into_response();
+    // 204 and 304 never carry a body, nor a length or type that describes one.
+    if matches!(response.status().as_u16(), 204 | 304) {
+        let (mut parts, _) = response.into_parts();
+        parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+        parts.headers.remove(axum::http::header::CONTENT_TYPE);
+        return axum::response::Response::from_parts(parts, axum::body::Body::empty());
+    }
+    response
+}
+
+async fn hook_run(
     State(state): State<Arc<AppState>>,
     Path(params): Path<HashMap<String, String>>,
     Query(query_params): Query<HashMap<String, String>>,
