@@ -34,6 +34,8 @@ Credentials are never typed into a flow. A config value of the form `vault:<key>
 
 ## Triggers
 
+Hook requests (`webhook-trigger`, `http-in`, `webhook`) reach the flow with their `headers` minus the caller's credentials: `Cookie`, `Set-Cookie`, `Authorization` and `Proxy-Authorization` are used at the route and never put into the payload, run logs or stored executions. A flow that needs a secret from the caller should use the `webhook` node's HMAC signature or a custom header.
+
 | Type | Purpose | Key config | Output |
 |---|---|---|---|
 | `webhook-trigger` | Starts the flow on an HTTP request to the flow's hook URL (`/hook/{slug}/{flow_id}/…`) | `method` (default `POST`), `path`, `authType` (`none`, `bearer`, `basic`, `hmac`, `hmac-sha256-replay`), `authToken` (vault reference for authenticated modes), `responseMode` (default `last_node`) | `output`: `{trigger, method, path, timestamp, headers, query, body, params}` |

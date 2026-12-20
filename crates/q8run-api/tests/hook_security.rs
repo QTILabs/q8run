@@ -574,11 +574,15 @@ async fn hook_signed(
     path: &str,
     raw: &str,
     signature: Option<&str>,
+    extra_headers: &[(&str, &str)],
 ) -> (StatusCode, Value) {
     let mut req = Request::builder()
         .method("POST")
         .uri(format!("/hook/u-alice/{id}{path}"))
         .header("content-type", "application/json");
+    for (name, value) in extra_headers {
+        req = req.header(*name, *value);
+    }
     if let Some(sig) = signature {
         req = req.header("x-hub-signature-256", sig);
     }
@@ -639,12 +643,27 @@ async fn webhook_entry_node_verifies_signatures_of_the_received_bytes(app: &Rout
         "/pay",
         raw,
         Some(&hmac_header("whsec_test", raw)),
+        &[
+            ("cookie", "q8_session=session-token-value"),
+            ("authorization", "Bearer caller-token-value"),
+            ("x-request-note", "kept"),
+        ],
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["verified"], true, "a genuine signature passes: {body}");
     assert_eq!(body["event"], "ping");
     assert_eq!(body["body"]["id"], 7);
+
+    // The caller's credentials authenticate the request at the route; they
+    // must not reach node payloads, run logs or stored executions.
+    let headers = body["headers"].as_object().expect("headers in the payload");
+    for name in ["cookie", "authorization"] {
+        assert!(!headers.contains_key(name), "{name} leaked: {body}");
+    }
+    assert!(!body.to_string().contains("session-token-value"), "{body}");
+    assert!(!body.to_string().contains("caller-token-value"), "{body}");
+    assert_eq!(headers["x-request-note"], "kept", "other headers stay");
 
     let tampered = hmac_header("whsec_test", r#"{"type":"x"}"#);
     let wrong_secret = hmac_header("other-secret", raw);
@@ -661,11 +680,52 @@ async fn webhook_entry_node_verifies_signatures_of_the_received_bytes(app: &Rout
             "Invalid webhook signature",
         ),
     ] {
-        let (_, body) = hook_signed(app, &flow, "/pay", raw, signature).await;
+        let (_, body) = hook_signed(app, &flow, "/pay", raw, signature, &[]).await;
         assert_eq!(body["error"], error, "{label}: {body}");
         assert!(
             body.get("verified").is_none(),
             "{label} must not pass: {body}"
         );
     }
+
+    // The same check behind HTTP In: the request arrives wrapped in `req`
+    // and the signature is still over the bytes as received.
+    let chained = create_flow(
+        app,
+        alice,
+        vec![
+            json!({"id": "h", "data": {"type": "http-in", "label": "h",
+                "config": {"method": "POST", "path": "/chain"}}}),
+            json!({"id": "w", "data": {"type": "webhook", "label": "w",
+                "config": {"secret": "whsec_test"}}}),
+            http_out("out", 201),
+        ],
+        vec![
+            json!({"source": "h", "target": "w", "sourceHandle": "output"}),
+            json!({"source": "w", "target": "out", "sourceHandle": "payload"}),
+        ],
+    )
+    .await;
+    let (status, body) = deploy(app, alice, &chained).await;
+    assert_eq!(status, StatusCode::OK, "deploy: {body}");
+    let (_, body) = hook_signed(
+        app,
+        &chained,
+        "/chain",
+        raw,
+        Some(&hmac_header("whsec_test", raw)),
+        &[],
+    )
+    .await;
+    assert_eq!(body["verified"], true, "behind HTTP In: {body}");
+    let (_, body) = hook_signed(
+        app,
+        &chained,
+        "/chain",
+        raw,
+        Some(&hmac_header("other-secret", raw)),
+        &[],
+    )
+    .await;
+    assert_eq!(body["error"], "Invalid webhook signature", "{body}");
 }

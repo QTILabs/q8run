@@ -2067,16 +2067,43 @@ fn trigger_node_config(flow: &Flow, node_id: &str) -> Option<serde_json::Value> 
         .map(|n| n["data"]["config"].clone())
 }
 
-/// Returns the `data.type` of canvas node `node_id` in `flow`, if present.
-fn trigger_node_type(flow: &Flow, node_id: &str) -> Option<String> {
+/// True when the flow has a canvas node of `node_type`.
+fn flow_has_node_type(flow: &Flow, node_type: &str) -> bool {
     flow.metadata
         .positions
-        .get("canvas_nodes")?
-        .as_array()?
+        .get("canvas_nodes")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|nodes| {
+            nodes
+                .iter()
+                .any(|n| n["data"]["type"].as_str() == Some(node_type))
+        })
+}
+
+/// Request headers that carry the caller's credentials. They are used to
+/// authenticate the hook at the route and must not travel on into node
+/// payloads, run logs or stored executions.
+const CREDENTIAL_HEADERS: [&str; 4] = [
+    "cookie",
+    "set-cookie",
+    "authorization",
+    "proxy-authorization",
+];
+
+/// The request headers a flow may see: everything except credentials.
+fn payload_headers(headers: &HeaderMap) -> serde_json::Map<String, serde_json::Value> {
+    headers
         .iter()
-        .find(|n| n["id"].as_str() == Some(node_id))
-        .and_then(|n| n["data"]["type"].as_str())
-        .map(str::to_owned)
+        .filter(|(name, _)| !CREDENTIAL_HEADERS.contains(&name.as_str()))
+        .filter_map(|(name, value)| {
+            value.to_str().ok().map(|value| {
+                (
+                    name.to_string(),
+                    serde_json::Value::String(value.to_string()),
+                )
+            })
+        })
+        .collect()
 }
 
 fn has_resonate_resolve_downstream(flow: &Flow, trigger_id: &str) -> bool {
@@ -2683,15 +2710,7 @@ async fn hook_handler(
                 serde_json::json!(body)
             }
         });
-        let headers_json: serde_json::Map<String, serde_json::Value> = headers
-            .iter()
-            .filter_map(|(name, value)| {
-                value
-                    .to_str()
-                    .ok()
-                    .map(|value| (name.to_string(), serde_json::Value::String(value.to_string())))
-            })
-            .collect();
+        let headers_json = payload_headers(&headers);
         let query_json = serde_json::to_value(&query_params).unwrap_or(serde_json::json!({}));
         let mut trigger_payload = serde_json::json!({
             "method": method_str,
@@ -2701,8 +2720,9 @@ async fn hook_handler(
             "body": body_json,
         });
         // A `webhook` node checks its own HMAC and needs the bytes as received;
-        // the parsed body above loses key order and spacing.
-        if trigger_node_type(&snapshot, &hook.node_id).as_deref() == Some("webhook") {
+        // the parsed body above loses key order and spacing. It may be the entry
+        // node or sit behind HTTP In, so any `webhook` node in the flow asks for it.
+        if flow_has_node_type(&snapshot, "webhook") {
             trigger_payload["raw_body"] = serde_json::Value::String(body.clone());
         }
         let trigger_msg = FlowMessage::new(trigger_id, "trigger", trigger_payload, trace_id);
