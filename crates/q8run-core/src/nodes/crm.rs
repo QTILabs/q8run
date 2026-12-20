@@ -37,9 +37,27 @@ use crate::engine::NodeExecutor;
 use crate::error::Q8Result;
 use crate::message::FlowMessage;
 use crate::node_factory;
-use crate::utils::node_helpers::require_non_empty;
+use crate::utils::node_helpers::{error_output_with_context, require_non_empty};
 use serde_json::{json, Value};
 use tracing::{info, warn};
+
+/// A request builder, or the node's error output when the egress policy
+/// refuses the URL (a blocked or malformed `baseUrl`), like any other failed request.
+macro_rules! checked {
+    ($self:ident, $msg:ident, $request:expr) => {
+        match $request {
+            Ok(builder) => builder,
+            Err(e) => {
+                warn!(node = %$self.name, action = %$self.action, error = %e, "CRM request refused");
+                return Ok(error_output_with_context(
+                    &$msg,
+                    &e.to_string(),
+                    json!({ "action": $self.action }),
+                ));
+            }
+        }
+    };
+}
 
 pub struct CrmNode {
     name: String,
@@ -200,13 +218,16 @@ impl CrmNode {
 
                 info!(node = %self.name, action = "create_contact", "Executing HubSpot action");
 
-                let resp = client
-                    .post(format!("{}/crm/v3/objects/contacts", base))?
-                    .bearer_auth(&self.api_key)
-                    .json(&body)
-                    .timeout(std::time::Duration::from_millis(self.timeout_ms))
-                    .send()
-                    .await;
+                let resp = checked!(
+                    self,
+                    msg,
+                    client.post(format!("{}/crm/v3/objects/contacts", base))
+                )
+                .bearer_auth(&self.api_key)
+                .json(&body)
+                .timeout(std::time::Duration::from_millis(self.timeout_ms))
+                .send()
+                .await;
 
                 match resp {
                     Ok(response) => {
@@ -252,13 +273,16 @@ impl CrmNode {
 
                 info!(node = %self.name, action = "update_contact", contact_id = %contact_id, "Executing HubSpot action");
 
-                let resp = client
-                    .patch(format!("{}/crm/v3/objects/contacts/{}", base, contact_id))?
-                    .bearer_auth(&self.api_key)
-                    .json(&body)
-                    .timeout(std::time::Duration::from_millis(self.timeout_ms))
-                    .send()
-                    .await;
+                let resp = checked!(
+                    self,
+                    msg,
+                    client.patch(format!("{}/crm/v3/objects/contacts/{}", base, contact_id))
+                )
+                .bearer_auth(&self.api_key)
+                .json(&body)
+                .timeout(std::time::Duration::from_millis(self.timeout_ms))
+                .send()
+                .await;
 
                 match resp {
                     Ok(response) => {
@@ -301,11 +325,10 @@ impl CrmNode {
 
                 info!(node = %self.name, action = "get_contact", contact_id = %contact_id, "Executing HubSpot action");
 
-                let resp = client
-                    .get(format!(
+                let resp = checked!(self, msg, client.get(format!(
                         "{}/crm/v3/objects/contacts/{}?properties=email,firstname,lastname,phone,company",
                         base, contact_id
-                    ))?
+                    )))
                     .bearer_auth(&self.api_key)
                     .timeout(std::time::Duration::from_millis(self.timeout_ms))
                     .send()
@@ -364,13 +387,16 @@ impl CrmNode {
 
                 info!(node = %self.name, action = "search_contacts", "Executing HubSpot action");
 
-                let resp = client
-                    .post(format!("{}/crm/v3/objects/contacts/search", base))?
-                    .bearer_auth(&self.api_key)
-                    .json(&body)
-                    .timeout(std::time::Duration::from_millis(self.timeout_ms))
-                    .send()
-                    .await;
+                let resp = checked!(
+                    self,
+                    msg,
+                    client.post(format!("{}/crm/v3/objects/contacts/search", base))
+                )
+                .bearer_auth(&self.api_key)
+                .json(&body)
+                .timeout(std::time::Duration::from_millis(self.timeout_ms))
+                .send()
+                .await;
 
                 match resp {
                     Ok(response) => {
@@ -410,13 +436,16 @@ impl CrmNode {
 
                 info!(node = %self.name, action = "create_deal", "Executing HubSpot action");
 
-                let resp = client
-                    .post(format!("{}/crm/v3/objects/deals", base))?
-                    .bearer_auth(&self.api_key)
-                    .json(&body)
-                    .timeout(std::time::Duration::from_millis(self.timeout_ms))
-                    .send()
-                    .await;
+                let resp = checked!(
+                    self,
+                    msg,
+                    client.post(format!("{}/crm/v3/objects/deals", base))
+                )
+                .bearer_auth(&self.api_key)
+                .json(&body)
+                .timeout(std::time::Duration::from_millis(self.timeout_ms))
+                .send()
+                .await;
 
                 match resp {
                     Ok(response) => {
@@ -453,12 +482,15 @@ impl CrmNode {
             "list_deals" => {
                 info!(node = %self.name, action = "list_deals", "Executing HubSpot action");
 
-                let resp = client
-                    .get(format!("{}/crm/v3/objects/deals?limit=100", base))?
-                    .bearer_auth(&self.api_key)
-                    .timeout(std::time::Duration::from_millis(self.timeout_ms))
-                    .send()
-                    .await;
+                let resp = checked!(
+                    self,
+                    msg,
+                    client.get(format!("{}/crm/v3/objects/deals?limit=100", base))
+                )
+                .bearer_auth(&self.api_key)
+                .timeout(std::time::Duration::from_millis(self.timeout_ms))
+                .send()
+                .await;
 
                 match resp {
                     Ok(response) => {
@@ -512,13 +544,16 @@ impl CrmNode {
 
                 info!(node = %self.name, action = "create_contact", "Executing Salesforce action");
 
-                let resp = client
-                    .post(format!("{}/services/data/v59.0/sobjects/Contact", base))?
-                    .bearer_auth(&self.api_key)
-                    .json(&body)
-                    .timeout(std::time::Duration::from_millis(self.timeout_ms))
-                    .send()
-                    .await;
+                let resp = checked!(
+                    self,
+                    msg,
+                    client.post(format!("{}/services/data/v59.0/sobjects/Contact", base))
+                )
+                .bearer_auth(&self.api_key)
+                .json(&body)
+                .timeout(std::time::Duration::from_millis(self.timeout_ms))
+                .send()
+                .await;
 
                 match resp {
                     Ok(response) => {
@@ -563,16 +598,19 @@ impl CrmNode {
 
                 info!(node = %self.name, action = "update_contact", contact_id = %contact_id, "Executing Salesforce action");
 
-                let resp = client
-                    .patch(format!(
+                let resp = checked!(
+                    self,
+                    msg,
+                    client.patch(format!(
                         "{}/services/data/v59.0/sobjects/Contact/{}",
                         base, contact_id
-                    ))?
-                    .bearer_auth(&self.api_key)
-                    .json(&body)
-                    .timeout(std::time::Duration::from_millis(self.timeout_ms))
-                    .send()
-                    .await;
+                    ))
+                )
+                .bearer_auth(&self.api_key)
+                .json(&body)
+                .timeout(std::time::Duration::from_millis(self.timeout_ms))
+                .send()
+                .await;
 
                 match resp {
                     Ok(response) => {
@@ -615,15 +653,18 @@ impl CrmNode {
 
                 info!(node = %self.name, action = "get_contact", contact_id = %contact_id, "Executing Salesforce action");
 
-                let resp = client
-                    .get(format!(
+                let resp = checked!(
+                    self,
+                    msg,
+                    client.get(format!(
                         "{}/services/data/v59.0/sobjects/Contact/{}",
                         base, contact_id
-                    ))?
-                    .bearer_auth(&self.api_key)
-                    .timeout(std::time::Duration::from_millis(self.timeout_ms))
-                    .send()
-                    .await;
+                    ))
+                )
+                .bearer_auth(&self.api_key)
+                .timeout(std::time::Duration::from_millis(self.timeout_ms))
+                .send()
+                .await;
 
                 match resp {
                     Ok(response) => {
@@ -669,16 +710,19 @@ impl CrmNode {
                     email.replace("'", "\\'")
                 );
 
-                let resp = client
-                    .get(format!(
+                let resp = checked!(
+                    self,
+                    msg,
+                    client.get(format!(
                         "{}/services/data/v59.0/query/?q={}",
                         base,
                         urlencoding::encode(&query)
-                    ))?
-                    .bearer_auth(&self.api_key)
-                    .timeout(std::time::Duration::from_millis(self.timeout_ms))
-                    .send()
-                    .await;
+                    ))
+                )
+                .bearer_auth(&self.api_key)
+                .timeout(std::time::Duration::from_millis(self.timeout_ms))
+                .send()
+                .await;
 
                 match resp {
                     Ok(response) => {
@@ -717,13 +761,16 @@ impl CrmNode {
 
                 info!(node = %self.name, action = "create_deal", "Executing Salesforce action");
 
-                let resp = client
-                    .post(format!("{}/services/data/v59.0/sobjects/Opportunity", base))?
-                    .bearer_auth(&self.api_key)
-                    .json(&body)
-                    .timeout(std::time::Duration::from_millis(self.timeout_ms))
-                    .send()
-                    .await;
+                let resp = checked!(
+                    self,
+                    msg,
+                    client.post(format!("{}/services/data/v59.0/sobjects/Opportunity", base))
+                )
+                .bearer_auth(&self.api_key)
+                .json(&body)
+                .timeout(std::time::Duration::from_millis(self.timeout_ms))
+                .send()
+                .await;
 
                 match resp {
                     Ok(response) => {
@@ -762,16 +809,19 @@ impl CrmNode {
 
                 let query = "SELECT Id,Name,Amount,StageName FROM Opportunity LIMIT 100";
 
-                let resp = client
-                    .get(format!(
+                let resp = checked!(
+                    self,
+                    msg,
+                    client.get(format!(
                         "{}/services/data/v59.0/query/?q={}",
                         base,
                         urlencoding::encode(query)
-                    ))?
-                    .bearer_auth(&self.api_key)
-                    .timeout(std::time::Duration::from_millis(self.timeout_ms))
-                    .send()
-                    .await;
+                    ))
+                )
+                .bearer_auth(&self.api_key)
+                .timeout(std::time::Duration::from_millis(self.timeout_ms))
+                .send()
+                .await;
 
                 match resp {
                     Ok(response) => {

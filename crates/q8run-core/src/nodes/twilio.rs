@@ -144,8 +144,18 @@ impl TwilioNode {
             ("Body", &body),
         ];
 
-        match client
-            .post(&url)?
+        let request = match client.post(&url) {
+            Ok(request) => request,
+            Err(e) => {
+                warn!(node = %self.name, error = %e, "Twilio request refused");
+                return Ok(error_output_with_context(
+                    &msg,
+                    &e.to_string(),
+                    serde_json::json!({"action": self.action}),
+                ));
+            }
+        };
+        match request
             .basic_auth(&self.account_sid, Some(&self.auth_token))
             .form(&params)
             .timeout(std::time::Duration::from_millis(self.timeout_ms))
@@ -244,8 +254,18 @@ impl TwilioNode {
             ("Url", &twiml_url),
         ];
 
-        match client
-            .post(&url)?
+        let request = match client.post(&url) {
+            Ok(request) => request,
+            Err(e) => {
+                warn!(node = %self.name, error = %e, "Twilio request refused");
+                return Ok(error_output_with_context(
+                    &msg,
+                    &e.to_string(),
+                    serde_json::json!({"action": self.action}),
+                ));
+            }
+        };
+        match request
             .basic_auth(&self.account_sid, Some(&self.auth_token))
             .form(&params)
             .timeout(std::time::Duration::from_millis(self.timeout_ms))
@@ -333,8 +353,18 @@ impl TwilioNode {
 
         let client = crate::egress::client();
 
-        match client
-            .get(&url)?
+        let request = match client.get(&url) {
+            Ok(request) => request,
+            Err(e) => {
+                warn!(node = %self.name, error = %e, "Twilio request refused");
+                return Ok(error_output_with_context(
+                    &msg,
+                    &e.to_string(),
+                    serde_json::json!({"action": self.action}),
+                ));
+            }
+        };
+        match request
             .basic_auth(&self.account_sid, Some(&self.auth_token))
             .timeout(std::time::Duration::from_millis(self.timeout_ms))
             .send()

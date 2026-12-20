@@ -39,11 +39,9 @@ async fn mock(status: &str, body: &str) -> (u16, Arc<Mutex<Vec<String>>>) {
     (port, seen)
 }
 
-async fn run(
-    factory: &dyn NodeExecutorFactory,
-    config: Value,
-    payload: Value,
-) -> Result<(String, Value), String> {
+type Outcome = Result<(String, Value), String>;
+
+async fn run(factory: &dyn NodeExecutorFactory, config: Value, payload: Value) -> Outcome {
     let node = factory.create(config).await.map_err(|e| e.to_string())?;
     let msg = FlowMessage::new(Uuid::now_v7(), "input", payload, Uuid::now_v7());
     let out = node.process(msg).await.map_err(|e| e.to_string())?;
@@ -117,39 +115,50 @@ async fn twilio_and_hubspot_follow_base_url_through_the_egress_policy() {
     );
     assert!(request.contains("Bearer hub-secret") || request.contains("bearer hub-secret"));
 
-    // ── A host the policy does not allow is refused, not contacted.
-    for (label, outcome) in [
-        (
-            "twilio",
+    // ── A host the policy does not allow is refused, not contacted, and the
+    // node answers on its error port (the flow carries on) for every action.
+    let blocked = "http://10.255.255.1:9";
+    let mut cases: Vec<(String, Outcome)> = Vec::new();
+    for action in ["sms", "call", "lookup"] {
+        cases.push((
+            format!("twilio {action}"),
             run(
                 &TwilioNodeFactory,
                 json!({"accountSid": "ACtest", "authToken": "t", "fromNumber": "+1",
-                       "action": "sms", "timeout": 2000, "baseUrl": "http://10.255.255.1:9"}),
-                json!({"to": "+15550002", "body": "hi"}),
+                       "action": action, "timeout": 2000, "baseUrl": blocked}),
+                json!({"to": "+15550002", "body": "hi", "twimlUrl": "http://x.example/t.xml"}),
             )
             .await,
-        ),
-        (
-            "hubspot",
+        ));
+    }
+    for action in [
+        "create_contact",
+        "update_contact",
+        "get_contact",
+        "search_contacts",
+        "create_deal",
+        "list_deals",
+    ] {
+        cases.push((
+            format!("hubspot {action}"),
             run(
                 &CrmNodeFactory,
-                json!({"provider": "hubspot", "apiKey": "k", "action": "create_contact",
-                       "timeoutMs": 2000, "baseUrl": "http://10.255.255.1:9"}),
-                json!({"email": "a@example.com"}),
+                json!({"provider": "hubspot", "apiKey": "k", "action": action,
+                       "timeoutMs": 2000, "baseUrl": blocked}),
+                json!({"email": "a@example.com", "contactId": "1", "query": "a",
+                       "name": "d", "amount": 1}),
             )
             .await,
-        ),
-    ] {
-        let text = match outcome {
-            Ok((port, payload)) => {
-                assert_eq!(port, "error", "{label}: {payload}");
-                payload.to_string()
-            }
-            Err(error) => error,
-        };
+        ));
+    }
+    for (label, outcome) in cases {
+        let (port, payload) = outcome.unwrap_or_else(|e| {
+            panic!("{label}: the node failed instead of answering on its error port: {e}")
+        });
+        assert_eq!(port, "error", "{label}: {payload}");
         assert!(
-            text.to_lowercase().contains("egress"),
-            "{label}: expected the egress policy to refuse, got {text}"
+            payload.to_string().to_lowercase().contains("egress"),
+            "{label}: expected the egress policy to be named, got {payload}"
         );
     }
 }
