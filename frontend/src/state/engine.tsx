@@ -87,6 +87,8 @@ export function createEngineState(deps: EngineDeps) {
     streamingNodes: {} as Record<string, string>,
     /** Editors per flow, from presence frames. */
     presence: {} as Record<string, FlowPresenceUser[]>,
+    /** Messages the last run sent along each connection, `source>target` canvas ids. */
+    edgeItems: {} as Record<string, number>,
   });
 
   // Bookkeeping that must read its own writes immediately is kept in plain
@@ -199,9 +201,21 @@ export function createEngineState(deps: EngineDeps) {
       s.logs = nextLogs;
     });
 
+    if (event.type === "message_sent" && event.from_node && event.to_node) {
+      const from = resolveNode(event.from_node);
+      const to = resolveNode(event.to_node);
+      if (from && to) {
+        const key = `${from.canvasId}>${to.canvasId}`;
+        setState((s) => {
+          s.edgeItems[key] = (s.edgeItems[key] ?? 0) + 1;
+        });
+      }
+    }
+
     if (event.type === "flow_started") {
       setState((s) => {
         s.running = true;
+        s.edgeItems = {};
       });
       pendingNodeEvents = []; // clear any stale queue
       deps.resetAllNodeStatus();
@@ -247,6 +261,7 @@ export function createEngineState(deps: EngineDeps) {
       s.running = false;
       s.streamingNodes = {};
       s.presence = {};
+      s.edgeItems = {};
     });
   };
 

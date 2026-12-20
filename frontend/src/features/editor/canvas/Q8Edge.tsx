@@ -1,5 +1,6 @@
 import {
   BaseEdge,
+  EdgeLabel,
   type EdgeProps,
   EdgeReconnectAnchor,
   EdgeToolbar,
@@ -10,6 +11,7 @@ import { Show, createMemo } from "solid-js";
 import { canEdit } from "~/lib/returnTo";
 import { useAuth } from "~/state/auth";
 import { useEditor } from "~/state/editor";
+import { useEngine } from "~/state/engine";
 import { hoveredEdge } from "./canvasHover";
 import { deleteEdges } from "./deleteActions";
 
@@ -24,6 +26,7 @@ const INTERACTION_WIDTH = 20;
 export function Q8Edge(props: EdgeProps) {
   const auth = useAuth();
   const editor = useEditor();
+  const { engine } = useEngine();
   const editable = () => canEdit(auth.activeRole());
 
   const geometry = createMemo(() =>
@@ -36,6 +39,9 @@ export function Q8Edge(props: EdgeProps) {
       targetPosition: props.targetPosition,
     }),
   );
+  /** Messages the last run sent over this connection (n8n shows "1 item"). */
+  const items = () =>
+    engine.state.edgeItems[`${props.source}>${props.target}`] ?? 0;
   const hovered = createMemo(() => hoveredEdge.id() === props.id);
   const active = () => editable() && (hovered() || Boolean(props.selected));
 
@@ -50,6 +56,16 @@ export function Q8Edge(props: EdgeProps) {
         class="q8-edge-path"
         style={props.style}
       />
+      <Show when={items() > 0 && !active()}>
+        <EdgeLabel
+          x={geometry()[1]}
+          y={geometry()[2]}
+          transparent
+          class="q8-edge-count"
+        >
+          {items() === 1 ? "1 item" : `${items()} items`}
+        </EdgeLabel>
+      </Show>
       <Show when={active()}>
         <EdgeToolbar
           x={geometry()[1]}

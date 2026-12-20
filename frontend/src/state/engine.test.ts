@@ -158,6 +158,27 @@ describe("engine events for a loaded deployed flow", () => {
     expect(editor.meta.nodeStatus.node_b).toBe("error");
   });
 
+  it("counts the messages a run sends over each connection, reset by the next run", () => {
+    const { engine } = loadDeployed();
+    engine.addLog({ type: "flow_started", flow_id: FLOW_ID });
+    const send = () =>
+      engine.addLog({
+        type: "message_sent",
+        from_node: ENGINE_A,
+        to_node: ENGINE_B,
+      });
+    send();
+    flush();
+    expect(engine.state.edgeItems["node_a>node_b"]).toBe(1);
+    send();
+    flush();
+    expect(engine.state.edgeItems["node_a>node_b"]).toBe(2);
+
+    engine.addLog({ type: "flow_started", flow_id: FLOW_ID });
+    flush();
+    expect(engine.state.edgeItems["node_a>node_b"]).toBeUndefined();
+  });
+
   it("follows canvas edits instead of a stale start mapping", () => {
     const { editor, engine } = loadDeployed();
     // First start: mapping covers only node_a.

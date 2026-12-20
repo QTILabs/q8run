@@ -63,8 +63,12 @@ function portColor(port: PortDefinition): string {
   return (PORT_COLORS as Record<string, string>)[port.type] ?? PORT_COLORS.any;
 }
 
-const handleStyle = (port: PortDefinition, index: number) => ({
-  top: `${HEADER_H + TYPE_H + index * ROW_H + ROW_H / 2}px`,
+const handleStyle = (
+  port: PortDefinition,
+  index: number,
+  compact: boolean,
+) => ({
+  top: compact ? "50%" : `${HEADER_H + TYPE_H + index * ROW_H + ROW_H / 2}px`,
   background: portColor(port),
   width: "10px",
   height: "10px",
@@ -128,6 +132,8 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
   const subtitle = createMemo(() =>
     nodeSubtitle(props.data?.type ?? "node", props.data?.config),
   );
+  /** Triggers (no inputs) are compact like n8n's: left-rounded tile, label below. */
+  const compact = () => inputs().length === 0 && outputs().length > 0;
   const toolbarVisible = createMemo(
     () =>
       hoveredNode.id() === props.id || editor.meta.selectedNodeId === props.id,
@@ -138,7 +144,8 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
   return (
     <div
       class={cn(
-        "group/node relative w-56 cursor-pointer rounded-lg border-2 bg-card text-card-foreground shadow-sm transition-shadow",
+        "group/node relative cursor-pointer border-2 bg-card text-card-foreground shadow-sm transition-shadow",
+        compact() ? "size-16 rounded-l-full rounded-r-lg" : "w-56 rounded-lg",
         STATUS_RING[status()],
         props.selected &&
           "ring-2 ring-primary ring-offset-1 ring-offset-background",
@@ -196,66 +203,97 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
         </div>
       </Show>
 
-      <div
-        class="flex items-center gap-2 rounded-t-md px-3"
-        style={{
-          height: `${HEADER_H}px`,
-          "background-color": tint(color(), 12),
-        }}
+      <Show
+        when={compact()}
+        fallback={
+          <>
+            <div
+              class="flex items-center gap-2 rounded-t-md px-3"
+              style={{
+                height: `${HEADER_H}px`,
+                "background-color": tint(color(), 12),
+              }}
+            >
+              <div
+                class="flex size-6 shrink-0 items-center justify-center rounded"
+                style={{
+                  "background-color": tint(color(), 20),
+                  color: color(),
+                }}
+              >
+                {(() => {
+                  const I = Icon();
+                  return I ? <I size={14} /> : null;
+                })()}
+              </div>
+              <span class="truncate text-xs font-medium">
+                {props.data?.label ?? props.data?.type ?? "Node"}
+              </span>
+            </div>
+
+            <div style={{ "padding-bottom": `${PAD_BOTTOM}px` }}>
+              <div
+                class="flex items-center px-3"
+                style={{ height: `${TYPE_H}px` }}
+              >
+                <span
+                  class="truncate font-mono text-xs text-muted-foreground"
+                  title={subtitle()}
+                >
+                  {subtitle()}
+                </span>
+              </div>
+              <For each={Array.from({ length: rows() }, (_, i) => i)}>
+                {(i) => (
+                  <div
+                    class="flex items-center justify-between gap-4 px-3"
+                    style={{ height: `${ROW_H}px` }}
+                  >
+                    <span
+                      class="truncate font-mono text-xs"
+                      style={{
+                        color: inputs()[i]
+                          ? portColor(inputs()[i] as PortDefinition)
+                          : "transparent",
+                      }}
+                    >
+                      {inputs()[i]?.name ?? ""}
+                    </span>
+                    <span
+                      class="truncate text-right font-mono text-xs"
+                      style={{
+                        color: outputs()[i]
+                          ? portColor(outputs()[i] as PortDefinition)
+                          : "transparent",
+                      }}
+                    >
+                      {outputs()[i]?.name ?? ""}
+                    </span>
+                  </div>
+                )}
+              </For>
+            </div>
+          </>
+        }
       >
         <div
-          class="flex size-6 shrink-0 items-center justify-center rounded"
-          style={{ "background-color": tint(color(), 20), color: color() }}
+          class="flex size-full items-center justify-center rounded-l-full rounded-r-md"
+          style={{ color: color() }}
         >
           {(() => {
             const I = Icon();
-            return I ? <I size={14} /> : null;
+            return I ? <I size={24} /> : null;
           })()}
         </div>
-        <span class="truncate text-xs font-medium">
-          {props.data?.label ?? props.data?.type ?? "Node"}
-        </span>
-      </div>
-
-      <div style={{ "padding-bottom": `${PAD_BOTTOM}px` }}>
-        <div class="flex items-center px-3" style={{ height: `${TYPE_H}px` }}>
-          <span
-            class="truncate font-mono text-xs text-muted-foreground"
-            title={subtitle()}
-          >
+        <div class="pointer-events-none absolute top-full left-1/2 mt-2 w-40 -translate-x-1/2 text-center">
+          <p class="line-clamp-2 text-sm font-medium">
+            {props.data?.label ?? props.data?.type ?? "Node"}
+          </p>
+          <p class="truncate text-xs text-muted-foreground" title={subtitle()}>
             {subtitle()}
-          </span>
+          </p>
         </div>
-        <For each={Array.from({ length: rows() }, (_, i) => i)}>
-          {(i) => (
-            <div
-              class="flex items-center justify-between gap-4 px-3"
-              style={{ height: `${ROW_H}px` }}
-            >
-              <span
-                class="truncate font-mono text-xs"
-                style={{
-                  color: inputs()[i]
-                    ? portColor(inputs()[i] as PortDefinition)
-                    : "transparent",
-                }}
-              >
-                {inputs()[i]?.name ?? ""}
-              </span>
-              <span
-                class="truncate text-right font-mono text-xs"
-                style={{
-                  color: outputs()[i]
-                    ? portColor(outputs()[i] as PortDefinition)
-                    : "transparent",
-                }}
-              >
-                {outputs()[i]?.name ?? ""}
-              </span>
-            </div>
-          )}
-        </For>
-      </div>
+      </Show>
 
       <For each={inputs()}>
         {(port, i) => (
@@ -264,7 +302,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
             position={Position.Left}
             id={port.id}
             title={port.name}
-            style={handleStyle(port, i())}
+            style={handleStyle(port, i(), compact())}
           />
         )}
       </For>
@@ -276,7 +314,7 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
               position={Position.Right}
               id={port.id}
               title={port.name}
-              style={handleStyle(port, i())}
+              style={handleStyle(port, i(), compact())}
             />
             {/* "+" next to an unconnected output: add the next node here. */}
             <Show when={editable() && !connectedSources(port.id)}>
@@ -286,7 +324,9 @@ export function Q8Node(props: NodeProps<Q8NodeData, "q8node">) {
                 title={`Add node after ${port.name}`}
                 class="nodrag absolute z-10 flex size-4 items-center justify-center rounded-full border bg-card text-muted-foreground opacity-0 shadow transition-opacity hover:bg-primary hover:text-primary-foreground focus-visible:opacity-100 group-hover/node:opacity-100"
                 style={{
-                  top: `${HEADER_H + TYPE_H + i() * ROW_H + ROW_H / 2 - 8}px`,
+                  top: compact()
+                    ? "calc(50% - 8px)"
+                    : `${HEADER_H + TYPE_H + i() * ROW_H + ROW_H / 2 - 8}px`,
                   right: "-30px",
                 }}
                 onClick={(e) => {
