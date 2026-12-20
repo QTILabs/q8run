@@ -1055,6 +1055,11 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     type: "text",
     placeholder: "X-GitHub-Event (optional)",
   },
+  "webhook:events": {
+    type: "text",
+    placeholder: "push, pull_request (empty = every event)",
+    hint: "Comma-separated. Other events leave on the Filtered port.",
+  },
 };
 
 /**
