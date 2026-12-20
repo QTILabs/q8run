@@ -1538,6 +1538,9 @@ pub(crate) async fn canvas_to_flow(
 
     // Map canvas node IDs (strings like "node_123") to core UUIDs
     let mut id_map: std::collections::HashMap<String, Uuid> = std::collections::HashMap::new();
+    // Canvas ids of HTTP In nodes: older editors named their only output
+    // `response`, but the node emits `output` and the engine routes by port.
+    let mut http_in_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     for canvas_node in &canvas_nodes {
         let canvas_id = canvas_node["id"].as_str().unwrap_or("unknown").to_string();
@@ -1549,6 +1552,10 @@ pub(crate) async fn canvas_to_flow(
             .or_else(|| data["nodeType"].as_str())
             .unwrap_or("function");
         let label = data["label"].as_str().unwrap_or("Node");
+
+        if node_type_str == "http-in" {
+            http_in_ids.insert(canvas_id.clone());
+        }
 
         // Build core Node with appropriate ports based on type
         let mut core_node = Node::new(label, node_type_str);
@@ -1572,7 +1579,10 @@ pub(crate) async fn canvas_to_flow(
         // Add output ports based on canvas data
         if let Some(outputs) = data["outputs"].as_array() {
             for output in outputs {
-                let port_name = output["id"].as_str().unwrap_or("output");
+                let mut port_name = output["id"].as_str().unwrap_or("output");
+                if node_type_str == "http-in" && port_name == "response" {
+                    port_name = "output";
+                }
                 let port_type = parse_port_type(output["type"].as_str().unwrap_or("any"));
                 core_node = core_node.with_output(port_name, port_type);
             }
@@ -1732,7 +1742,10 @@ pub(crate) async fn canvas_to_flow(
     for canvas_edge in &canvas_edges {
         let source = canvas_edge["source"].as_str().unwrap_or("");
         let target = canvas_edge["target"].as_str().unwrap_or("");
-        let source_handle = canvas_edge["sourceHandle"].as_str().unwrap_or("output");
+        let mut source_handle = canvas_edge["sourceHandle"].as_str().unwrap_or("output");
+        if source_handle == "response" && http_in_ids.contains(source) {
+            source_handle = "output";
+        }
         let target_handle = canvas_edge["targetHandle"].as_str().unwrap_or("input");
 
         if let (Some(&from_id), Some(&to_id)) = (id_map.get(source), id_map.get(target)) {
