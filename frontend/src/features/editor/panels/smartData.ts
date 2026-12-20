@@ -147,6 +147,11 @@ export const AI_PROVIDERS: Opt[] = [
   o("ollama", "Ollama (Local)"),
 ];
 
+/** Anthropic has no embeddings endpoint; the server accepts openai and ollama only. */
+export const EMBEDDING_PROVIDERS: Opt[] = AI_PROVIDERS.filter(
+  (p) => p.value !== "anthropic",
+);
+
 export const IMAGE_PROVIDERS: Opt[] = [
   o("openai", "OpenAI (DALL-E)"),
   o("stability", "Stability AI"),

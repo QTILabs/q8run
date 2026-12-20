@@ -130,6 +130,13 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     ],
   },
 
+  "json:path": {
+    type: "text",
+    placeholder: "data.users",
+    mono: true,
+    hint: "Used by Extract: dot-notation path into the message",
+  },
+
   // ─── CSV ───────────────────────────────────────────────────────
   "csv:action": {
     type: "select",
@@ -265,9 +272,13 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
       { value: "eq", label: "Equals" },
       { value: "neq", label: "Not equals" },
       { value: "gt", label: "Greater than" },
+      { value: "gte", label: "Greater than or equal" },
       { value: "lt", label: "Less than" },
+      { value: "lte", label: "Less than or equal" },
       { value: "contains", label: "Contains" },
       { value: "regex", label: "Matches regex" },
+      { value: "true", label: "Is true" },
+      { value: "false", label: "Is false" },
     ],
   },
   "filter:passExpression": {

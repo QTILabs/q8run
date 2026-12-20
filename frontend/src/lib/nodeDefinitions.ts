@@ -185,7 +185,7 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     description: "Parse or stringify JSON",
     inputs: [{ id: "input", name: "Input", type: "any" }],
     outputs: [{ id: "output", name: "Output", type: "object" }],
-    defaultConfig: { action: "parse" },
+    defaultConfig: { action: "parse", path: "" },
   },
   {
     type: "http-request",
