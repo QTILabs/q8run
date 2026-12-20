@@ -9,7 +9,7 @@ import {
   X,
 } from "@lucide/solid";
 import type { Component } from "solid-js";
-import { For, Match, Show, Switch } from "solid-js";
+import { For, Match, Show, Switch, createMemo } from "solid-js";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -23,9 +23,11 @@ import { Switch as ToggleSwitch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
 import { lookupField } from "~/lib/fieldRegistry";
 import { findNodeDefinitionIn } from "~/lib/nodeDefinitions";
+import { pickUpstreamSample } from "~/lib/templatePaths";
 import { cn } from "~/lib/utils";
-import { useNodeDefinitions } from "~/queries/hooks";
+import { useExecutions, useNodeDefinitions } from "~/queries/hooks";
 import { type Q8Node, useEditor } from "~/state/editor";
+import { useEngine } from "~/state/engine";
 import {
   CATEGORY_COLORS,
   type NodeStatus,
@@ -394,12 +396,12 @@ export function NodeConfigForm(props: {
   );
 }
 
-/** Upstream node labels feeding `nodeId`, for the Input column. */
-function upstreamLabels(
+/** Upstream nodes (canvas id and label) feeding `nodeId`, for the Input column. */
+function upstreamNodes(
   nodeId: string,
   nodes: readonly { id: string; data: unknown }[],
   edges: readonly { source: string; target: string }[],
-): string[] {
+): { id: string; label: string }[] {
   const names = new Map(
     nodes.map((n) => [
       n.id,
@@ -408,8 +410,21 @@ function upstreamLabels(
   );
   return edges
     .filter((e) => e.target === nodeId)
-    .map((e) => names.get(e.source))
-    .filter((n): n is string => n !== undefined);
+    .flatMap((e) => {
+      const label = names.get(e.source);
+      return label === undefined ? [] : [{ id: e.source, label }];
+    });
+}
+
+/** Says where the Input sample comes from. */
+function sampleCaption(
+  sample: { source: "run" | "history"; nodeId: string } | null,
+  upstream: readonly { id: string; label: string }[],
+): string {
+  if (!sample) return "Generated sample; edit it to try the step.";
+  const label =
+    upstream.find((u) => u.id === sample.nodeId)?.label ?? "upstream";
+  return `${sample.source === "run" ? "Run" : "Last run"} of ${label} (secrets redacted, may be truncated). Edit it to try other data.`;
 }
 
 function ColumnTitle(props: { children: string }) {
@@ -423,6 +438,7 @@ function ColumnTitle(props: { children: string }) {
 /** Node details: a centred dialog with INPUT | PARAMETERS | OUTPUT, opened by double-click, Enter or a click on the selected node. */
 export function ConfigPanel() {
   const editor = useEditor();
+  const { engine } = useEngine();
   const { definitions } = useNodeDefinitions();
   return (
     <Show
@@ -441,7 +457,21 @@ export function ConfigPanel() {
                   node.data.type ??
                   "unknown",
               );
+            const upstream = () =>
+              upstreamNodes(nodeId, editor.nodes, editor.edges);
+            const flowId = () => editor.meta.flowId ?? "";
+            const pastRuns = useExecutions(flowId);
+            // Real data first: a run in the editor, then the newest stored run.
+            const realSample = createMemo(() =>
+              pickUpstreamSample(
+                upstream().map((u) => u.id),
+                engine.state.nodeRuns,
+                pastRuns.data?.executions ?? [],
+                flowId(),
+              ),
+            );
             const test = createNodeTest({
+              upstreamSample: () => realSample()?.value,
               get nodeType() {
                 return nodeType();
               },
@@ -455,8 +485,6 @@ export function ConfigPanel() {
             const badge = () => STATUS_BADGES[status()] ?? STATUS_BADGES.idle;
             const color = () =>
               CATEGORY_COLORS[node.data.category] ?? CATEGORY_COLORS.plugin;
-            const upstream = () =>
-              upstreamLabels(nodeId, editor.nodes, editor.edges);
             return (
               <Dialog
                 open
@@ -514,8 +542,11 @@ export function ConfigPanel() {
                       <ColumnTitle>Input</ColumnTitle>
                       <p class="mb-3 text-xs text-muted-foreground">
                         {upstream().length > 0
-                          ? `From ${upstream().join(", ")}. Edit the sample to try the step on other data.`
-                          : "This node has no upstream node. Edit the sample to try the step."}
+                          ? `From ${upstream()
+                              .map((u) => u.label)
+                              .join(", ")}. `
+                          : "This node has no upstream node. "}
+                        {sampleCaption(realSample(), upstream())}
                       </p>
                       <NodeTestInput test={test} rows={14} />
                     </section>

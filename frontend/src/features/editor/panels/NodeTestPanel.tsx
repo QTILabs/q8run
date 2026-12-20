@@ -7,7 +7,7 @@ import {
   Play,
   Sparkles,
 } from "@lucide/solid";
-import { Show, createMemo, createSignal } from "solid-js";
+import { Show, createEffect, createMemo, createSignal } from "solid-js";
 import { Button } from "~/components/ui/button";
 import { Textarea } from "~/components/ui/textarea";
 import { findNodeDefinitionIn } from "~/lib/nodeDefinitions";
@@ -22,20 +22,37 @@ import {
 export function createNodeTest(props: {
   nodeType: string;
   config: Record<string, unknown>;
+  /** A real output of an upstream node, preferred over a generated sample. */
+  upstreamSample?: () => unknown;
 }) {
   const { definitions } = useNodeDefinitions();
   const definition = () => findNodeDefinitionIn(props.nodeType, definitions());
   const sample = () =>
     JSON.stringify(
-      generateSampleInput(
-        props.nodeType,
-        props.config,
-        definition()?.category === "input",
-      ),
+      props.upstreamSample?.() ??
+        generateSampleInput(
+          props.nodeType,
+          props.config,
+          definition()?.category === "input",
+        ),
       null,
       2,
     );
-  const [inputText, setInputText] = createSignal(sample());
+  const [inputText, setText] = createSignal(sample());
+  // A sample the user typed is kept; an untouched one follows real data that
+  // arrives later (a run finishing, the run history loading).
+  let edited = false;
+  const setInputText = (text: string) => {
+    edited = true;
+    setText(text);
+  };
+  const resetSample = () => {
+    edited = false;
+    setText(sample());
+  };
+  createEffect(sample, (next) => {
+    if (!edited) setText(next);
+  });
   const [result, setResult] = createSignal<MockResult | null>(null);
   const [parseError, setParseError] = createSignal<string | null>(null);
   const [copied, setCopied] = createSignal(false);
@@ -67,6 +84,15 @@ export function createNodeTest(props: {
     }
   };
 
+  // The function node's result is cheap and local: keep it live while the
+  // sample or the template is edited.
+  if (props.nodeType === "function") {
+    createEffect(
+      () => [inputText(), JSON.stringify(props.config)] as const,
+      () => run(),
+    );
+  }
+
   const copyOutput = () => {
     const current = result();
     if (!current) return;
@@ -78,6 +104,7 @@ export function createNodeTest(props: {
   return {
     inputText,
     setInputText,
+    resetSample,
     result,
     parseError,
     setParseError,
@@ -100,12 +127,7 @@ export function NodeTestInput(props: { test: NodeTest; rows?: number }) {
         <span class="text-xs font-medium text-muted-foreground">
           Input data (JSON)
         </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          onClick={() => t.setInputText(t.sample())}
-        >
+        <Button type="button" variant="ghost" size="xs" onClick={t.resetSample}>
           Reset sample
         </Button>
       </div>

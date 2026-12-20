@@ -1,6 +1,8 @@
 // Client-side mock evaluators for the node "Test / Mock" panel: they
 // simulate node behavior for a sample input without calling the server.
 
+import { resolveFunctionTemplate } from "~/lib/templatePaths";
+
 /** Mock evaluators that simulate node behavior client-side */
 export const MOCK_EVALUATORS: Record<
   string,
@@ -149,10 +151,14 @@ export const MOCK_EVALUATORS: Record<
     }
     return { port: "default", output: input };
   },
-  function: (input) => {
+  function: (input, config) => {
+    // The same single-pass resolution as the server (see lib/templatePaths).
+    const { output, missing } = resolveFunctionTemplate(config, input);
     return {
       port: "output",
-      output: { ...input, _note: "Function nodes run server-side" },
+      output,
+      error:
+        missing.length > 0 ? `Not in input: ${missing.join(", ")}` : undefined,
     };
   },
   json: (input, config) => {
@@ -594,6 +600,7 @@ export function generateSampleInput(
       return { payload: [{ value: 10 }, { value: 20 }, { value: 30 }] };
     case "batch":
       return { payload: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] };
+    case "function":
     case "mapper":
       return {
         method: "POST",
