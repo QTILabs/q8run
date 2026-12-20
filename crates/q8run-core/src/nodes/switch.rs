@@ -225,6 +225,13 @@ impl NodeExecutor for SwitchNode {
             &self.property,
             "Switch node requires a 'property' to evaluate",
         )?;
+        if self.rules.is_empty() {
+            return Err(crate::Q8Error::Internal(
+                "Switch node needs at least one rule in 'rules' (the old 'cases' key is not supported); \
+                 without one every message goes to the default port"
+                    .to_string(),
+            ));
+        }
         for (i, rule) in self.rules.iter().enumerate() {
             crate::utils::expression::validate_mapping(&rule.transform)
                 .map_err(|e| crate::Q8Error::Internal(format!("rule {} transform {e}", i + 1)))?;

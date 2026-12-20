@@ -79,6 +79,16 @@ async fn switch_rule_transform_is_applied() {
 }
 
 #[tokio::test]
+async fn a_switch_without_rules_is_refused_at_start() {
+    let node = SwitchNodeFactory
+        .create(json!({"property": "kind", "cases": [{"value": "a", "port": "out1"}]}))
+        .await
+        .unwrap();
+    let error = node.validate().await.unwrap_err().to_string();
+    assert!(error.contains("rules"), "{error}");
+}
+
+#[tokio::test]
 async fn an_expression_that_is_not_json_is_refused_when_the_flow_starts() {
     let node = FilterNodeFactory
         .create(json!({"property": "a", "passExpression": "{nope"}))
