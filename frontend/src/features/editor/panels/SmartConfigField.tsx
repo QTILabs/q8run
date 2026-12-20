@@ -198,7 +198,7 @@ export function hasSmartField(key: string, nodeType: string): boolean {
       "apiVersion",
     ]) ||
     (STT_TTS_NODES.includes(nodeType) &&
-      ["provider", "model", "apiKey", "voice"].includes(key)) ||
+      ["provider", "model", "apiKey", "baseUrl", "voice"].includes(key)) ||
     inList("conversation-memory", ["action", "maxMessages", "ttlSeconds"]) ||
     inList("crm", ["provider", "action", "apiKey", "baseUrl"]) ||
     inList("human-handoff", ["action", "priority", "webhookUrl"]) ||
@@ -622,6 +622,8 @@ export function SmartConfigField(props: SmartFieldProps): JSX.Element {
   }
   if (k === "baseUrl" && AI_NODE_TYPES.includes(t))
     return txt("Custom endpoint (optional)", undefined, false);
+  if (k === "baseUrl" && STT_TTS_NODES.includes(t))
+    return txt("OpenAI-compatible endpoint (optional)", undefined, false);
   if (k === "systemPrompt" && ["llm", "ai-agent"].includes(t)) {
     return area("You are a helpful assistant...", 4);
   }

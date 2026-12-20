@@ -100,8 +100,8 @@ All use `provider` (`openai`, `anthropic`, `ollama` where listed in the node sou
 | `vector-store` | In-memory cosine search; actions `store`, `search`, `delete`, `clear` | outputs `stored`, `results`, `deleted`, `cleared` |
 | `conversation-memory` | `save`, `load`, `clear`, `list` conversation history | outputs `saved`, `history`, `cleared`, `listed` |
 | `image-gen` | DALL-E or Stability AI images | `size`, `quality`, `style`; output `image` |
-| `stt` | Speech to text | `language`; output `transcript` |
-| `tts` | Text to speech | `voice`, `language`; output `audio` (base64) |
+| `stt` | Speech to text | `language`, `baseUrl` (OpenAI-compatible endpoint for the `openai` provider; default `https://api.openai.com/v1`); output `transcript` |
+| `tts` | Text to speech | `voice`, `language`, `baseUrl` (as for `stt`); output `audio` (base64) |
 
 ## MCP (`mcp`)
 
