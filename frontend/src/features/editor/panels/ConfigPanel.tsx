@@ -23,7 +23,11 @@ import { Switch as ToggleSwitch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
 import { lookupField } from "~/lib/fieldRegistry";
 import { findNodeDefinitionIn } from "~/lib/nodeDefinitions";
-import { pickUpstreamSample } from "~/lib/templatePaths";
+import {
+  extractPaths,
+  pickUpstreamSample,
+  type TemplatePath,
+} from "~/lib/templatePaths";
 import { cn } from "~/lib/utils";
 import { useExecutions, useNodeDefinitions } from "~/queries/hooks";
 import { type Q8Node, useEditor } from "~/state/editor";
@@ -48,6 +52,7 @@ import {
   hasSmartField,
 } from "./SmartConfigField";
 import { Hint, humanizeKey } from "./fields";
+import { InputSampleContext, createInputSample } from "./inputSample";
 
 const STATUS_BADGES: Record<
   NodeStatus,
@@ -416,6 +421,47 @@ function upstreamNodes(
     });
 }
 
+/** The Input's fields: click to insert `{path}` into the template, or drag it in. */
+function InputFields(props: {
+  paths: readonly TemplatePath[];
+  onInsert: (path: string) => void;
+}) {
+  return (
+    <Show when={props.paths.length > 0}>
+      <div class="mt-3 flex flex-col gap-1">
+        <span class="text-xs font-medium text-muted-foreground">
+          Fields (click to insert)
+        </span>
+        <ul class="flex max-h-60 flex-col overflow-y-auto">
+          <For each={props.paths.slice(0, 200)}>
+            {(p) => (
+              <li>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  draggable="true"
+                  aria-label={`Insert ${p.path}`}
+                  class="h-auto w-full justify-between gap-2 py-1 font-mono"
+                  onDragStart={(e: DragEvent) =>
+                    e.dataTransfer?.setData("text/plain", `{${p.path}}`)
+                  }
+                  onClick={() => props.onInsert(p.path)}
+                >
+                  <span class="truncate">{p.path}</span>
+                  <span class="truncate text-muted-foreground">
+                    {p.preview || p.type}
+                  </span>
+                </Button>
+              </li>
+            )}
+          </For>
+        </ul>
+      </div>
+    </Show>
+  );
+}
+
 /** Says where the Input sample comes from. */
 function sampleCaption(
   sample: { source: "run" | "history"; nodeId: string } | null,
@@ -485,102 +531,122 @@ export function ConfigPanel() {
             const badge = () => STATUS_BADGES[status()] ?? STATUS_BADGES.idle;
             const color = () =>
               CATEGORY_COLORS[node.data.category] ?? CATEGORY_COLORS.plugin;
+            // The Input sample as the template editors see it.
+            const samplePaths = createMemo(() => {
+              try {
+                return extractPaths(JSON.parse(test.inputText()));
+              } catch {
+                return [];
+              }
+            });
+            const inputSample = createInputSample(samplePaths);
             return (
-              <Dialog
-                open
-                onOpenChange={(open: boolean) => {
-                  if (!open) editor.closeConfig();
-                }}
-              >
-                <DialogContent
-                  showCloseButton={false}
-                  aria-label="Node configuration"
-                  class="flex h-5/6 max-h-200 flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl"
+              <InputSampleContext value={inputSample}>
+                <Dialog
+                  open
+                  onOpenChange={(open: boolean) => {
+                    if (!open) editor.closeConfig();
+                  }}
                 >
-                  <div
-                    class="h-1 shrink-0"
-                    style={{ "background-color": color() }}
-                  />
-                  <header class="flex shrink-0 items-center gap-3 border-b px-4 py-3">
-                    <div class="min-w-0 flex-1">
-                      <DialogTitle class="truncate text-base font-semibold">
-                        {node.data.label}
-                      </DialogTitle>
-                      <DialogDescription class="font-mono text-xs">
-                        {nodeType()}
-                      </DialogDescription>
-                    </div>
-                    <Badge variant="outline" class={cn("gap-1", badge().color)}>
-                      {(() => {
-                        const I = badge().Icon;
-                        return (
-                          <I
-                            class={cn(
-                              "size-3",
-                              status() === "running" && "animate-spin",
-                            )}
-                          />
-                        );
-                      })()}
-                      {badge().label}
-                    </Badge>
-                    <Button type="button" onClick={test.run}>
-                      <Play /> Execute step
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="Close configuration"
-                      onClick={editor.closeConfig}
-                    >
-                      <X />
-                    </Button>
-                  </header>
-                  <div class="grid min-h-0 flex-1 grid-cols-1 divide-y overflow-y-auto lg:grid-cols-4 lg:divide-x lg:divide-y-0 lg:overflow-hidden">
-                    <section class="min-h-0 p-4 lg:overflow-y-auto">
-                      <ColumnTitle>Input</ColumnTitle>
-                      <p class="mb-3 text-xs text-muted-foreground">
-                        {upstream().length > 0
-                          ? `From ${upstream()
-                              .map((u) => u.label)
-                              .join(", ")}. `
-                          : "This node has no upstream node. "}
-                        {sampleCaption(realSample(), upstream())}
-                      </p>
-                      <NodeTestInput test={test} rows={14} />
-                    </section>
-                    <section class="min-h-0 lg:col-span-2 lg:overflow-hidden">
-                      <div class="h-full">
-                        <NodeConfigForm
-                          nodeId={nodeId}
-                          data={node.data}
-                          status={status()}
-                          description={
-                            findNodeDefinitionIn(
-                              String(node.data.type ?? ""),
-                              definitions(),
-                            )?.description
-                          }
-                          showHeader={false}
-                          showTest={false}
-                          onClose={editor.closeConfig}
-                          onUpdate={(patch) =>
-                            editor.updateNodeData(nodeId, patch)
-                          }
-                        />
+                  <DialogContent
+                    showCloseButton={false}
+                    aria-label="Node configuration"
+                    class="flex h-5/6 max-h-200 flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl"
+                  >
+                    <div
+                      class="h-1 shrink-0"
+                      style={{ "background-color": color() }}
+                    />
+                    <header class="flex shrink-0 items-center gap-3 border-b px-4 py-3">
+                      <div class="min-w-0 flex-1">
+                        <DialogTitle class="truncate text-base font-semibold">
+                          {node.data.label}
+                        </DialogTitle>
+                        <DialogDescription class="font-mono text-xs">
+                          {nodeType()}
+                        </DialogDescription>
                       </div>
-                    </section>
-                    <section class="min-h-0 p-4 lg:overflow-y-auto">
-                      <ColumnTitle>Output</ColumnTitle>
-                      <NodeTestOutput
-                        test={test}
-                        empty="Execute the step to see its output here."
-                      />
-                    </section>
-                  </div>
-                </DialogContent>
-              </Dialog>
+                      <Badge
+                        variant="outline"
+                        class={cn("gap-1", badge().color)}
+                      >
+                        {(() => {
+                          const I = badge().Icon;
+                          return (
+                            <I
+                              class={cn(
+                                "size-3",
+                                status() === "running" && "animate-spin",
+                              )}
+                            />
+                          );
+                        })()}
+                        {badge().label}
+                      </Badge>
+                      <Button type="button" onClick={test.run}>
+                        <Play /> Execute step
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label="Close configuration"
+                        onClick={editor.closeConfig}
+                      >
+                        <X />
+                      </Button>
+                    </header>
+                    <div class="grid min-h-0 flex-1 grid-cols-1 divide-y overflow-y-auto lg:grid-cols-4 lg:divide-x lg:divide-y-0 lg:overflow-hidden">
+                      <section class="min-h-0 p-4 lg:overflow-y-auto">
+                        <ColumnTitle>Input</ColumnTitle>
+                        <p class="mb-3 text-xs text-muted-foreground">
+                          {upstream().length > 0
+                            ? `From ${upstream()
+                                .map((u) => u.label)
+                                .join(", ")}. `
+                            : "This node has no upstream node. "}
+                          {sampleCaption(realSample(), upstream())}
+                        </p>
+                        <NodeTestInput test={test} rows={14} />
+                        <Show when={nodeType() === "function"}>
+                          <InputFields
+                            paths={samplePaths()}
+                            onInsert={inputSample.insert}
+                          />
+                        </Show>
+                      </section>
+                      <section class="min-h-0 lg:col-span-2 lg:overflow-hidden">
+                        <div class="h-full">
+                          <NodeConfigForm
+                            nodeId={nodeId}
+                            data={node.data}
+                            status={status()}
+                            description={
+                              findNodeDefinitionIn(
+                                String(node.data.type ?? ""),
+                                definitions(),
+                              )?.description
+                            }
+                            showHeader={false}
+                            showTest={false}
+                            onClose={editor.closeConfig}
+                            onUpdate={(patch) =>
+                              editor.updateNodeData(nodeId, patch)
+                            }
+                          />
+                        </div>
+                      </section>
+                      <section class="min-h-0 p-4 lg:overflow-y-auto">
+                        <ColumnTitle>Output</ColumnTitle>
+                        <NodeTestOutput
+                          test={test}
+                          empty="Execute the step to see its output here."
+                        />
+                      </section>
+                    </div>
+                  </DialogContent>
+                </Dialog>
+              </InputSampleContext>
             );
           }}
         </Show>

@@ -3,6 +3,7 @@ import type { JSX } from "@solidjs/web";
 import { Loading, Show, createSignal, lazy } from "solid-js";
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "~/components/ui/dialog";
+import type { InputSample } from "~/features/editor/panels/inputSample";
 import { OptionSelect } from "./OptionSelect";
 
 // CodeMirror is large; it loads the first time a code field is shown.
@@ -92,6 +93,8 @@ export interface CodeEditorProps {
   nodeLabel?: string;
   ariaLabel?: string;
   availableLanguages?: readonly CodeLanguage[];
+  /** Path completions and inserts for a template field (node dialog only). */
+  inputSample?: InputSample | null;
 }
 
 const ALL_LANGUAGES = CODE_LANGUAGES.map((l) => l.value);
@@ -183,6 +186,7 @@ export function CodeEditor(props: CodeEditorProps) {
           onChange={props.onCodeChange}
           placeholder={props.placeholder ?? "// Write your code here..."}
           ariaLabel={props.ariaLabel}
+          inputSample={props.inputSample}
           minHeight={props.minHeight ?? "120px"}
           maxHeight={props.maxHeight ?? "300px"}
         />
@@ -218,6 +222,7 @@ export function CodeEditor(props: CodeEditorProps) {
                 onChange={props.onCodeChange}
                 placeholder={props.placeholder ?? "// Write your code here..."}
                 ariaLabel={props.ariaLabel}
+                inputSample={props.inputSample}
               />
             </Loading>
           </div>

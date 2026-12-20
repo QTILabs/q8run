@@ -1,4 +1,8 @@
-import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
+import {
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+} from "@codemirror/autocomplete";
 import {
   defaultKeymap,
   history,
@@ -32,7 +36,9 @@ import {
 } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { createEffect, onSettled, untrack } from "solid-js";
+import type { InputSample } from "~/features/editor/panels/inputSample";
 import type { CodeLanguage } from "./CodeEditor";
+import { insertPlaceholder, templateCompletion } from "./templateCompletion";
 
 function languageExtension(lang: CodeLanguage): Extension {
   switch (lang) {
@@ -121,6 +127,17 @@ function theme(opts: {
       ...(opts.maxHeight ? { maxHeight: opts.maxHeight } : {}),
     },
     ".cm-placeholder": { color: "var(--muted-foreground)" },
+    ".cm-tooltip": {
+      backgroundColor: "var(--popover)",
+      color: "var(--popover-foreground)",
+      border: "1px solid var(--border)",
+      borderRadius: "var(--radius-md)",
+    },
+    ".cm-tooltip-autocomplete ul li[aria-selected]": {
+      backgroundColor: "var(--accent)",
+      color: "var(--accent-foreground)",
+    },
+    ".cm-completionDetail": { color: "var(--muted-foreground)" },
   });
 }
 
@@ -133,6 +150,8 @@ interface EditorViewProps {
   minHeight?: string;
   maxHeight?: string;
   fullscreen?: boolean;
+  /** Offers `{path}` completions and takes inserts from the input list. */
+  inputSample?: InputSample | null;
 }
 
 /** A CodeMirror 6 view bound to a string value. */
@@ -143,6 +162,7 @@ export default function CodeMirrorView(props: EditorViewProps) {
   // Read once here: props can be expression getters, which must not run inside onSettled.
   const initialDoc = untrack(() => props.value);
   const initialLanguage = untrack(() => props.language);
+  const sample = untrack(() => props.inputSample);
   const initial = untrack(() => ({
     minHeight: props.minHeight,
     maxHeight: props.maxHeight,
@@ -150,6 +170,13 @@ export default function CodeMirrorView(props: EditorViewProps) {
     placeholder: props.placeholder,
     ariaLabel: props.ariaLabel,
   }));
+
+  let unregister: (() => void) | undefined;
+  const register = () => {
+    unregister = sample?.registerInsert((path) => {
+      if (view) insertPlaceholder(view, path);
+    });
+  };
 
   onSettled(() => {
     if (!host) return;
@@ -191,13 +218,30 @@ export default function CodeMirrorView(props: EditorViewProps) {
               }),
             ]
           : []),
+        ...(sample
+          ? [
+              autocompletion({
+                override: [templateCompletion(sample.paths)],
+                icons: false,
+              }),
+              // The most recently focused editor receives inserts.
+              EditorView.domEventHandlers({
+                focus: () => {
+                  unregister?.();
+                  register();
+                },
+              }),
+            ]
+          : []),
         languageSlot.of(languageExtension(initialLanguage)),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) props.onChange(update.state.doc.toString());
         }),
       ],
     });
+    if (sample) register();
     return () => {
+      unregister?.();
       view?.destroy();
       view = undefined;
     };

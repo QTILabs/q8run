@@ -8,6 +8,7 @@ import { Input } from "~/components/ui/input";
 import { Textarea } from "~/components/ui/textarea";
 import type { FieldDescriptor } from "~/lib/fieldRegistry";
 import { cn } from "~/lib/utils";
+import { useInputSample } from "./inputSample";
 
 export interface Opt {
   value: string | number;
@@ -167,6 +168,7 @@ export function RegistryField(props: {
   onChange: (value: unknown) => void;
   ariaLabel?: string;
 }) {
+  const inputSample = useInputSample();
   const withHint = (inner: JSX.Element) =>
     props.desc.hint ? (
       <div class="flex flex-col gap-1">
@@ -231,6 +233,7 @@ export function RegistryField(props: {
           maxHeight={d.rows ? `${d.rows * 32}px` : "300px"}
           availableLanguages={[language]}
           ariaLabel={props.ariaLabel}
+          inputSample={d.inputPaths ? inputSample : null}
         />,
       );
     }
