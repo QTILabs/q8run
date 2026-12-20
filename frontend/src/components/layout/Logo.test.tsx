@@ -9,7 +9,7 @@ afterEach(() => {
 });
 
 describe("Logo", () => {
-  it("inlines the wordmark so its letters follow the page text colour", () => {
+  it("is raster: no inline SVG, every image labelled (the hidden theme copy is display:none)", () => {
     const dispose = render(
       () => (
         <>
@@ -20,13 +20,14 @@ describe("Logo", () => {
       document.body,
     );
     flush();
-    const [wordmark, icon] = [...document.querySelectorAll("span > svg")];
-    // An <img> would isolate the SVG from the theme; inline keeps currentColor live.
-    expect(document.querySelector("img")).toBeNull();
-    expect(wordmark?.innerHTML).toContain("currentColor");
-    // The mark keeps the brand colour in both themes.
-    expect(wordmark?.innerHTML).toContain("#FF4F1F");
-    expect(icon?.innerHTML).toContain("#FF4F1F");
+    expect(document.querySelector("svg")).toBeNull();
+    const images = [...document.querySelectorAll("img")];
+    // wordmark (light + dark copy) and the icon tile.
+    expect(images).toHaveLength(3);
+    expect(images.every((i) => i.alt === "q8run")).toBe(true);
+    expect(images.every((i) => /\.png/.test(i.getAttribute("src") ?? ""))).toBe(
+      true,
+    );
     dispose();
   });
 });

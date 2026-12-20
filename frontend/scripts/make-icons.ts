@@ -61,6 +61,24 @@ await Bun.write(new URL("favicon-32.png", publicDir), render(32));
 await Bun.write(new URL("apple-touch-icon.png", publicDir), render(180, BRAND));
 await Bun.write(new URL("icon-192.png", publicDir), render(192));
 await Bun.write(new URL("icon-512.png", publicDir), render(512));
-console.log(
-  "wrote favicon.ico, favicon-32.png, apple-touch-icon.png, icon-192.png, icon-512.png",
-);
+/*
+ * In-app logo: raster, so the app ships no SVG logo markup. The wordmark's
+ * letters are drawn in currentColor, so it is rendered once per theme with the
+ * theme's foreground colour (light #0b0b0c, dark #fafafa); the CSS shows the
+ * one that matches. Height 112 px is 2x the largest use (h-14), so it stays
+ * sharp on Retina when scaled down.
+ */
+const logoDir = new URL("../src/assets/logo/", import.meta.url);
+const wordmark = await Bun.file(
+  new URL("../../assets/logo/q8run-wordmark.svg", import.meta.url),
+).text();
+const wordmarkPng = (color: string) =>
+  new Resvg(wordmark.replaceAll("currentColor", color), {
+    fitTo: { mode: "height", value: 112 },
+  })
+    .render()
+    .asPng();
+await Bun.write(new URL("wordmark-light.png", logoDir), wordmarkPng("#0b0b0c"));
+await Bun.write(new URL("wordmark-dark.png", logoDir), wordmarkPng("#fafafa"));
+await Bun.write(new URL("icon.png", logoDir), render(64));
+console.log("wrote favicon, touch, manifest and in-app logo PNGs");
