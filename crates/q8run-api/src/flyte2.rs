@@ -184,8 +184,10 @@ impl Flyte2Gateway for ApiFlyte2Gateway {
             .storage
             .begin_flyte_run(new_run)
             .await
-            .map_err(|_| "Could not reserve the Flyte run identity".to_string())?
-        {
+            .map_err(|error| {
+                tracing::warn!(%error, "Flyte run identity reservation failed");
+                "Could not reserve the Flyte run identity".to_string()
+            })? {
             FlyteRunCreateOutcome::Conflict => {
                 return Err("Flyte run identity conflicts with an existing request".into());
             }

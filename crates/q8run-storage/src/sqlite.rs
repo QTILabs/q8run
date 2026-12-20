@@ -100,6 +100,17 @@ impl SqliteStorage {
         Ok(Self { pool })
     }
 
+    /// Starts a write transaction with the write lock taken up front.
+    ///
+    /// A deferred transaction that reads and then writes fails at once with
+    /// SQLITE_BUSY ("database is locked") when another pool connection commits
+    /// in between, and the busy timeout does not retry that. `BEGIN IMMEDIATE`
+    /// waits for the lock instead. Use it for any transaction that may write;
+    /// never call back into `self.pool` while holding the transaction.
+    async fn begin_write(&self) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>, sqlx::Error> {
+        self.pool.begin_with("BEGIN IMMEDIATE").await
+    }
+
     /// Builds storage from an existing pool (used for embedding and tests).
     pub fn from_pool(pool: SqlitePool) -> Self {
         Self { pool }
@@ -346,7 +357,7 @@ impl FlowRepository for SqliteStorage {
         id: Uuid,
     ) -> Result<(), StorageError> {
         let id_str = id.to_string();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
 
         let bound: Option<(i64,)> = sqlx::query_as(
             "SELECT 1 FROM integration_bindings WHERE workspace_id = ?1 AND flow_id = ?2",
@@ -412,7 +423,7 @@ impl FlowRepository for SqliteStorage {
 
         // Snapshot and routes change together or not at all, so a hook can
         // never match a route whose snapshot is missing or stale.
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
 
         let owned: Option<(i64,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = ?1 AND workspace_id = ?2")
@@ -494,7 +505,7 @@ impl FlowRepository for SqliteStorage {
         let now = chrono::Utc::now().to_rfc3339();
         let snapshot_json = serde_json::to_string(snapshot)
             .map_err(|e| StorageError::Serialization(e.to_string()))?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let owned: Option<(i64,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = ?1 AND workspace_id = ?2")
                 .bind(&flow_id_str)
@@ -639,7 +650,7 @@ impl FlowRepository for SqliteStorage {
         flow_id: Uuid,
     ) -> Result<(), StorageError> {
         let flow_id_str = flow_id.to_string();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let owned: Option<(i64,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = ?1 AND workspace_id = ?2")
                 .bind(&flow_id_str)
@@ -697,7 +708,7 @@ impl FlowRepository for SqliteStorage {
         binding_id: Uuid,
         key_id: Uuid,
     ) -> Result<(), StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let account_workspace: Option<(String,)> = sqlx::query_as(
             "SELECT workspace_id FROM integration_accounts WHERE connector = ?1 AND external_account_id = ?2",
         )
@@ -764,7 +775,7 @@ impl FlowRepository for SqliteStorage {
         binding_id: Uuid,
         new_key_id: Uuid,
     ) -> Result<Uuid, StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let status: Option<(String,)> = sqlx::query_as(
             "SELECT status FROM integration_bindings WHERE workspace_id = ?1 AND connector = ?2 AND q8_binding_id = ?3",
         )
@@ -844,7 +855,7 @@ impl FlowRepository for SqliteStorage {
         connector: &str,
         binding_id: Uuid,
     ) -> Result<Vec<Uuid>, StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let exists: Option<(i64,)> = sqlx::query_as(
             "SELECT 1 FROM integration_bindings WHERE workspace_id = ?1 AND connector = ?2 AND q8_binding_id = ?3",
         )
@@ -1151,7 +1162,7 @@ impl FlowRepository for SqliteStorage {
             .map(|value| serde_json::to_string(&value))
             .transpose()
             .map_err(|e| StorageError::Serialization(e.to_string()))?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let owned: Option<(i64,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = ?1 AND workspace_id = ?2")
                 .bind(job.flow_id.to_string())
@@ -1492,7 +1503,7 @@ impl FlowRepository for SqliteStorage {
         flow_id: Uuid,
         finished_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<u64, StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let flow_exists: Option<(i64,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = ?1 AND workspace_id = ?2")
                 .bind(flow_id.to_string())
@@ -1730,7 +1741,7 @@ impl FlowRepository for SqliteStorage {
         &self,
         run: NewFlyteRun,
     ) -> Result<FlyteRunCreateOutcome, StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let owned: Option<(i64,)> =
             sqlx::query_as("SELECT 1 FROM flows WHERE id = ?1 AND workspace_id = ?2")
                 .bind(run.flow_id.to_string())
@@ -2121,7 +2132,7 @@ impl WorkspaceRepository for SqliteStorage {
     ) -> Result<Workspace, StorageError> {
         let id = Uuid::now_v7();
         let now = chrono::Utc::now();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let slug = match slug {
             Some(slug) => slug.to_owned(),
             None => free_slug(&mut tx, crate::slug::workspace_slug(name, id), id).await?,
@@ -2507,7 +2518,7 @@ impl WorkspaceRepository for SqliteStorage {
         user_id: Uuid,
         groups: &[String],
     ) -> Result<(), StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let existing = sqlite_user_memberships(&mut tx, user_id).await?;
         let mappings = sqlite_mappings(&mut tx, None).await?;
         let changes = plan_group_memberships(&existing, &mappings, groups);
@@ -2520,7 +2531,7 @@ impl WorkspaceRepository for SqliteStorage {
         &self,
         workspace_id: Uuid,
     ) -> Result<(), StorageError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_write().await?;
         let mappings = sqlite_mappings(&mut tx, Some(workspace_id)).await?;
         let identities: Vec<(String, String)> =
             sqlx::query_as("SELECT user_id, groups_json FROM oidc_identities")
@@ -3756,6 +3767,59 @@ mod tests {
             .unwrap();
         assert_eq!(jobs, 0);
     }
+    /// Concurrent reservations on a file database (several pool connections) must
+    /// all succeed: a deferred read-then-write transaction fails at once with
+    /// SQLITE_BUSY when another connection commits in between.
+    #[tokio::test]
+    async fn concurrent_flyte_reservations_do_not_hit_sqlite_busy() {
+        let path = std::env::temp_dir().join(format!("q8run-flyte-busy-{}.db", Uuid::now_v7()));
+        let storage = SqliteStorage::new(&format!("sqlite://{}?mode=rwc", path.display()))
+            .await
+            .unwrap();
+        storage.migrate().await.unwrap();
+        let (owner, flow_id) = user_with_flow(&storage, "flyte-busy").await;
+        let workspace_id = personal_workspace_id(owner);
+        let now = chrono::Utc::now();
+        let mut tasks = Vec::new();
+        for i in 0..40 {
+            let storage = storage.clone();
+            tasks.push(tokio::spawn(async move {
+                storage
+                    .begin_flyte_run(NewFlyteRun {
+                        workspace_id,
+                        flow_id,
+                        trace_id: Uuid::now_v7(),
+                        node_id: Uuid::now_v7(),
+                        run_id: format!("flyte-busy-{i}"),
+                        server_url: "https://flyte.example.test".into(),
+                        vault_key: "flyte-token".into(),
+                        org: "acme".into(),
+                        project: "analytics".into(),
+                        domain: "development".into(),
+                        task_name: "summarize".into(),
+                        task_version: "v3".into(),
+                        input_hash: "input-hash".into(),
+                        poll_seconds: 5,
+                        max_wait_at: now + chrono::Duration::hours(24),
+                        created_at: now,
+                    })
+                    .await
+            }));
+        }
+        let mut failures = Vec::new();
+        for task in tasks {
+            match task.await.unwrap() {
+                Ok(FlyteRunCreateOutcome::Created) => {}
+                other => failures.push(format!("{other:?}")),
+            }
+        }
+        storage.pool().close().await;
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+        assert!(failures.is_empty(), "failed reservations: {failures:?}");
+    }
+
     async fn user_with_flow(storage: &SqliteStorage, name: &str) -> (Uuid, Uuid) {
         let owner = user(storage, name).await;
         let flow = Flow::new(name);
