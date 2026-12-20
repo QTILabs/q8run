@@ -14,6 +14,7 @@ use crate::message::FlowMessage;
 use crate::node_factory;
 use crate::utils::extract::TEXT_FIELDS;
 use crate::utils::llm_client::{call_llm, LlmCallParams};
+use crate::utils::node_helpers::error_output;
 use tracing::{info, warn};
 
 pub struct StructuredOutputNode {
@@ -50,8 +51,23 @@ impl NodeExecutor for StructuredOutputNode {
             schema_str
         );
 
+        let validator = match schema_validator(&self.schema) {
+            Ok(v) => v,
+            Err(e) => return Ok(error_output(&msg, &e)),
+        };
+
+        // One provider call per attempt: the first with the text alone, a retry
+        // with what was wrong with the previous reply.
         let mut last_error = String::new();
         for attempt in 0..=self.retries {
+            let user_prompt = if attempt == 0 {
+                text.clone()
+            } else {
+                format!(
+                    "Previous attempt failed: {}. Please try again and respond with ONLY valid JSON that matches the schema.\n\nOriginal text: {}",
+                    last_error, text
+                )
+            };
             let result = call_llm(
                 client,
                 &LlmCallParams {
@@ -60,7 +76,7 @@ impl NodeExecutor for StructuredOutputNode {
                     api_key: &self.api_key,
                     base_url: &self.base_url,
                     system_prompt: &system_prompt,
-                    user_prompt: &text,
+                    user_prompt: &user_prompt,
                     max_tokens: 4096,
                     temperature: 0.0,
                     timeout,
@@ -69,57 +85,28 @@ impl NodeExecutor for StructuredOutputNode {
             .await;
 
             match result {
-                Ok(response_text) => {
-                    // Try to parse JSON
-                    match parse_json_from_response(&response_text) {
-                        Ok(json) => {
-                            info!(node = %self.name, attempt = attempt, "Structured output parsed successfully");
+                Ok(response_text) => match parse_json_from_response(&response_text) {
+                    Ok(json) => {
+                        let problems: Vec<String> = validator
+                            .iter_errors(&json)
+                            .take(5)
+                            .map(|e| format!("{} (at {})", e, e.instance_path()))
+                            .collect();
+                        if problems.is_empty() {
+                            info!(node = %self.name, attempt = attempt, "Structured output matches the schema");
                             return Ok(vec![msg.derive(msg.source_node, "output", json)]);
                         }
-                        Err(parse_err) => {
-                            last_error = format!("JSON parse error: {}", parse_err);
-                            if attempt < self.retries {
-                                warn!(node = %self.name, attempt = attempt, error = %last_error, "Retrying after parse failure");
-                                // Retry with error feedback
-                                let retry_text = format!(
-                                    "Previous attempt failed: {}. Please try again and respond with ONLY valid JSON.\n\nOriginal text: {}",
-                                    last_error, text
-                                );
-                                let retry_result = call_llm(
-                                    client,
-                                    &LlmCallParams {
-                                        provider: &self.provider,
-                                        model: &self.model,
-                                        api_key: &self.api_key,
-                                        base_url: &self.base_url,
-                                        system_prompt: &system_prompt,
-                                        user_prompt: &retry_text,
-                                        max_tokens: 4096,
-                                        temperature: 0.0,
-                                        timeout,
-                                    },
-                                )
-                                .await;
-
-                                if let Ok(retry_response) = retry_result {
-                                    if let Ok(json) = parse_json_from_response(&retry_response) {
-                                        info!(node = %self.name, attempt = attempt, "Structured output parsed on retry");
-                                        return Ok(vec![msg.derive(
-                                            msg.source_node,
-                                            "output",
-                                            json,
-                                        )]);
-                                    }
-                                }
-                            }
-                        }
+                        last_error = format!("Does not match the schema: {}", problems.join("; "));
+                        warn!(node = %self.name, attempt = attempt, error = %last_error, "Reply does not match the schema");
                     }
-                }
+                    Err(parse_err) => {
+                        last_error = format!("JSON parse error: {}", parse_err);
+                        warn!(node = %self.name, attempt = attempt, error = %last_error, "Reply is not JSON");
+                    }
+                },
                 Err(e) => {
-                    last_error = e.clone();
-                    if attempt < self.retries {
-                        warn!(node = %self.name, attempt = attempt, error = %e, "LLM request failed, retrying");
-                    }
+                    last_error = e;
+                    warn!(node = %self.name, attempt = attempt, error = %last_error, "LLM request failed");
                 }
             }
         }
@@ -146,6 +133,13 @@ impl NodeExecutor for StructuredOutputNode {
         if let Some(v) = config.get("retries").and_then(|v| v.as_u64()) {
             self.retries = v as u32;
         }
+        // The editor stores the schema as JSON text; keep the parsed value so the
+        // prompt carries a schema, not an escaped string.
+        if let Some(text) = self.schema.as_str() {
+            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(text) {
+                self.schema = parsed;
+            }
+        }
         Ok(())
     }
 
@@ -155,11 +149,8 @@ impl NodeExecutor for StructuredOutputNode {
                 "Structured output node requires an API key (except for Ollama)".to_string(),
             ));
         }
-        if self.schema.is_null() {
-            return Err(crate::error::Q8Error::Internal(
-                "Structured output node requires a schema".to_string(),
-            ));
-        }
+        schema_validator(&self.schema)
+            .map_err(|e| crate::error::Q8Error::Internal(format!("Structured output node: {e}")))?;
         Ok(())
     }
 
@@ -169,6 +160,19 @@ impl NodeExecutor for StructuredOutputNode {
 }
 
 /// Parse JSON from response, handling markdown code blocks.
+/// Compiles the node's schema. An empty schema (`{}`) accepts anything and so
+/// forces nothing: it is refused like a missing or invalid one.
+fn schema_validator(schema: &serde_json::Value) -> Result<jsonschema::Validator, String> {
+    let Some(object) = schema.as_object() else {
+        return Err("the schema must be a JSON object (a JSON Schema)".to_string());
+    };
+    if object.is_empty() {
+        return Err("the schema is empty".to_string());
+    }
+    jsonschema::validator_for(schema)
+        .map_err(|e| format!("the schema is not a valid JSON Schema: {e}"))
+}
+
 fn parse_json_from_response(response: &str) -> Result<serde_json::Value, String> {
     let trimmed = response.trim();
 

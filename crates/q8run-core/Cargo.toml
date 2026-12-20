@@ -25,6 +25,7 @@ regex = { workspace = true }
 reqwest = { workspace = true }
 ipnet = { workspace = true }
 url = { workspace = true }
+jsonschema = { workspace = true }
 sqlx = { workspace = true }
 rumqttc = { workspace = true }
 futures-util = { workspace = true }
