@@ -53,6 +53,10 @@ for (const width of WIDTHS) {
           ).toBeVisible();
           const main = await box(page, PAGE);
           const h1 = await box(page, `${PAGE} h1`);
+          // The document must not link an SVG icon.
+          await expect(
+            page.locator('link[rel~="icon"][href$=".svg"]'),
+          ).toHaveCount(0);
           expect(
             Math.abs(h1.x - (main.x + (width >= 1024 ? 24 : 16))),
           ).toBeLessThanOrEqual(TOLERANCE);
@@ -136,7 +140,10 @@ test.describe("engine", () => {
     expect(css).toBe("rgb(255, 79, 31)");
   });
 
-  test("app icons are linked and served as PNG", async ({ page, request }) => {
+  test("app icons are raster files and no SVG icon is served", async ({
+    page,
+    request,
+  }) => {
     await mockApi(page);
     await page.goto("/");
     const touch = await page
@@ -145,6 +152,8 @@ test.describe("engine", () => {
     expect(touch).toBe("/apple-touch-icon.png");
     for (const path of [
       touch,
+      "/favicon.ico",
+      "/favicon-32.png",
       "/icon-192.png",
       "/icon-512.png",
       "/site.webmanifest",
