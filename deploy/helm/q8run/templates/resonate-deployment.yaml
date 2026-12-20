@@ -47,8 +47,6 @@ spec:
               containerPort: 9090
               protocol: TCP
           env:
-            - name: RESONATE_STORAGE__TYPE
-              value: postgres
             - name: RESONATE_STORAGE__POSTGRES__URL
               valueFrom:
                 secretKeyRef:

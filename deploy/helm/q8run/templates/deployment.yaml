@@ -42,7 +42,6 @@ spec:
     metadata:
       labels:
         {{- include "q8run.selectorLabels" . | nindent 8 }}
-        app.kubernetes.io/component: server
     spec:
       automountServiceAccountToken: {{ .Values.scripts.enabled }}
       {{- with .Values.imagePullSecrets }}
