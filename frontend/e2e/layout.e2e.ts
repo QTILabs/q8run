@@ -136,6 +136,27 @@ test.describe("engine", () => {
     expect(css).toBe("rgb(255, 79, 31)");
   });
 
+  test("app icons are linked and served as PNG", async ({ page, request }) => {
+    await mockApi(page);
+    await page.goto("/");
+    const touch = await page
+      .locator('link[rel="apple-touch-icon"]')
+      .getAttribute("href");
+    expect(touch).toBe("/apple-touch-icon.png");
+    for (const path of [
+      touch,
+      "/icon-192.png",
+      "/icon-512.png",
+      "/site.webmanifest",
+    ]) {
+      const res = await request.get(path ?? "");
+      expect(res.status()).toBe(200);
+    }
+    expect(
+      (await request.get("/apple-touch-icon.png")).headers()["content-type"],
+    ).toBe("image/png");
+  });
+
   test("editor loads the flow and the canvas has nodes", async ({
     page,
   }, info) => {
