@@ -129,7 +129,7 @@ for (const width of WIDTHS) {
 test.describe("engine", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("brand colour renders exactly (no gamut shift)", async ({ page }) => {
+  test("brand colours render exactly (no gamut shift)", async ({ page }) => {
     await mockApi(page);
     await page.goto("/");
     const button = page.getByRole("button", { name: "New flow" });
@@ -137,7 +137,21 @@ test.describe("engine", () => {
     const css = await button.evaluate(
       (e) => getComputedStyle(e).backgroundColor,
     );
-    expect(css).toBe("rgb(255, 79, 31)");
+    // Primary fill is the deeper brand with white text; the logo colour stays
+    // exact for the rings.
+    expect(css).toBe("rgb(214, 57, 7)");
+    expect(await button.evaluate((e) => getComputedStyle(e).color)).toBe(
+      "rgb(255, 255, 255)",
+    );
+    const brand = await page.evaluate(() => {
+      const probe = document.createElement("div");
+      probe.style.backgroundColor = "var(--brand)";
+      document.body.append(probe);
+      const value = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return value;
+    });
+    expect(brand).toBe("rgb(255, 79, 31)");
   });
 
   test("app icons are raster files and no SVG icon is served", async ({

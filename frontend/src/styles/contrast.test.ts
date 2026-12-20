@@ -122,6 +122,7 @@ const TEXT: [string, string, string, number, [string, number]?][] = [
     4.5,
   ],
   ["brand fill", v("brand-foreground"), v("brand"), 4.5],
+  ["brand-strong fill", v("brand-strong-foreground"), v("brand-strong"), 4.5],
   ["error text on page", v("error"), v("background"), 4.5],
   ["error text on card", v("error"), v("card"), 4.5],
   ["destructive text on page", v("destructive"), v("background"), 4.5],
