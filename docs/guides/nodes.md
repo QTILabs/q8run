@@ -71,7 +71,7 @@ Cron and timer starts persist schedules; stopping the flow retires them. Schedul
 
 | Type | Purpose | Key config |
 |---|---|---|
-| `http-request` | Outbound HTTP call; `response` for any status, `error` for network/timeout/parse failures | `url`, `method`, `headers`, `bodyPath`, `timeout` |
+| `http-request` | Outbound HTTP call; `response` for any status, `error` for network/timeout/parse failures | `url` (`{path}` values after the host are percent-encoded as one path segment or query value; a placeholder in the scheme or host part is inserted as is), `method`, `headers`, `bodyPath`, `timeout` |
 | `database` | SQL against PostgreSQL, MySQL, SQLite or SQL Server | `dbType`, `host`, `port`, `database`, `user`, `password`, `query`, `params`, or `connectionString` |
 | `mqtt` | `subscribe` (waits for one message) or `publish` | `action`, `broker`, `topic`, `clientId`, `username`, `password`, `useTls`, `keepAlive`, `timeout` |
 | `twilio` | SMS, call, number lookup | `action` (`sms`, `call`, `lookup`), `accountSid`, `authToken`, `fromNumber`, `baseUrl` (optional; replaces both `api.twilio.com` and `lookups.twilio.com`, and may be `http://` for a mock or internal host the egress policy allows) |
@@ -94,10 +94,10 @@ All use `provider` (`openai`, `anthropic`, `ollama` where listed in the node sou
 | `classifier` | Classify text into categories | output `result` |
 | `summarizer` | `simple` or `map-reduce` summary | `strategy`, `maxLength`, `language` |
 | `structured-output` | Force JSON matching a `schema`, with retries | outputs `output`, `error` |
-| `prompt-template` | `{{variable}}` rendering | `template`, `strictMode` |
+| `prompt-template` | `{{variable}}` rendering | `template`, `strictMode` (a `{{variable}}` in the template that the input has no value for; braces inside a value are text and are never rendered) |
 | `text-splitter` | `fixed`, `sentences`, `paragraphs`, `tokens` | `strategy`, `chunkSize`, `overlap`; output `chunks` |
 | `embeddings` | Vector embeddings (OpenAI, Ollama) | output `embedding` |
-| `vector-store` | In-memory cosine search; actions `store`, `search`, `delete`, `clear` | outputs `stored`, `results`, `deleted`, `cleared` |
+| `vector-store` | In-memory cosine search; actions `store`, `search`, `delete`, `clear`. A collection belongs to the workspace of the flow: the same name in another workspace is another collection. Held in the process, lost on restart | outputs `stored`, `results`, `deleted`, `cleared` |
 | `conversation-memory` | `save`, `load`, `clear`, `list` conversation history | outputs `saved`, `history`, `cleared`, `listed` |
 | `image-gen` | DALL-E or Stability AI images | `size`, `quality`, `style`; output `image` |
 | `stt` | Speech to text | `language`, `baseUrl` (OpenAI-compatible endpoint for the `openai` provider; default `https://api.openai.com/v1`); output `transcript` |
