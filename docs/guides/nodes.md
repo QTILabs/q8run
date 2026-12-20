@@ -26,6 +26,12 @@ Credentials are never typed into a flow. A config value of the form `vault:<key>
 - Generic fields resolve a missing key by leaving the `vault:<key>` string unchanged. The `mcp`, `openapi`, `duckle`, `flyte2`, `resonate` and `script` nodes validate their credentials at save/import time and reject raw tokens: the credential field must be `vault:<key>` with a non-reserved key.
 - Duckle `params` values may also be `vault:<key>`; an unresolved one stops the node before any request is sent ([ADR 0018](../decisions/0018-duckle-mcp-and-vault-params.md)).
 
+## Deactivate and sticky notes
+
+- **Deactivate** (node toolbar, context menu or the `D` key) switches a node off. The run skips it and passes its input on to whatever it was connected to. A deactivated trigger is never started: a webhook trigger accepts no calls and a cron or timer trigger no longer fires. Deactivating a node only takes effect once the flow is saved; a deployed flow keeps running its deployed snapshot until it is redeployed ([ADR 0026](../decisions/0026-disabled-nodes-notes-and-run-logs.md)).
+- **Sticky notes** (canvas controls, context menu or `Shift+S`) are resizable text cards in one of four colours. They are plain text, have no ports and are never part of a run.
+- **Run output** lists the nodes of the latest run with status, duration, a preview of the first output message and any error. **Past runs** can be shown on the canvas from their stored node log; runs recorded before node logs existed cannot, and a run that overlapped another run of the same flow is marked partial.
+
 ## Triggers
 
 | Type | Purpose | Key config | Output |

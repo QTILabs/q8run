@@ -8,4 +8,4 @@ This directory separates five kinds of information:
 - [Integration contracts](integration/CONNECTOR_CONTRACT.md) define generic connector behavior and wire details.
 - [Verified knowledge](knowledge/README.md) records current behavior with source paths and verification dates.
 
-Future behavior is labeled **proposed** until its decision is accepted and the implementation exists. All ADRs 0001–0025 are accepted. Do not treat a proposal as a current capability.
+Future behavior is labeled **proposed** until its decision is accepted and the implementation exists. All ADRs 0001–0026 are accepted. Do not treat a proposal as a current capability.
