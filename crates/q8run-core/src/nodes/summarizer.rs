@@ -112,6 +112,12 @@ impl NodeExecutor for SummarizerNode {
                 "Summarizer requires an API key (except for Ollama)".to_string(),
             ));
         }
+        if !matches!(self.strategy.as_str(), "simple" | "map-reduce") {
+            return Err(crate::error::Q8Error::Internal(format!(
+                "Summarizer strategy '{}' is not supported; use 'simple' or 'map-reduce'",
+                self.strategy
+            )));
+        }
         if self.max_length == 0 {
             return Err(crate::error::Q8Error::Internal(
                 "Summarizer requires maxLength > 0".to_string(),
@@ -290,3 +296,24 @@ node_factory!(SummarizerNodeFactory, SummarizerNode, "summarizer", {
     language: String::new(),
     timeout_ms: 30000
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::NodeExecutorFactory;
+
+    #[tokio::test]
+    async fn an_unknown_strategy_is_refused_at_start() {
+        let node = SummarizerNodeFactory
+            .create(serde_json::json!({"provider": "ollama", "strategy": "refine"}))
+            .await
+            .unwrap();
+        let error = node.validate().await.unwrap_err().to_string();
+        assert!(error.contains("strategy"), "{error}");
+        let ok = SummarizerNodeFactory
+            .create(serde_json::json!({"provider": "ollama", "strategy": "map-reduce"}))
+            .await
+            .unwrap();
+        assert!(ok.validate().await.is_ok());
+    }
+}
