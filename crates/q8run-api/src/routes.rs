@@ -998,6 +998,13 @@ pub(crate) fn collect_hook_routes(stored: &Flow) -> Result<Vec<HookRoute>, ApiEr
             continue;
         };
 
+        // A hook node fed by another node (for example a `webhook` node behind
+        // HTTP In) checks what arrives; it is not an entry point and must not
+        // claim a public route of its own.
+        if has_incoming_edge(stored, canvas_nodes, node_id) {
+            continue;
+        }
+
         let config = &data["config"];
         let method = config["method"].as_str().unwrap_or("POST").to_uppercase();
         let path = normalize_hook_path(config["path"].as_str().unwrap_or("/"));
@@ -1018,6 +1025,27 @@ pub(crate) fn collect_hook_routes(stored: &Flow) -> Result<Vec<HookRoute>, ApiEr
     }
 
     Ok(routes)
+}
+
+/// True when a canvas edge from another node (not a sticky note) ends at `node_id`.
+fn has_incoming_edge(flow: &Flow, canvas_nodes: &[serde_json::Value], node_id: &str) -> bool {
+    let is_note = |id: &str| {
+        canvas_nodes.iter().any(|n| {
+            n["id"].as_str() == Some(id) && n["data"]["type"].as_str() == Some("sticky_note")
+        })
+    };
+    flow.metadata
+        .positions
+        .get("canvas_edges")
+        .and_then(|v| v.as_array())
+        .is_some_and(|edges| {
+            edges.iter().any(|e| {
+                e["target"].as_str() == Some(node_id)
+                    && e["source"]
+                        .as_str()
+                        .is_some_and(|source| source != node_id && !is_note(source))
+            })
+        })
 }
 
 /// Builds the user-facing hook URLs (`/hook/{slug}/{flow_id}{path}`) for display.

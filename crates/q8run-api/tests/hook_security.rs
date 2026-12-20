@@ -696,8 +696,9 @@ async fn webhook_entry_node_verifies_signatures_of_the_received_bytes(app: &Rout
         vec![
             json!({"id": "h", "data": {"type": "http-in", "label": "h",
                 "config": {"method": "POST", "path": "/chain"}}}),
+            // Same method and path as HTTP In: only HTTP In is the entry point.
             json!({"id": "w", "data": {"type": "webhook", "label": "w",
-                "config": {"secret": "whsec_test"}}}),
+                "config": {"method": "POST", "path": "/chain", "secret": "whsec_test"}}}),
             http_out("out", 201),
         ],
         vec![
