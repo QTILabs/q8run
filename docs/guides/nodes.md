@@ -7,7 +7,7 @@ description: Reference for the node types built into q8run, with detailed config
 
 This page lists the node types registered by `register_builtin_nodes` in `crates/q8run-core/src/nodes/mod.rs`, plus the gateway-backed nodes (`script`, `resonate`, `flyte2`) that the API server registers. Type names are the exact strings stored in a flow. Third-party nodes come from [WASM plugins](plugins.md).
 
-For the current state of each integration, see [status](../status.md). None of the external integrations below (MCP servers, OpenAPI APIs, Duckle, Flyte 2, Resonate, Kubernetes script jobs) has been verified against a live deployment by the project.
+For verification limits, see [status](../status.md). Local k3s testing covered script jobs, Resonate, and an MCP test server. Duckle, Flyte 2 and OpenAI-style provider tests used mocks; an installation still needs its own external services and credentials.
 
 ## Conventions
 
@@ -68,13 +68,20 @@ Cron and timer starts persist schedules; stopping the flow retires them. Schedul
 | `batch` | Split an array into chunks | `size` (> 0), `field` | one message per chunk; an empty array gives one empty chunk |
 | `aggregator` | `count`, `sum`, `avg`, `min`, `max`, `group_by` over an array | `operation`, `field`, `groupBy` (sum, avg, min and max use the numeric values only, numeric strings included; `avg` of none is `null`) | result |
 | `delay` | Pause a message | `delayMs`, or `delay` with `unit` (`ms`, `s`, `m`) as the editor writes it; `delayMs` wins when both are set | passes through |
-| `function` | Template, static value or pass-through | `template` (JSON with `{path}` placeholders; a lone placeholder keeps its type and is `null` when missing, inside text a missing value renders as nothing; empty = pass through), `outputValue` | transformed payload A JSON template in the older `code` field works as a template. In the node dialog the Input lists the fields of the upstream output; typing `{` in the template offers them, and clicking a field inserts it. The Output follows live. |
+| `function` | Template, static value or pass-through | `template` (JSON with `{path}` placeholders), `outputValue` | transformed payload |
 | `mapper` | Pick and rename fields | `mappings[] {from, to}`, `passThrough` | mapped payload |
 | `json` | JSON `parse`, `stringify`, `extract` | `action`, `path` | result |
 | `csv` | CSV `parse` or `stringify` | `action`, `delimiter`, `hasHeaders`, `columns` (parse keeps `007` and `+49…` as text; stringify writes the keys of every row) | result |
 | `sanitize` | Remove, mask, hash or redact sensitive fields and patterns | `fields`, `strategy`, `detectPatterns`, `patterns` (`phone` needs a `+`, a separator or an area code in parentheses; a bare digit run is not masked) | sanitized payload The `phone` pattern masks `+` numbers and numbers written in groups (`0812-3456-7890`, `555-123-4567`), not bare digit runs or dates. |
 | `debug` | Log the payload | `logPayload` | none |
 | `http-out` | Send the HTTP response for a waiting hook | none | terminal **statusCode** must be 200 to 599 (text digits accepted), else the flow does not start; 204 and 304 answer with no body. |
+
+Function templates keep the type of a lone placeholder (`"{body.total}"`
+can produce a number). A missing lone path becomes `null`; inside text it
+becomes an empty string. An empty template passes the input through, unless
+`outputValue` is set. A JSON template in the legacy `code` field still works.
+In the node dialog, type `{` or click an input field to insert its path. The
+output preview updates as you edit the template or sample input.
 
 ## Connectivity
 
