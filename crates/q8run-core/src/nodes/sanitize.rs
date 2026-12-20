@@ -60,8 +60,14 @@ impl SensitivePatterns {
             credit_card: Regex::new(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b").unwrap(),
             email: Regex::new(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b").unwrap(),
             bearer_token: Regex::new(r"(?i)(Bearer\s+)\S+").unwrap(),
-            phone: Regex::new(r"\b\+?\d{1,3}[\s-]?\(?\d{2,4}\)?[\s-]?\d{3,4}[\s-]?\d{3,4}\b")
-                .unwrap(),
+            // A phone number has a plus, a separator after the country/area
+            // digits, or a parenthesised area code. A bare run of digits is an id.
+            phone: Regex::new(concat!(
+                r"\+\d{1,3}[\s-]?\(?\d{2,4}\)?[\s-]?\d{3,4}[\s-]?\d{3,4}\b",
+                r"|\b\d{1,3}[\s-]\(?\d{2,4}\)?[\s-]?\d{3,4}[\s-]?\d{3,4}\b",
+                r"|\(\d{2,4}\)[\s-]?\d{3,4}[\s-]?\d{3,4}\b",
+            ))
+            .unwrap(),
             ip_address: Regex::new(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b").unwrap(),
         }
     }
@@ -480,6 +486,28 @@ mod tests {
         assert_eq!(
             apply_strategy(&Value::String("日本語のテキスト値".to_string()), "mask"),
             Value::String("日本***ト値".to_string())
+        );
+    }
+
+    #[test]
+    fn a_bare_digit_run_is_an_id_not_a_phone_number() {
+        let patterns = SensitivePatterns::new();
+        let phone = ["phone".to_string()];
+        assert_eq!(
+            patterns.apply("order 1234567890 ok", &phone),
+            "order 1234567890 ok"
+        );
+        assert_ne!(
+            patterns.apply("call +1 555 123 4567 now", &phone),
+            "call +1 555 123 4567 now"
+        );
+        assert_ne!(
+            patterns.apply("call 49 151 2345 6789 now", &phone),
+            "call 49 151 2345 6789 now"
+        );
+        assert_ne!(
+            patterns.apply("call (555) 123 4567 now", &phone),
+            "call (555) 123 4567 now"
         );
     }
 

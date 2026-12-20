@@ -70,8 +70,9 @@ pub fn evaluate_rule(actual: &Value, rule: &SwitchRule) -> bool {
         "gte" => compare_numbers(actual, &rule.value, |a, b| a >= b),
         "lte" => compare_numbers(actual, &rule.value, |a, b| a <= b),
         "contains" => {
-            if let (Some(haystack), Some(needle)) = (actual.as_str(), rule.value.as_str()) {
-                haystack.contains(needle)
+            if let (Some(haystack), Some(needle)) = (scalar_text(actual), scalar_text(&rule.value))
+            {
+                haystack.contains(needle.as_str())
             } else {
                 // Check if array contains value
                 if let Value::Array(arr) = actual {
@@ -82,9 +83,9 @@ pub fn evaluate_rule(actual: &Value, rule: &SwitchRule) -> bool {
             }
         }
         "regex" => {
-            if let (Some(text), Some(pattern)) = (actual.as_str(), rule.value.as_str()) {
+            if let (Some(text), Some(pattern)) = (scalar_text(actual), rule.value.as_str()) {
                 regex::Regex::new(pattern)
-                    .map(|re| re.is_match(text))
+                    .map(|re| re.is_match(&text))
                     .unwrap_or(false)
             } else {
                 false
@@ -98,6 +99,17 @@ pub fn evaluate_rule(actual: &Value, rule: &SwitchRule) -> bool {
             warn!(rule_type = other, "Unknown switch rule type");
             false
         }
+    }
+}
+
+/// Text, a number or a boolean as text, so `contains` and `regex` also work on
+/// a field such as an order number (12345 contains "234").
+fn scalar_text(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
     }
 }
 
@@ -267,6 +279,32 @@ mod tests {
             serde_json::json!(5)
         );
         assert_eq!(json_path_lookup(&data, "req.body.missing"), Value::Null);
+    }
+
+    #[test]
+    fn contains_and_regex_read_numbers_as_text() {
+        let rule = |kind: &str, value: Value| SwitchRule {
+            rule_type: kind.into(),
+            value,
+            port: "out1".into(),
+            transform: String::new(),
+        };
+        assert!(evaluate_rule(
+            &serde_json::json!(12345),
+            &rule("contains", serde_json::json!("234"))
+        ));
+        assert!(evaluate_rule(
+            &serde_json::json!(12345),
+            &rule("contains", serde_json::json!(34))
+        ));
+        assert!(evaluate_rule(
+            &serde_json::json!(12345),
+            &rule("regex", serde_json::json!("^1.*5$"))
+        ));
+        assert!(!evaluate_rule(
+            &serde_json::json!(12345),
+            &rule("regex", serde_json::json!("^9"))
+        ));
     }
 
     #[test]

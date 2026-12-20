@@ -182,11 +182,22 @@ impl CsvNode {
             .delimiter(self.delimiter)
             .from_writer(Vec::new());
 
-        // Determine columns: from config, or from first object's keys
+        // Determine columns: from config, or every key of every object in the
+        // order first seen (a later row may have keys the first one lacks).
         let columns = if !self.columns.is_empty() {
             self.columns.clone()
-        } else if let Some(obj) = items.first().and_then(|v| v.as_object()) {
-            obj.keys().cloned().collect()
+        } else if items.first().is_some_and(|v| v.is_object()) {
+            let mut seen: Vec<String> = Vec::new();
+            for key in items
+                .iter()
+                .filter_map(|v| v.as_object())
+                .flat_map(|o| o.keys())
+            {
+                if !seen.contains(key) {
+                    seen.push(key.clone());
+                }
+            }
+            seen
         } else {
             // Array of arrays - no headers
             for item in &items {
@@ -234,6 +245,21 @@ fn parse_field_value(field: &str) -> Value {
     let trimmed = field.trim();
     if trimmed.is_empty() {
         return Value::Null;
+    }
+    // Identifiers such as 007, 0123 or +4915... are text: reading them as numbers
+    // would drop the leading zero or plus.
+    let digits = trimmed.strip_prefix('-').unwrap_or(trimmed);
+    let keeps_form = trimmed.starts_with('+')
+        || (digits.len() > 1
+            && digits.starts_with('0')
+            && digits.as_bytes().get(1).is_some_and(u8::is_ascii_digit));
+    if keeps_form
+        && trimmed
+            .chars()
+            .skip(1)
+            .all(|c| c.is_ascii_digit() || c == '.')
+    {
+        return Value::String(field.to_string());
     }
     if let Ok(n) = trimmed.parse::<i64>() {
         return Value::Number(n.into());
@@ -364,5 +390,44 @@ mod tests {
         let rows = results[0].payload["rows"].as_array().unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0]["x"], 1);
+    }
+
+    #[test]
+    fn identifiers_keep_their_form_and_real_numbers_still_parse() {
+        for text in ["007", "0123", "+49151", "-007"] {
+            assert_eq!(
+                parse_field_value(text),
+                Value::String(text.to_string()),
+                "{text}"
+            );
+        }
+        assert_eq!(parse_field_value("0"), serde_json::json!(0));
+        assert_eq!(parse_field_value("0.5"), serde_json::json!(0.5));
+        assert_eq!(parse_field_value("-3"), serde_json::json!(-3));
+        assert_eq!(parse_field_value("42"), serde_json::json!(42));
+        assert_eq!(parse_field_value("1e3"), serde_json::json!(1000.0));
+    }
+
+    #[tokio::test]
+    async fn stringify_uses_the_keys_of_every_row() {
+        let node = CsvNode {
+            name: "test".into(),
+            action: "stringify".into(),
+            delimiter: b',',
+            has_headers: true,
+            columns: Vec::new(),
+        };
+        let msg = FlowMessage::new(
+            uuid::Uuid::now_v7(),
+            "input",
+            serde_json::json!([{"a": 1}, {"a": 2, "b": 3}]),
+            uuid::Uuid::now_v7(),
+        );
+        let out = node.process(msg).await.unwrap().remove(0);
+        assert!(
+            out.payload.to_string().contains("a,b\\n1,\\n2,3"),
+            "{}",
+            out.payload
+        );
     }
 }
