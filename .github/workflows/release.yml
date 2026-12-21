@@ -170,7 +170,7 @@ jobs:
         env:
           Q8_NO_BROWSER: "1"
         run: |
-          "$BIN" --version
+          test "$("$BIN" --version | tr -d '\r')" = "q8run ${TAG#v}"
           # Relative paths: the same for bash and the native binary on Windows.
           "$BIN" --data-dir q8-smoke serve --port 7799 > q8-smoke.log 2>&1 &
           pid=$!
