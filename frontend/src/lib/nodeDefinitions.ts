@@ -175,7 +175,7 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
       "Transform or pass through the message using a template / output value (not executed as JavaScript)",
     inputs: [{ id: "input", name: "Input", type: "any" }],
     outputs: [{ id: "output", name: "Output", type: "any" }],
-    defaultConfig: { code: "msg", language: "text" },
+    defaultConfig: { template: "" },
   },
   {
     type: "json",
@@ -185,7 +185,7 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     description: "Parse or stringify JSON",
     inputs: [{ id: "input", name: "Input", type: "any" }],
     outputs: [{ id: "output", name: "Output", type: "object" }],
-    defaultConfig: { action: "parse" },
+    defaultConfig: { action: "parse", path: "" },
   },
   {
     type: "http-request",
@@ -413,7 +413,7 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     description: "Log messages to debug panel",
     inputs: [{ id: "input", name: "Input", type: "any" }],
     outputs: [],
-    defaultConfig: { output: "full", console: false },
+    defaultConfig: { logPayload: true },
   },
   {
     type: "http-out",
@@ -974,7 +974,6 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
       action: "escalate",
       priority: "medium",
       webhookUrl: "",
-      timeout: 10000,
     },
   },
 ];

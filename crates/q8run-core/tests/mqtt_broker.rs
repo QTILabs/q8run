@@ -25,6 +25,15 @@ async fn packet(sock: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
             break;
         }
         shift += 7;
+        // MQTT allows four length bytes. A fifth means this is not MQTT at all: the
+        // TLS test sends a ClientHello here, whose bytes decode to gigabytes.
+        if shift > 21 {
+            return None;
+        }
+    }
+    // The test packets are tiny; refuse to allocate for anything else.
+    if len > 64 * 1024 {
+        return None;
     }
     let mut body = vec![0u8; len];
     sock.read_exact(&mut body).await.ok()?;

@@ -109,6 +109,10 @@ fn extract_variables_recursive(
             vars.insert(prefix.to_string(), "null".to_string());
         }
         serde_json::Value::Object(obj) => {
+            // `{{user}}` for a whole object is its JSON text.
+            if !prefix.is_empty() {
+                vars.insert(prefix.to_string(), value.to_string());
+            }
             for (key, val) in obj {
                 let new_prefix = if prefix.is_empty() {
                     key.clone()
@@ -119,9 +123,16 @@ fn extract_variables_recursive(
             }
         }
         serde_json::Value::Array(arr) => {
+            if !prefix.is_empty() {
+                vars.insert(prefix.to_string(), value.to_string());
+            }
+            // Both `{{items[0]}}` and `{{items.0}}` (the path style the other
+            // nodes use) name an element.
             for (idx, val) in arr.iter().enumerate() {
-                let new_prefix = format!("{}[{}]", prefix, idx);
-                extract_variables_recursive(val, &new_prefix, vars);
+                extract_variables_recursive(val, &format!("{}[{}]", prefix, idx), vars);
+                if !prefix.is_empty() {
+                    extract_variables_recursive(val, &format!("{}.{}", prefix, idx), vars);
+                }
             }
         }
     }
@@ -139,7 +150,8 @@ fn render_template(template: &str, variables: &HashMap<String, String>) -> (Stri
     while let Some(start) = rest.find("{{") {
         let after = &rest[start + 2..];
         let Some(end) = after.find("}}") else { break };
-        let key = &after[..end];
+        // `{{ name }}` is `{{name}}`.
+        let key = after[..end].trim();
         out.push_str(&rest[..start]);
         match variables.get(key) {
             Some(value) => out.push_str(value),
@@ -173,6 +185,19 @@ mod tests {
         let msg = FlowMessage::new(Uuid::nil(), "input", payload, Uuid::now_v7());
         let out = node.process(msg).await.unwrap().remove(0);
         (out.source_port, out.payload)
+    }
+
+    #[tokio::test]
+    async fn arrays_objects_and_spaced_placeholders_render() {
+        let payload = json!({"items": ["a", "b"], "user": {"name": "Ada"}, "who": "Bob"});
+        let (port, out) = render(
+            "{{items.0}} {{items[1]}} {{ who }} {{user}} {{user.name}}",
+            payload,
+            true,
+        )
+        .await;
+        assert_eq!(port, "output", "{out}");
+        assert_eq!(out["text"], r#"a b Bob {"name":"Ada"} Ada"#, "{out}");
     }
 
     #[tokio::test]

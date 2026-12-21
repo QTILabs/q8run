@@ -21,6 +21,9 @@ pub struct IfElseNode {
     operator: String,
     value: Value,
     name: String,
+    /// Output mappings of the editor (JSON of `.field` expressions), per branch.
+    true_expression: String,
+    false_expression: String,
 }
 
 impl IfElseNode {
@@ -166,7 +169,14 @@ impl NodeExecutor for IfElseNode {
         );
 
         let port = if result { "true" } else { "false" };
-        let out = msg.derive(msg.source_node, port, msg.payload.clone());
+        let mapping = if result {
+            &self.true_expression
+        } else {
+            &self.false_expression
+        };
+        let payload = crate::utils::expression::apply_mapping(&msg.payload, mapping)
+            .map_err(|e| crate::Q8Error::Internal(format!("If/Else {port} expression {e}")))?;
+        let out = msg.derive(msg.source_node, port, payload);
         Ok(vec![out])
     }
 
@@ -183,11 +193,24 @@ impl NodeExecutor for IfElseNode {
         if let Some(v) = config.get("name").and_then(|v| v.as_str()) {
             self.name = v.to_string();
         }
+        if let Some(v) = config.get("trueExpression").and_then(|v| v.as_str()) {
+            self.true_expression = v.to_string();
+        }
+        if let Some(v) = config.get("falseExpression").and_then(|v| v.as_str()) {
+            self.false_expression = v.to_string();
+        }
         Ok(())
     }
 
     async fn validate(&self) -> Q8Result<()> {
         require_non_empty(&self.field, "Field path is required")?;
+        for (label, text) in [
+            ("trueExpression", &self.true_expression),
+            ("falseExpression", &self.false_expression),
+        ] {
+            crate::utils::expression::validate_mapping(text)
+                .map_err(|e| crate::Q8Error::Internal(format!("{label} {e}")))?;
+        }
         let valid_ops = [
             "==",
             "!=",
@@ -229,7 +252,9 @@ node_factory!(IfElseNodeFactory, IfElseNode, "if-else", {
         name: String::new(),
 field: "payload.status".to_string(),
     operator: "==".to_string(),
-    value: json!("success")
+    value: json!("success"),
+    true_expression: String::new(),
+    false_expression: String::new()
 });
 
 #[cfg(test)]
@@ -261,6 +286,8 @@ mod tests {
     #[test]
     fn test_evaluate_equals() {
         let node = IfElseNode {
+            true_expression: String::new(),
+            false_expression: String::new(),
             field: "status".to_string(),
             operator: "==".to_string(),
             value: json!("ok"),
@@ -273,6 +300,8 @@ mod tests {
     #[test]
     fn test_evaluate_numeric() {
         let node = IfElseNode {
+            true_expression: String::new(),
+            false_expression: String::new(),
             field: "count".to_string(),
             operator: ">".to_string(),
             value: json!(10),
@@ -285,6 +314,8 @@ mod tests {
     #[test]
     fn test_evaluate_contains() {
         let node = IfElseNode {
+            true_expression: String::new(),
+            false_expression: String::new(),
             field: "message".to_string(),
             operator: "contains".to_string(),
             value: json!("error"),
@@ -297,6 +328,8 @@ mod tests {
     #[test]
     fn test_evaluate_exists() {
         let node = IfElseNode {
+            true_expression: String::new(),
+            false_expression: String::new(),
             field: "key".to_string(),
             operator: "exists".to_string(),
             value: json!(null),
@@ -309,6 +342,8 @@ mod tests {
     #[test]
     fn test_evaluate_regex() {
         let node = IfElseNode {
+            true_expression: String::new(),
+            false_expression: String::new(),
             field: "email".to_string(),
             operator: "matches".to_string(),
             value: json!(r"^[a-z]+@[a-z]+\.[a-z]+$"),

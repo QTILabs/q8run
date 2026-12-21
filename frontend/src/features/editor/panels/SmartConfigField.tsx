@@ -42,6 +42,7 @@ import {
 import {
   AI_NODE_TYPES,
   AI_PROVIDERS,
+  EMBEDDING_PROVIDERS,
   DEFAULT_MODELS,
   IF_ELSE_OPERATORS,
   IMAGE_PROVIDERS,
@@ -594,7 +595,13 @@ export function SmartConfigField(props: SmartFieldProps): JSX.Element {
         name={k}
         value={props.value}
         fallback="openai"
-        options={t === "image-gen" ? IMAGE_PROVIDERS : AI_PROVIDERS}
+        options={
+          t === "image-gen"
+            ? IMAGE_PROVIDERS
+            : t === "embeddings"
+              ? EMBEDDING_PROVIDERS
+              : AI_PROVIDERS
+        }
         onChange={(next) => {
           const provider = String(next);
           const model = DEFAULT_MODELS[provider]?.[t] ?? "";

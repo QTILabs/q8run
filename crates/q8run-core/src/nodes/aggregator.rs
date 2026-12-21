@@ -95,13 +95,13 @@ impl AggregatorNode {
             }
             "avg" => {
                 let sum = self.sum_field(items);
-                let count = items.len() as f64;
-                let avg = if count > 0.0 { sum / count } else { 0.0 };
+                let avg = self.avg_field(items);
                 Ok(serde_json::json!({
                     "avg": avg,
                     "sum": sum,
                     "field": self.field,
-                    "count": items.len()
+                    "count": items.len(),
+                    "numericCount": self.numbers(items).count()
                 }))
             }
             "min" => {
@@ -150,15 +150,10 @@ impl AggregatorNode {
             if !self.field.is_empty() {
                 let values: Vec<Value> = group_items.iter().map(|v| (*v).clone()).collect();
                 let sum = self.sum_field(&values);
-                let count = values.len() as f64;
-                let avg = if count > 0.0 { sum / count } else { 0.0 };
-
                 if let Some(n) = serde_json::Number::from_f64(sum) {
                     entry.insert("sum".into(), Value::Number(n));
                 }
-                if let Some(n) = serde_json::Number::from_f64(avg) {
-                    entry.insert("avg".into(), Value::Number(n));
-                }
+                entry.insert("avg".into(), self.avg_field(&values));
                 entry.insert("min".into(), self.min_field(&values));
                 entry.insert("max".into(), self.max_field(&values));
             }
@@ -181,12 +176,34 @@ impl AggregatorNode {
         }))
     }
 
+    /// The field as a number: a JSON number or a numeric string ("12.5"). Anything
+    /// else is not a number and takes no part in sum, avg, min or max.
     fn extract_number(&self, item: &Value) -> Option<f64> {
-        item.get(&self.field).and_then(|v| v.as_f64())
+        match item.get(&self.field)? {
+            Value::Number(n) => n.as_f64(),
+            Value::String(s) => s.trim().parse::<f64>().ok().filter(|n| n.is_finite()),
+            _ => None,
+        }
+    }
+
+    fn numbers<'a>(&'a self, items: &'a [Value]) -> impl Iterator<Item = f64> + 'a {
+        items.iter().filter_map(|v| self.extract_number(v))
     }
 
     fn sum_field(&self, items: &[Value]) -> f64 {
-        items.iter().filter_map(|v| self.extract_number(v)).sum()
+        // fold from +0.0: an empty `sum()` of f64 is -0.0.
+        self.numbers(items).fold(0.0, |a, b| a + b)
+    }
+
+    /// Mean of the numeric values only; null when there are none.
+    fn avg_field(&self, items: &[Value]) -> Value {
+        let count = self.numbers(items).count();
+        if count == 0 {
+            return Value::Null;
+        }
+        serde_json::Number::from_f64(self.sum_field(items) / count as f64)
+            .map(Value::Number)
+            .unwrap_or(Value::Null)
     }
 
     fn min_field(&self, items: &[Value]) -> Value {
@@ -285,6 +302,29 @@ mod tests {
         );
         let results = node.process(msg).await.unwrap();
         assert_eq!(results[0].payload["sum"], 2750.0);
+    }
+
+    #[tokio::test]
+    async fn mixed_values_average_over_the_numbers_only() {
+        let run = |operation: &str, data: Value| {
+            let node = AggregatorNode {
+                name: "test".into(),
+                operation: operation.into(),
+                field: "v".into(),
+                group_by: String::new(),
+            };
+            let msg = FlowMessage::new(uuid::Uuid::now_v7(), "input", data, uuid::Uuid::now_v7());
+            async move { node.process(msg).await.unwrap().remove(0).payload }
+        };
+        // 10 and 30 count, "x" and null do not: (10 + 30) / 2, not / 4.
+        let mixed = serde_json::json!([{"v": 10}, {"v": "30"}, {"v": "x"}, {"v": null}]);
+        assert_eq!(run("avg", mixed.clone()).await["avg"], 20.0);
+        assert_eq!(run("sum", mixed).await["sum"], 40.0);
+        // Nothing numeric: sum is 0 (not -0.0) and avg is null.
+        let none = serde_json::json!([{"v": "x"}]);
+        let sum = run("sum", none.clone()).await["sum"].as_f64().unwrap();
+        assert!(sum == 0.0 && sum.is_sign_positive(), "sum is {sum}");
+        assert_eq!(run("avg", none).await["avg"], Value::Null);
     }
 
     #[tokio::test]

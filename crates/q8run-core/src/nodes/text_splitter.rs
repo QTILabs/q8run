@@ -3,7 +3,7 @@
 //! Supports multiple splitting strategies:
 //!   - "fixed": split by character count with overlap
 //!   - "sentences": split on sentence boundaries
-//!   - "paragraphs": split on double newlines
+//!   - "paragraphs": split on `separator` (default: a blank line)
 //!   - "tokens": approximate token count based on character count
 //!
 //! Outputs:
@@ -24,6 +24,8 @@ pub struct TextSplitterNode {
     strategy: String,
     chunk_size: usize,
     overlap: usize,
+    /// What separates paragraphs (strategy "paragraphs"); empty = a blank line.
+    separator: String,
 }
 
 #[async_trait::async_trait]
@@ -49,7 +51,9 @@ impl NodeExecutor for TextSplitterNode {
 
         let chunks = match self.strategy.as_str() {
             "sentences" => split_by_sentences(&text, self.chunk_size, self.overlap),
-            "paragraphs" => split_by_paragraphs(&text, self.chunk_size, self.overlap),
+            "paragraphs" => {
+                split_by_paragraphs(&text, &self.separator, self.chunk_size, self.overlap)
+            }
             "tokens" => split_by_tokens(&text, self.chunk_size, self.overlap),
             _ => split_by_fixed(&text, self.chunk_size, self.overlap), // default to fixed
         };
@@ -84,6 +88,7 @@ impl NodeExecutor for TextSplitterNode {
             "strategy" => strategy: str,
             "chunkSize" => chunk_size: usize,
             "overlap" => overlap: usize,
+            "separator" => separator: str,
         );
         Ok(())
     }
@@ -168,7 +173,7 @@ fn sentence_spans(text: &str) -> Vec<(usize, usize)> {
 }
 
 /// Byte spans of the non-empty paragraphs (separated by a blank line).
-fn paragraph_spans(text: &str) -> Vec<(usize, usize)> {
+fn paragraph_spans(text: &str, separator: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut from = 0;
     let mut push = |segment_start: usize, segment_end: usize| {
@@ -179,9 +184,9 @@ fn paragraph_spans(text: &str) -> Vec<(usize, usize)> {
             spans.push((segment_start + lead, segment_start + lead + trimmed.len()));
         }
     };
-    for (at, _) in text.match_indices("\n\n") {
+    for (at, _) in text.match_indices(separator) {
         push(from, at);
-        from = at + 2;
+        from = at + separator.len();
     }
     push(from, text.len());
     spans
@@ -249,10 +254,18 @@ fn split_by_sentences(
 /// Split text by paragraph boundaries (blank lines).
 fn split_by_paragraphs(
     text: &str,
+    separator: &str,
     chunk_size: usize,
     overlap: usize,
 ) -> Vec<(String, usize, usize)> {
-    group_spans(text, &paragraph_spans(text), chunk_size, overlap)
+    // The editor shows "\n" as typed text; turn the common escapes into characters.
+    let separator = separator.replace("\\n", "\n").replace("\\t", "\t");
+    let separator = if separator.is_empty() {
+        "\n\n"
+    } else {
+        &separator
+    };
+    group_spans(text, &paragraph_spans(text, separator), chunk_size, overlap)
 }
 
 /// Split by approximate token count (rough estimate: 4 characters per token).
@@ -264,7 +277,8 @@ node_factory!(TextSplitterNodeFactory, TextSplitterNode, "text-splitter", {
     name: "TextSplitter".to_string(),
     strategy: "fixed".to_string(),
     chunk_size: 512,
-    overlap: 50
+    overlap: 50,
+    separator: String::new()
 });
 
 #[cfg(test)]
@@ -283,6 +297,24 @@ mod tests {
             .unwrap()
             .remove(0);
         (out.source_port, out.payload)
+    }
+
+    #[tokio::test]
+    async fn a_paragraph_separator_is_honoured() {
+        let (port, out) = split(
+            json!({"strategy": "paragraphs", "chunkSize": 5, "overlap": 0, "separator": "---"}),
+            "alpha---beta\n\ngamma",
+        )
+        .await;
+        assert_eq!(port, "chunks");
+        assert_eq!(texts(&out), vec!["alpha", "beta\n\ngamma"]);
+        // The escaped form typed in the editor works too.
+        let (_, out) = split(
+            json!({"strategy": "paragraphs", "chunkSize": 5, "overlap": 0, "separator": "\\n"}),
+            "alpha\nbeta",
+        )
+        .await;
+        assert_eq!(texts(&out), vec!["alpha", "beta"]);
     }
 
     fn texts(payload: &serde_json::Value) -> Vec<String> {

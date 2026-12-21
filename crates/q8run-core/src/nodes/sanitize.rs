@@ -60,8 +60,18 @@ impl SensitivePatterns {
             credit_card: Regex::new(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b").unwrap(),
             email: Regex::new(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b").unwrap(),
             bearer_token: Regex::new(r"(?i)(Bearer\s+)\S+").unwrap(),
-            phone: Regex::new(r"\b\+?\d{1,3}[\s-]?\(?\d{2,4}\)?[\s-]?\d{3,4}[\s-]?\d{3,4}\b")
-                .unwrap(),
+            // A phone number has a plus, a separator after the country/area
+            // digits, or a parenthesised area code. A bare run of digits is an id.
+            phone: Regex::new(concat!(
+                r"\+\d{1,3}[\s-]?\(?\d{2,4}\)?[\s-]?\d{3,4}[\s-]?\d{3,4}\b",
+                r"|\b\d{1,3}[\s-]\(?\d{2,4}\)?[\s-]?\d{3,4}[\s-]?\d{3,4}\b",
+                r"|\(\d{2,4}\)[\s-]?\d{3,4}[\s-]?\d{3,4}\b",
+                // National numbers written in groups: 0812-3456-7890, 021 555 1234,
+                // 555-123-4567. Dates and bare digit runs do not fit these shapes.
+                r"|\b0\d{2,4}[\s-]\d{3,4}[\s-]\d{3,4}\b",
+                r"|\b\d{3}[\s-]\d{3}[\s-]\d{4}\b",
+            ))
+            .unwrap(),
             ip_address: Regex::new(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b").unwrap(),
         }
     }
@@ -481,6 +491,50 @@ mod tests {
             apply_strategy(&Value::String("日本語のテキスト値".to_string()), "mask"),
             Value::String("日本***ト値".to_string())
         );
+    }
+
+    #[test]
+    fn a_bare_digit_run_is_an_id_not_a_phone_number() {
+        let patterns = SensitivePatterns::new();
+        let phone = ["phone".to_string()];
+        assert_eq!(
+            patterns.apply("order 1234567890 ok", &phone),
+            "order 1234567890 ok"
+        );
+        assert_ne!(
+            patterns.apply("call +1 555 123 4567 now", &phone),
+            "call +1 555 123 4567 now"
+        );
+        assert_ne!(
+            patterns.apply("call 49 151 2345 6789 now", &phone),
+            "call 49 151 2345 6789 now"
+        );
+        assert_ne!(
+            patterns.apply("call (555) 123 4567 now", &phone),
+            "call (555) 123 4567 now"
+        );
+    }
+
+    #[test]
+    fn national_numbers_in_groups_are_masked_but_ids_and_dates_are_not() {
+        let patterns = SensitivePatterns::new();
+        let phone = ["phone".to_string()];
+        for text in [
+            "call 0812-3456-7890",
+            "call 0812 3456 7890",
+            "call +62 812 3456 7890",
+            "call 021-555-1234",
+            "call 555-123-4567",
+        ] {
+            assert_ne!(patterns.apply(text, &phone), text, "{text}");
+        }
+        for text in [
+            "ts 1718000000 ok",
+            "order 1234567890",
+            "on 2024-01-15 at 10:30",
+        ] {
+            assert_eq!(patterns.apply(text, &phone), text, "{text}");
+        }
     }
 
     /// `\d` is Unicode-aware, so card/phone numbers can be multibyte digits

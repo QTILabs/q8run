@@ -29,6 +29,10 @@ Credentials are never typed into a flow. A config value of the form `vault:<key>
 - A `vault:<key>` reference to a key the workspace does not have makes start/deploy answer 400 (it is never sent to a provider as if it were the credential); text with spaces after `vault:` is left as it is. The `mcp`, `openapi`, `duckle`, `flyte2`, `resonate` and `script` nodes validate their credentials at save/import time and reject raw tokens: the credential field must be `vault:<key>` with a non-reserved key.
 - Duckle `params` values may also be `vault:<key>`; an unresolved one stops the node before any request is sent ([ADR 0018](../decisions/0018-duckle-mcp-and-vault-params.md)).
 
+### Output mappings
+
+`trueExpression`, `falseExpression` (if-else), `passExpression`, `rejectExpression` (filter), `itemExpression` (loop) and a switch rule's `transform` are JSON objects whose values are expressions: `{"amount": ".amount * 10", "total": ".price * .qty", "who": ".user.name", "tag": "paid"}`. The message becomes the input with each key set. `.path` reads a field with its type, `.a * .b` or `.a + 10` (`+ - * /`) is a number (`null` for a missing or non-numeric operand or a division by zero), anything else is a literal. Text that is not a JSON object is refused when the flow starts.
+
 ## Deactivate and sticky notes
 
 - **Deactivate** (node toolbar, context menu or the `D` key) switches a node off. The run skips it and passes its input on to whatever it was connected to. A deactivated trigger is never started: a webhook trigger accepts no calls and a cron or timer trigger no longer fires. Deactivating a node only takes effect once the flow is saved; a deployed flow keeps running its deployed snapshot until it is redeployed ([ADR 0026](../decisions/0026-disabled-nodes-notes-and-run-logs.md)).
@@ -55,18 +59,18 @@ Cron and timer starts persist schedules; stopping the flow retires them. Schedul
 
 | Type | Purpose | Key config | Outputs |
 |---|---|---|---|
-| `if-else` | Route on one condition (`==`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `starts_with`, `matches`, `is_empty`, `exists`, …) | condition fields | `true`, `false` |
-| `switch` | First matching rule wins (`eq`, `neq`, `gt`, `lt`, `gte`, `lte`, `regex`, `contains`, `empty`, `notempty`) | `property`, `rules[] {type, value, port}` | `out1`, `out2`, …, `default` |
-| `filter` | Pass or reject on one condition | `property`, `condition`, `value` | `pass`, `reject` |
-| `loop` | Emit one message per array element | array field | one message per item (`item`, `index`, `total`) |
+| `if-else` | Route on one condition (`==`, `!=`, `>`, `<`, `>=`, `<=`, `contains`, `starts_with`, `matches`, `is_empty`, `exists`, …) | condition fields, `trueExpression` / `falseExpression` (output mapping, see below) | `true`, `false` |
+| `switch` | First matching rule wins (`eq`, `neq`, `gt`, `lt`, `gte`, `lte`, `regex`, `contains`, `empty`, `notempty`) | `property`, `rules[] {type, value, port, transform}` (at least one rule; `contains`/`regex` also read numbers as text) | `out1`, `out2`, …, `default` |
+| `filter` | Pass or reject on one condition | `property`, `condition`, `value`, `passExpression` / `rejectExpression` | `pass`, `reject` |
+| `loop` | Emit one message per array element | array field, `itemExpression` | one message per item (`item`, `index`, `total`) `done` also carries `items`, the items after `itemExpression`. |
 | `batch` | Split an array into chunks | `size` (> 0), `field` | one message per chunk; an empty array gives one empty chunk |
-| `aggregator` | `count`, `sum`, `avg`, `min`, `max`, `group_by` over an array | `operation`, `field`, `groupBy` | result |
+| `aggregator` | `count`, `sum`, `avg`, `min`, `max`, `group_by` over an array | `operation`, `field`, `groupBy` (sum, avg, min and max use the numeric values only, numeric strings included; `avg` of none is `null`) | result |
 | `delay` | Pause a message | `delayMs`, or `delay` with `unit` (`ms`, `s`, `m`) as the editor writes it; `delayMs` wins when both are set | passes through |
-| `function` | Template, static value or pass-through | `template`, `outputValue` | transformed payload |
+| `function` | Template, static value or pass-through | `template` (JSON with `{path}` placeholders; a lone placeholder keeps its type and is `null` when missing, inside text a missing value renders as nothing; empty = pass through), `outputValue` | transformed payload A JSON template in the older `code` field works as a template. |
 | `mapper` | Pick and rename fields | `mappings[] {from, to}`, `passThrough` | mapped payload |
 | `json` | JSON `parse`, `stringify`, `extract` | `action`, `path` | result |
-| `csv` | CSV `parse` or `stringify` | `action`, `delimiter`, `hasHeaders`, `columns` | result |
-| `sanitize` | Remove, mask, hash or redact sensitive fields and patterns | `fields`, `strategy`, `detectPatterns`, `patterns` | sanitized payload |
+| `csv` | CSV `parse` or `stringify` | `action`, `delimiter`, `hasHeaders`, `columns` (parse keeps `007` and `+49…` as text; stringify writes the keys of every row) | result |
+| `sanitize` | Remove, mask, hash or redact sensitive fields and patterns | `fields`, `strategy`, `detectPatterns`, `patterns` (`phone` needs a `+`, a separator or an area code in parentheses; a bare digit run is not masked) | sanitized payload The `phone` pattern masks `+` numbers and numbers written in groups (`0812-3456-7890`, `555-123-4567`), not bare digit runs or dates. |
 | `debug` | Log the payload | `logPayload` | none |
 | `http-out` | Send the HTTP response for a waiting hook | none | terminal |
 
@@ -97,8 +101,8 @@ All use `provider` (`openai`, `anthropic`, `ollama` where listed in the node sou
 | `classifier` | Classify text into categories | output `result` |
 | `summarizer` | `simple` or `map-reduce` summary | `strategy`, `maxLength`, `language` |
 | `structured-output` | Force JSON matching a JSON Schema: the reply is validated, a mismatch is retried (`retries` extra calls, so `retries: 2` is at most 3 calls) and then sent to `error`. A missing, empty (`{}`) or invalid schema is refused at start | outputs `output`, `error` |
-| `prompt-template` | `{{variable}}` rendering | `template`, `strictMode` (a `{{variable}}` in the template that the input has no value for; braces inside a value are text and are never rendered) |
-| `text-splitter` | `fixed`, `sentences`, `paragraphs`, `tokens` | `strategy`, `chunkSize` (> 0, in characters), `overlap` (smaller than `chunkSize`); output `chunks` |
+| `prompt-template` | `{{variable}}` rendering | `template` (`{{items.0}}` and `{{items[0]}}` name an array element, `{{ name }}` ignores the spaces, `{{user}}` renders an object as JSON), `strictMode` (a `{{variable}}` in the template that the input has no value for; braces inside a value are text and are never rendered) |
+| `text-splitter` | `fixed`, `sentences`, `paragraphs`, `tokens` | `strategy`, `chunkSize` (> 0, in characters), `overlap` (smaller than `chunkSize`); output `chunks` `separator` sets the paragraph boundary for `paragraphs` (default a blank line; `\n` allowed). |
 | `embeddings` | Vector embeddings (OpenAI, Ollama) | output `embedding` |
 | `vector-store` | In-memory cosine search; actions `store`, `search`, `delete`, `clear`. A collection belongs to the workspace of the flow: the same name in another workspace is another collection. Held in the process, lost on restart | outputs `stored`, `results`, `deleted`, `cleared` |
 | `conversation-memory` | `save`, `load`, `clear`, `list` conversation history, kept in process memory per workspace and flow (a restart clears it) | outputs `saved`, `history`, `cleared`, `listed` |

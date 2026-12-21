@@ -15,6 +15,8 @@ use tracing::info;
 pub struct LoopNode {
     field: String,
     name: String,
+    /// Output mapping of the editor, applied to every item (JSON of `.field` expressions).
+    item_expression: String,
 }
 
 impl LoopNode {
@@ -76,9 +78,17 @@ impl NodeExecutor for LoopNode {
         );
 
         let mut outputs = Vec::with_capacity(total + 1);
+        let mut transformed = Vec::with_capacity(total);
 
         // Emit one message per item on "item" port
         for (index, item) in items.iter().enumerate() {
+            let item = if item.is_object() {
+                crate::utils::expression::apply_mapping(item, &self.item_expression)
+                    .map_err(|e| crate::Q8Error::Internal(format!("Loop itemExpression {e}")))?
+            } else {
+                item.clone()
+            };
+            transformed.push(item.clone());
             let item_payload = json!({
                 "item": item,
                 "index": index,
@@ -90,12 +100,15 @@ impl NodeExecutor for LoopNode {
             outputs.push(out);
         }
 
-        // Emit completion signal on "done" port
+        // Emit completion signal on "done" port. `items` are the items as sent on
+        // "item" (after itemExpression), so a flow that only listens to "done"
+        // still sees the transform.
         let done = msg.derive(
             msg.source_node,
             "done",
             json!({
                 "total": total,
+                "items": transformed,
                 "originalPayload": msg.payload,
             }),
         );
@@ -111,11 +124,16 @@ impl NodeExecutor for LoopNode {
         if let Some(v) = config.get("name").and_then(|v| v.as_str()) {
             self.name = v.to_string();
         }
+        if let Some(v) = config.get("itemExpression").and_then(|v| v.as_str()) {
+            self.item_expression = v.to_string();
+        }
         Ok(())
     }
 
     async fn validate(&self) -> Q8Result<()> {
         require_non_empty(&self.field, "Array field path is required")?;
+        crate::utils::expression::validate_mapping(&self.item_expression)
+            .map_err(|e| crate::Q8Error::Internal(format!("itemExpression {e}")))?;
         Ok(())
     }
 
@@ -125,7 +143,7 @@ impl NodeExecutor for LoopNode {
 }
 
 node_factory!(LoopNodeFactory, LoopNode, "loop", {     name: String::new(),
-field: "payload.items".to_string() });
+field: "payload.items".to_string(), item_expression: String::new() });
 
 #[cfg(test)]
 mod tests {
@@ -139,6 +157,7 @@ mod tests {
     #[tokio::test]
     async fn test_loop_iterates_array() {
         let node = LoopNode {
+            item_expression: String::new(),
             field: "items".to_string(),
             name: "test".to_string(),
         };
@@ -162,8 +181,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn item_expression_transforms_items_and_is_visible_on_done() {
+        let node = LoopNode {
+            item_expression: r#"{"double": ".n * 2"}"#.to_string(),
+            field: "items".to_string(),
+            name: "test".to_string(),
+        };
+        let result = node
+            .process(make_msg(json!({"items": [{"n": 2}]})))
+            .await
+            .unwrap();
+        assert_eq!(result[0].payload["item"], json!({"n": 2, "double": 4}));
+        assert_eq!(result[1].payload["items"], json!([{"n": 2, "double": 4}]));
+    }
+
+    #[tokio::test]
     async fn test_loop_empty_field() {
         let node = LoopNode {
+            item_expression: String::new(),
             field: "missing".to_string(),
             name: "test".to_string(),
         };

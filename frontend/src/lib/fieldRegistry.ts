@@ -130,6 +130,13 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     ],
   },
 
+  "json:path": {
+    type: "text",
+    placeholder: "data.users",
+    mono: true,
+    hint: "Used by Extract: dot-notation path into the message",
+  },
+
   // ─── CSV ───────────────────────────────────────────────────────
   "csv:action": {
     type: "select",
@@ -265,9 +272,13 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
       { value: "eq", label: "Equals" },
       { value: "neq", label: "Not equals" },
       { value: "gt", label: "Greater than" },
+      { value: "gte", label: "Greater than or equal" },
       { value: "lt", label: "Less than" },
+      { value: "lte", label: "Less than or equal" },
       { value: "contains", label: "Contains" },
       { value: "regex", label: "Matches regex" },
+      { value: "true", label: "Is true" },
+      { value: "false", label: "Is false" },
     ],
   },
   "filter:passExpression": {
@@ -293,6 +304,12 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
       { value: "paragraphs", label: "By paragraphs" },
       { value: "tokens", label: "By tokens (approx)" },
     ],
+  },
+  "text-splitter:separator": {
+    type: "text",
+    placeholder: "blank line",
+    mono: true,
+    hint: 'Used by "By paragraphs". Default is a blank line; "\\n" means a line break',
   },
   "text-splitter:chunkSize": {
     type: "number-unit",
@@ -337,6 +354,14 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
     min: 0,
     max: 1,
     step: 0.05,
+  },
+
+  // ─── Function ──────────────────────────────────────────────────
+  "function:template": {
+    type: "code-editor",
+    language: "json",
+    placeholder: '{"greeting":"Hello {req.body.name}"}',
+    hint: "JSON with {path} placeholders. Empty passes the message through.",
   },
 
   // ─── Structured Output ─────────────────────────────────────────

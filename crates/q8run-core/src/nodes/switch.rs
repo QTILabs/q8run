@@ -41,6 +41,9 @@ pub struct SwitchRule {
     /// Output port name (e.g. "out1", "out2").
     #[serde(default = "default_port")]
     pub port: String,
+    /// Output mapping of the editor for this rule (JSON of `.field` expressions).
+    #[serde(default)]
+    pub transform: String,
 }
 
 fn default_port() -> String {
@@ -67,8 +70,9 @@ pub fn evaluate_rule(actual: &Value, rule: &SwitchRule) -> bool {
         "gte" => compare_numbers(actual, &rule.value, |a, b| a >= b),
         "lte" => compare_numbers(actual, &rule.value, |a, b| a <= b),
         "contains" => {
-            if let (Some(haystack), Some(needle)) = (actual.as_str(), rule.value.as_str()) {
-                haystack.contains(needle)
+            if let (Some(haystack), Some(needle)) = (scalar_text(actual), scalar_text(&rule.value))
+            {
+                haystack.contains(needle.as_str())
             } else {
                 // Check if array contains value
                 if let Value::Array(arr) = actual {
@@ -79,9 +83,9 @@ pub fn evaluate_rule(actual: &Value, rule: &SwitchRule) -> bool {
             }
         }
         "regex" => {
-            if let (Some(text), Some(pattern)) = (actual.as_str(), rule.value.as_str()) {
+            if let (Some(text), Some(pattern)) = (scalar_text(actual), rule.value.as_str()) {
                 regex::Regex::new(pattern)
-                    .map(|re| re.is_match(text))
+                    .map(|re| re.is_match(&text))
                     .unwrap_or(false)
             } else {
                 false
@@ -95,6 +99,17 @@ pub fn evaluate_rule(actual: &Value, rule: &SwitchRule) -> bool {
             warn!(rule_type = other, "Unknown switch rule type");
             false
         }
+    }
+}
+
+/// Text, a number or a boolean as text, so `contains` and `regex` also work on
+/// a field such as an order number (12345 contains "234").
+fn scalar_text(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
     }
 }
 
@@ -173,7 +188,12 @@ impl NodeExecutor for SwitchNode {
 
             if result {
                 matched = true;
-                let out = msg.derive(msg.source_node, &rule.port, msg.payload.clone());
+                let payload =
+                    crate::utils::expression::apply_mapping(&msg.payload, &rule.transform)
+                        .map_err(|e| {
+                            crate::Q8Error::Internal(format!("Switch rule {} transform {e}", i + 1))
+                        })?;
+                let out = msg.derive(msg.source_node, &rule.port, payload);
                 outputs.push(out);
 
                 if !self.check_all {
@@ -217,6 +237,17 @@ impl NodeExecutor for SwitchNode {
             &self.property,
             "Switch node requires a 'property' to evaluate",
         )?;
+        if self.rules.is_empty() {
+            return Err(crate::Q8Error::Internal(
+                "Switch node needs at least one rule in 'rules' (the old 'cases' key is not supported); \
+                 without one every message goes to the default port"
+                    .to_string(),
+            ));
+        }
+        for (i, rule) in self.rules.iter().enumerate() {
+            crate::utils::expression::validate_mapping(&rule.transform)
+                .map_err(|e| crate::Q8Error::Internal(format!("rule {} transform {e}", i + 1)))?;
+        }
         Ok(())
     }
 
@@ -251,8 +282,35 @@ mod tests {
     }
 
     #[test]
+    fn contains_and_regex_read_numbers_as_text() {
+        let rule = |kind: &str, value: Value| SwitchRule {
+            rule_type: kind.into(),
+            value,
+            port: "out1".into(),
+            transform: String::new(),
+        };
+        assert!(evaluate_rule(
+            &serde_json::json!(12345),
+            &rule("contains", serde_json::json!("234"))
+        ));
+        assert!(evaluate_rule(
+            &serde_json::json!(12345),
+            &rule("contains", serde_json::json!(34))
+        ));
+        assert!(evaluate_rule(
+            &serde_json::json!(12345),
+            &rule("regex", serde_json::json!("^1.*5$"))
+        ));
+        assert!(!evaluate_rule(
+            &serde_json::json!(12345),
+            &rule("regex", serde_json::json!("^9"))
+        ));
+    }
+
+    #[test]
     fn test_eq_rule() {
         let rule = SwitchRule {
+            transform: String::new(),
             rule_type: "eq".into(),
             value: serde_json::json!("create"),
             port: "out1".into(),
@@ -264,6 +322,7 @@ mod tests {
     #[test]
     fn test_numeric_comparison() {
         let gt = SwitchRule {
+            transform: String::new(),
             rule_type: "gt".into(),
             value: serde_json::json!(10),
             port: "out1".into(),
@@ -275,6 +334,7 @@ mod tests {
     #[test]
     fn test_contains_string() {
         let rule = SwitchRule {
+            transform: String::new(),
             rule_type: "contains".into(),
             value: serde_json::json!("error"),
             port: "out1".into(),
@@ -289,6 +349,7 @@ mod tests {
     #[test]
     fn test_empty_notempty() {
         let empty_rule = SwitchRule {
+            transform: String::new(),
             rule_type: "empty".into(),
             value: Value::Null,
             port: "out1".into(),
@@ -298,6 +359,7 @@ mod tests {
         assert!(!evaluate_rule(&serde_json::json!("hi"), &empty_rule));
 
         let notempty_rule = SwitchRule {
+            transform: String::new(),
             rule_type: "notempty".into(),
             value: Value::Null,
             port: "out1".into(),
@@ -309,6 +371,7 @@ mod tests {
     #[test]
     fn test_truthy_falsy() {
         let truthy = SwitchRule {
+            transform: String::new(),
             rule_type: "true".into(),
             value: Value::Null,
             port: "out1".into(),
