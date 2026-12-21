@@ -1,4 +1,4 @@
-<h1 align="center">q8run</h1>
+<p align="center"><img src="assets/logo/q8run-wordmark.svg" alt="q8run" width="220" /></p>
 
 <h3 align="center">Open-Source Visual Flow Engine</h3>
 
