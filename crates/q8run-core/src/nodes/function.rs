@@ -45,26 +45,11 @@ fn resolve_template(template: &Value, data: &Value) -> Value {
                 return json_path_lookup(data, path);
             }
 
-            // Replace all {path} placeholders with their string representations
-            let mut result = s.clone();
-            // Simple placeholder replacement using manual scanning
-            while let Some(start) = result.find('{') {
-                let end = match result[start..].find('}') {
-                    Some(i) => start + i,
-                    None => break,
-                };
-                let path = &result[start + 1..end];
-                let value = json_path_lookup(data, path);
-                let replacement = match &value {
-                    Value::String(s) => s.clone(),
-                    Value::Null => String::new(),
-                    other => other.to_string(),
-                };
-                result = format!("{}{}{}", &result[..start], replacement, &result[end + 1..]);
-            }
-
-            // Text around or between placeholders stays text: "{a}{b}" is "12", not 12.
-            Value::String(result)
+            // One pass over the template (the shared resolver): a substituted value is
+            // never scanned again, so a value that holds `{...}` stays text and cannot
+            // loop or pull another field in. Text around placeholders stays text:
+            // "{a}{b}" is "12", not 12; a missing field renders as nothing.
+            Value::String(crate::utils::node_helpers::resolve_template(s, data))
         }
         Value::Object(map) => {
             let resolved: serde_json::Map<String, Value> = map
@@ -183,6 +168,33 @@ mod tests {
         });
         let result = resolve_template(&template, &data);
         assert_eq!(result["age"], 30);
+    }
+
+    /// The editor's resolver test runs the same file, so preview and server cannot drift.
+    #[test]
+    fn template_cases_match_the_fixture() {
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("testdata/function_template_cases.json")).unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let got = resolve_template(&case["template"], &case["input"]);
+            assert_eq!(got, case["output"], "{}", case["name"]);
+        }
+    }
+
+    #[test]
+    fn a_value_holding_a_placeholder_is_not_resolved_again() {
+        // Used to loop forever: the value of {n} is itself "{n}".
+        let out = resolve_template(
+            &serde_json::json!("Hi {n}"),
+            &serde_json::json!({"n": "{n}"}),
+        );
+        assert_eq!(out, "Hi {n}");
+        let out = resolve_template(
+            &serde_json::json!("a {x}"),
+            &serde_json::json!({"x": "{secret}", "secret": "S"}),
+        );
+        assert_eq!(out, "a {secret}");
     }
 
     #[tokio::test]
