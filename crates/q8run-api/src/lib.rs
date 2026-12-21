@@ -140,7 +140,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                 ))
                 .layer(axum::middleware::from_fn(rate_limit::hook_rate_limit)),
         )
-        .nest("/ws", ws::ws_routes());
+        .nest("/ws", ws::ws_routes())
+        // Probes answer however busy the API limiter is.
+        .merge(routes::probe_routes());
 
     // Standalone binaries serve the web editor themselves (Docker uses Nginx).
     #[cfg(feature = "embed-ui")]

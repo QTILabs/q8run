@@ -344,7 +344,7 @@ impl TwilioNode {
 
         let url = self.url(
             "https://lookups.twilio.com",
-            &format!("/v1/PhoneNumbers/{}", number),
+            &format!("/v1/PhoneNumbers/{}", urlencoding::encode(&number)),
         );
 
         if !self.scheme_allowed(&url) {

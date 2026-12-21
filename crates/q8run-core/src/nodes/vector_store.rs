@@ -19,7 +19,7 @@ use crate::engine::NodeExecutor;
 use crate::error::Q8Result;
 use crate::message::FlowMessage;
 use crate::node_factory;
-use crate::utils::node_helpers::require_one_of;
+use crate::utils::node_helpers::{error_output, require_one_of};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -61,6 +61,10 @@ fn cosine_similarity(a: &[f64], b: &[f64]) -> f64 {
 
 pub struct VectorStoreNode {
     name: String,
+    /// Workspace the flow belongs to, set by the server (`__q8_workspace`).
+    /// Collections are private to it: the same collection name in another
+    /// workspace is a different collection.
+    workspace: Option<Uuid>,
     action: String,     // "store", "search", "delete", "clear"
     collection: String, // collection name
     top_k: usize,       // for search: return top K results
@@ -70,6 +74,12 @@ pub struct VectorStoreNode {
 #[async_trait::async_trait]
 impl NodeExecutor for VectorStoreNode {
     async fn process(&self, msg: FlowMessage) -> Q8Result<Vec<FlowMessage>> {
+        if self.workspace.is_none() {
+            return Ok(error_output(
+                &msg,
+                "Vector store is missing trusted workspace context",
+            ));
+        }
         info!(node = %self.name, action = %self.action, collection = %self.collection, "Vector store operation");
 
         match self.action.as_str() {
@@ -93,6 +103,10 @@ impl NodeExecutor for VectorStoreNode {
         if let Some(v) = config.get("action").and_then(|v| v.as_str()) {
             self.action = v.to_lowercase();
         }
+        self.workspace = config
+            .get("__q8_workspace")
+            .and_then(|v| v.as_str())
+            .and_then(|v| Uuid::parse_str(v).ok());
         if let Some(v) = config.get("collection").and_then(|v| v.as_str()) {
             self.collection = v.to_string();
         }
@@ -120,6 +134,16 @@ impl NodeExecutor for VectorStoreNode {
 }
 
 impl VectorStoreNode {
+    /// Key of this node's collection in the process-wide map. `process` has
+    /// already refused a node without a workspace.
+    fn key(&self) -> String {
+        format!(
+            "{}/{}",
+            self.workspace.map(|w| w.to_string()).unwrap_or_default(),
+            self.collection
+        )
+    }
+
     async fn store(&self, msg: &FlowMessage) -> Q8Result<Vec<FlowMessage>> {
         let store = get_store();
 
@@ -170,14 +194,11 @@ impl VectorStoreNode {
         // Write to store
         let mut collections = store.write().await;
         collections
-            .entry(self.collection.clone())
+            .entry(self.key())
             .or_insert_with(Vec::new)
             .push(entry);
 
-        let total_entries = collections
-            .get(&self.collection)
-            .map(|c| c.len())
-            .unwrap_or(0);
+        let total_entries = collections.get(&self.key()).map(|c| c.len()).unwrap_or(0);
 
         info!(
             node = %self.name,
@@ -217,10 +238,7 @@ impl VectorStoreNode {
         }
 
         let collections = store.read().await;
-        let entries = collections
-            .get(&self.collection)
-            .cloned()
-            .unwrap_or_default();
+        let entries = collections.get(&self.key()).cloned().unwrap_or_default();
 
         if entries.is_empty() {
             let payload = serde_json::json!({
@@ -294,7 +312,7 @@ impl VectorStoreNode {
         let mut collections = store.write().await;
         let mut deleted = false;
 
-        if let Some(entries) = collections.get_mut(&self.collection) {
+        if let Some(entries) = collections.get_mut(&self.key()) {
             let initial_len = entries.len();
             entries.retain(|e| e.id != id);
             deleted = entries.len() < initial_len;
@@ -322,7 +340,7 @@ impl VectorStoreNode {
         let mut collections = store.write().await;
 
         let count = collections
-            .remove(&self.collection)
+            .remove(&self.key())
             .map(|c| c.len())
             .unwrap_or(0);
 
@@ -344,8 +362,76 @@ impl VectorStoreNode {
 
 node_factory!(VectorStoreNodeFactory, VectorStoreNode, "vector-store", {
     name: "VectorStore".to_string(),
+    workspace: None,
     action: "search".to_string(),
     collection: "default".to_string(),
     top_k: 5,
     min_score: 0.0
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::NodeExecutorFactory;
+    use serde_json::json;
+
+    async fn node(workspace: Option<Uuid>, action: &str) -> Box<dyn NodeExecutor> {
+        let mut config = json!({"action": action, "collection": "shared-name", "minScore": -1.0});
+        if let Some(w) = workspace {
+            config["__q8_workspace"] = json!(w.to_string());
+        }
+        VectorStoreNodeFactory.create(config).await.unwrap()
+    }
+
+    async fn run(
+        node: &dyn NodeExecutor,
+        payload: serde_json::Value,
+    ) -> (String, serde_json::Value) {
+        let msg = FlowMessage::new(Uuid::nil(), "input", payload, Uuid::now_v7());
+        let out = node.process(msg).await.unwrap().remove(0);
+        (out.source_port, out.payload)
+    }
+
+    #[tokio::test]
+    async fn a_collection_is_private_to_its_workspace() {
+        let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
+        let (_, stored) = run(
+            node(Some(a), "store").await.as_ref(),
+            json!({"embedding": [1.0, 0.0], "text": "workspace A secret", "id": "s1"}),
+        )
+        .await;
+        assert_eq!(stored["total_entries"], 1);
+
+        // Same collection name, other workspace: nothing to see, nothing to delete.
+        let (port, found) = run(
+            node(Some(b), "search").await.as_ref(),
+            json!({"embedding": [1.0, 0.0]}),
+        )
+        .await;
+        assert_eq!(port, "results");
+        assert_eq!(found["results"], json!([]), "{found}");
+        let (_, deleted) = run(node(Some(b), "delete").await.as_ref(), json!({"id": "s1"})).await;
+        assert_eq!(deleted["deleted"], false);
+        let (_, cleared) = run(node(Some(b), "clear").await.as_ref(), json!({})).await;
+        assert_eq!(cleared["entries_cleared"], 0);
+
+        // The owner still has it.
+        let (_, own) = run(
+            node(Some(a), "search").await.as_ref(),
+            json!({"embedding": [1.0, 0.0]}),
+        )
+        .await;
+        assert_eq!(own["results"][0]["text"], "workspace A secret");
+    }
+
+    #[tokio::test]
+    async fn without_a_trusted_workspace_the_node_answers_on_its_error_port() {
+        let (port, payload) = run(
+            node(None, "search").await.as_ref(),
+            json!({"embedding": [1.0]}),
+        )
+        .await;
+        assert_eq!(port, "error");
+        assert!(payload["error"].as_str().unwrap().contains("workspace"));
+    }
+}
