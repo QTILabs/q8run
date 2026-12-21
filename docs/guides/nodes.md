@@ -41,11 +41,11 @@ Hook requests (`webhook-trigger`, `http-in`, `webhook`) reach the flow with thei
 
 | Type | Purpose | Key config | Output |
 |---|---|---|---|
-| `webhook-trigger` | Starts the flow on an HTTP request to the flow's hook URL (`/hook/{slug}/{flow_id}/…`) | `method` (default `POST`), `path`, `authType` (`none`, `bearer`, `basic`, `hmac`, `hmac-sha256-replay`), `authToken` (vault reference for authenticated modes), `responseMode` (default `last_node`) | `output`: `{trigger, method, path, timestamp, headers, query, body, params}` |
-| `cron-trigger` | Starts the flow on a cron schedule | `cron` (5 or 6 fields, default `0 * * * *`), `timezone` (default `UTC`), `payload` | `output`: `{trigger: "cron", cron, timezone, …}` |
-| `timer` | Starts the flow on an interval | `interval` (default 5000), `unit` (`ms`, `s`, `m`) | `tick`: `{tick, timestamp, interval_ms}` |
+| `webhook-trigger` | Starts the flow on an HTTP request to the flow's hook URL (`/hook/{slug}/{flow_id}/…`) | `method` (`GET`…`DELETE` or `ANY`, which answers every method; an exact-method route on the same path wins; default `POST`), `path`, `authType` (`none`, `bearer`, `basic`, `hmac`, `hmac-sha256-replay`), `authToken` (vault reference for authenticated modes), `responseMode` (`last_node` default: the flow's `http-out` answers; `immediate`: the caller gets `202 {accepted, traceId}` at once and the flow keeps running) | `output`: `{trigger, method, path, timestamp, headers, query, body, params}` |
+| `cron-trigger` | Starts the flow on a cron schedule | `cron` (5 fields plus optional year, default `0 * * * *`; the day of week is unix style, `0`/`7` = Sunday, `1-5` = Monday to Friday, names work too), `timezone` (default `UTC`), `payload` | `output`: `{trigger: "cron", cron, timezone, …}` |
+| `timer` | Starts the flow on an interval | `interval` (default 5000, at least 1 second in total: the scheduler looks for due timers once a second), `unit` (`ms`, `s`, `m`) | `tick`: `{trigger, timestamp, tick, interval_ms}`; `tick` counts intervals since the Unix epoch, so it grows by one per run and survives restarts |
 | `http-in` | Generic HTTP entry that restructures the request | `method`, `path` | `{req: {method, path, headers, query, body}}` |
-| `webhook` | Event webhook with HMAC-SHA256 signature check and event filtering; works as an entry node (the signature is checked over the bytes received) or behind HTTP In, where it only checks what arrives and does not register a public route of its own (a hook node with an incoming connection is never an entry point) | `path`, `method`, `secret`, `signatureHeader`, `eventHeader`, `events` | event payload |
+| `webhook` | Event webhook with HMAC-SHA256 signature check and event filtering; works as an entry node (the signature is checked over the bytes received) or behind HTTP In, where it only checks what arrives and does not register a public route of its own (a hook node with an incoming connection is never an entry point) | `path`, `method`, `secret`, `signatureHeader`, `eventHeader`, `events` (array, or comma-separated text as the editor writes it) | `payload`, `filtered` (event not in `events`), `rejected` (bad signature or method) |
 
 Cron and timer starts persist schedules; stopping the flow retires them. Schedule occurrences are de-duplicated, and an expired worker lease becomes `indeterminate` instead of being retried. See [status](../status.md).
 
@@ -75,12 +75,12 @@ Cron and timer starts persist schedules; stopping the flow retires them. Schedul
 | Type | Purpose | Key config |
 |---|---|---|
 | `http-request` | Outbound HTTP call; `response` for any status, `error` for network/timeout/parse failures | `url` (`{path}` values after the host are percent-encoded as one path segment or query value; a placeholder in the scheme or host part is inserted as is), `method`, `headers`, `bodyPath`, `timeout` |
-| `database` | SQL against PostgreSQL, MySQL, SQLite or SQL Server | `dbType`, `host`, `port`, `database`, `user`, `password`, `query`, `params`, or `connectionString` |
+| `database` | SQL against PostgreSQL, MySQL or SQLite. Result types: integers and floats as numbers, `NUMERIC`/`DECIMAL` as exact decimal strings, dates and times as text, `bytea`/`BLOB` as base64, `interval` as `{months, days, microseconds}`, arrays as JSON arrays. A type the node cannot read fails the query on the error port (cast it to text) instead of returning `null` | `dbType`, `host`, `port` (0 = default of the type), `database`, `user`, `password`, `query`, `params`, or `connectionString` |
 | `mqtt` | `subscribe` (waits for one message) or `publish` | `action`, `broker`, `topic`, `clientId`, `username`, `password`, `useTls`, `keepAlive`, `timeout`. `publish` answers `published` only after the broker took the packet (written for QoS 0, PUBACK for 1, PUBCOMP for 2), otherwise `error`; `subscribe` returns the topic the message arrived on (`subscription` is the filter) |
 | `twilio` | SMS, call, number lookup | `action` (`sms`, `call`, `lookup`), `accountSid`, `authToken`, `fromNumber`, `baseUrl` (optional; replaces both `api.twilio.com` and `lookups.twilio.com`, and may be `http://` for a mock or internal host the egress policy allows) |
 | `whatsapp` | WhatsApp Business Cloud API messages | `action` (`send_text`, `send_template`, `send_media`), `phoneNumberId`, `accessToken`, `apiVersion` |
 | `crm` | HubSpot or Salesforce contacts and deals | `provider`, `apiKey`, `baseUrl` (the Salesforce instance; for HubSpot an optional replacement of `https://api.hubapi.com`), `action`, `timeoutMs` |
-| `human-handoff` | Escalation tickets with optional webhook | `action`, `webhookUrl`, `priority`, `timeoutMs` |
+| `human-handoff` | Escalation tickets with optional webhook; tickets are kept in process memory per workspace and flow (a restart clears them). A failed webhook is reported in the output as `webhook: {delivered, error}` and the ticket is still created | `action`, `webhookUrl`, `priority`, `timeoutMs` |
 
 :::warning
 Several older nodes (`database`, `twilio`, `whatsapp`, `crm`, `mqtt`, the LLM nodes) read credentials such as `password`, `apiKey` or `accessToken` directly from their config. Store those as `vault:<key>` references so the secret is not saved in the flow; unlike the nodes in the detailed sections below, these do not enforce it. [Not verified for every node.]
@@ -93,15 +93,15 @@ All use `provider` (`openai`, `anthropic`, `ollama` where listed in the node sou
 | Type | Purpose | Notes |
 |---|---|---|
 | `llm` | Prompt a model | `systemPrompt`, `temperature`, `maxTokens`, `vision`; outputs `response`, `error` |
-| `ai-agent` | Multi-turn tool-use loop | outputs `response`, `tool_call`, `error`; bounded by `maxIterations` |
+| `ai-agent` | Multi-turn tool-use loop. Each run is one model call; when the model asks for tools the node emits `tool_call` with `tool_calls` (all calls of the step; the first is repeated in `tool_name`/`arguments`/`tool_call_id`) and `conversation_history`. Feed the results back into a second `ai-agent` as `tool_result` (one call) or `tool_results: [{tool_call_id, tool_result}]`; calls left unanswered get a placeholder result. A tool needs a `name` and a `description` (otherwise the flow does not start). Flows cannot contain a cycle, so wiring `tool_call` back to the same agent is refused at start | outputs `response`, `tool_call`, `error`; bounded by `maxIterations` |
 | `classifier` | Classify text into categories | output `result` |
 | `summarizer` | `simple` or `map-reduce` summary | `strategy`, `maxLength`, `language` |
-| `structured-output` | Force JSON matching a `schema`, with retries | outputs `output`, `error` |
+| `structured-output` | Force JSON matching a JSON Schema: the reply is validated, a mismatch is retried (`retries` extra calls, so `retries: 2` is at most 3 calls) and then sent to `error`. A missing, empty (`{}`) or invalid schema is refused at start | outputs `output`, `error` |
 | `prompt-template` | `{{variable}}` rendering | `template`, `strictMode` (a `{{variable}}` in the template that the input has no value for; braces inside a value are text and are never rendered) |
 | `text-splitter` | `fixed`, `sentences`, `paragraphs`, `tokens` | `strategy`, `chunkSize` (> 0, in characters), `overlap` (smaller than `chunkSize`); output `chunks` |
 | `embeddings` | Vector embeddings (OpenAI, Ollama) | output `embedding` |
 | `vector-store` | In-memory cosine search; actions `store`, `search`, `delete`, `clear`. A collection belongs to the workspace of the flow: the same name in another workspace is another collection. Held in the process, lost on restart | outputs `stored`, `results`, `deleted`, `cleared` |
-| `conversation-memory` | `save`, `load`, `clear`, `list` conversation history | outputs `saved`, `history`, `cleared`, `listed` |
+| `conversation-memory` | `save`, `load`, `clear`, `list` conversation history, kept in process memory per workspace and flow (a restart clears it) | outputs `saved`, `history`, `cleared`, `listed` |
 | `image-gen` | DALL-E or Stability AI images | `size`, `quality`, `style`; output `image` |
 | `stt` | Speech to text | `language`, `baseUrl` (OpenAI-compatible endpoint for the `openai` provider; default `https://api.openai.com/v1`); output `transcript` |
 | `tts` | Text to speech | `voice`, `language`, `baseUrl` (as for `stt`); output `audio` (base64) |

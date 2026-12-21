@@ -743,7 +743,9 @@ impl FlowRepository for PgStorage {
             r#"SELECT r.workspace_id, r.user_id, r.node_id FROM hook_routes r
                JOIN flow_deployments d ON d.flow_id = r.flow_id AND d.workspace_id = r.workspace_id AND d.revision_id IS NOT NULL
                JOIN flows f ON f.id = r.flow_id AND f.workspace_id = r.workspace_id
-               WHERE r.flow_id = $1 AND r.method = $2 AND r.path = $3"#,
+               WHERE r.flow_id = $1 AND (r.method = $2 OR r.method = 'ANY') AND r.path = $3
+               ORDER BY CASE WHEN r.method = $2 THEN 0 ELSE 1 END
+               LIMIT 1"#,
         )
         .bind(flow_id.to_string())
         .bind(method)

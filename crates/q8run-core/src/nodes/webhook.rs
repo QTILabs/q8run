@@ -316,11 +316,24 @@ impl NodeExecutor for WebhookNode {
         if let Some(eh) = config.get("eventHeader").and_then(|v| v.as_str()) {
             self.event_header = eh.to_string();
         }
-        if let Some(events) = config.get("events").and_then(|v| v.as_array()) {
-            self.events = events
-                .iter()
-                .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                .collect();
+        // The editor stores the event list as comma-separated text; API users
+        // may send an array.
+        match config.get("events") {
+            Some(Value::Array(events)) => {
+                self.events = events
+                    .iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect();
+            }
+            Some(Value::String(text)) => {
+                self.events = text
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect();
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -449,6 +462,38 @@ mod tests {
 
         let results = node.process(msg).await.unwrap();
         assert_eq!(results[0].source_port, "filtered");
+    }
+
+    #[tokio::test]
+    async fn events_typed_in_the_editor_as_text_filter_like_an_array() {
+        let mut node = WebhookNode {
+            name: "test".into(),
+            path: "/github".into(),
+            method: "POST".into(),
+            secret: String::new(),
+            signature_header: String::new(),
+            event_header: "x-github-event".into(),
+            events: vec![],
+        };
+        node.configure(serde_json::json!({"events": " push , pull_request "}))
+            .await
+            .unwrap();
+        let send = |event: &str| {
+            FlowMessage::new(
+                uuid::Uuid::now_v7(),
+                "input",
+                serde_json::json!({"req": {"headers": {"x-github-event": event}, "body": {}}}),
+                uuid::Uuid::now_v7(),
+            )
+        };
+        assert_eq!(
+            node.process(send("push")).await.unwrap()[0].source_port,
+            "payload"
+        );
+        assert_eq!(
+            node.process(send("star")).await.unwrap()[0].source_port,
+            "filtered"
+        );
     }
 
     fn signed_node() -> WebhookNode {

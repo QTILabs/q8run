@@ -42,7 +42,7 @@ serde_json = "1.0"
 toml = "0.9"
 
 # Database
-sqlx = { version = "0.9", features = ["runtime-tokio", "sqlite", "postgres", "mysql", "uuid", "chrono", "json"] }
+sqlx = { version = "0.9", features = ["runtime-tokio", "sqlite", "postgres", "mysql", "uuid", "chrono", "json", "rust_decimal"] }
 
 # WASM runtime
 wasmtime = "48"
@@ -69,6 +69,8 @@ ipnet = "2"
 
 # URL parsing
 url = "2"
+rust_decimal = { version = "1", default-features = false }
+jsonschema = { version = "0.49", default-features = false }
 
 # Crypto
 aes-gcm = "0.10"

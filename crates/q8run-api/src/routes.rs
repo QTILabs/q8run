@@ -852,6 +852,15 @@ async fn start_flow(
     )
     .await?;
 
+    // Flows run as a graph without cycles. A loop (an agent's tool_call wired back
+    // to the agent) used to be saved and started, then fail on every run.
+    if exec_flow.validate_acyclic().is_err() {
+        return Err(ApiError::bad_request(
+            "The flow contains a cycle: connections cannot loop back to an earlier node. \
+             Chain a second node instead, or use the Loop node to repeat over items",
+        ));
+    }
+
     // A node whose configuration its own validate() rejects (batch size 0, an
     // empty query, a bad timeout...) would fail on every run: say so now.
     let problems = state.engine.validate_nodes(&exec_flow).await;
@@ -1051,6 +1060,18 @@ pub(crate) fn collect_hook_routes(stored: &Flow) -> Result<Vec<HookRoute>, ApiEr
     }
 
     Ok(routes)
+}
+
+/// True when the hook's trigger node is set to `responseMode: "immediate"`:
+/// the caller gets 202 Accepted at once instead of the flow's own response.
+fn responds_immediately(snapshot: &Flow, node_id: &str) -> bool {
+    snapshot
+        .metadata
+        .positions
+        .get("canvas_nodes")
+        .and_then(|v| v.as_array())
+        .and_then(|nodes| nodes.iter().find(|n| n["id"].as_str() == Some(node_id)))
+        .is_some_and(|node| node["data"]["config"]["responseMode"].as_str() == Some("immediate"))
 }
 
 /// True when a canvas edge from another node (not a sticky note) ends at `node_id`.
@@ -1640,19 +1661,27 @@ pub(crate) async fn canvas_to_flow(
                 serde_json::Value::String(workspace_id.to_string()),
             );
             core_node = core_node.with_config(config);
-        } else if node_type_str == "vector-store" {
-            // Collections are scoped by the flow's workspace, taken from the
-            // server-side binding; a `__q8_workspace` typed into the config is overwritten.
+        } else if matches!(
+            node_type_str,
+            "vector-store" | "conversation-memory" | "human-handoff"
+        ) {
+            // What these nodes remember is scoped by the flow's workspace and
+            // flow, taken from the server-side binding; `__q8_workspace` or
+            // `__q8_flow` typed into the config is overwritten.
             let mut config = data
                 .get("config")
                 .cloned()
                 .unwrap_or_else(|| serde_json::json!({}));
             let object = config
                 .as_object_mut()
-                .ok_or_else(|| ApiError::bad_request("Vector store config must be an object"))?;
+                .ok_or_else(|| ApiError::bad_request("Node config must be an object"))?;
             object.insert(
                 "__q8_workspace".into(),
                 serde_json::Value::String(workspace_id.to_string()),
+            );
+            object.insert(
+                "__q8_flow".into(),
+                serde_json::Value::String(stored.id.to_string()),
             );
             core_node = core_node.with_config(config);
         } else if node_type_str == "duckle" {
@@ -2944,7 +2973,17 @@ async fn hook_handler(
                 trigger_node_id: hook.node_id.clone(),
             },
         ));
-        await_flow_response(flow_id, trace_id, rx, &state, lease_seconds).await
+        if responds_immediately(&snapshot, &hook.node_id) {
+            // The flow keeps running; nothing waits for it, and what an `http-out`
+            // node would answer has nowhere to go.
+            drop(rx);
+            (
+                StatusCode::ACCEPTED,
+                Json(serde_json::json!({"accepted": true, "traceId": trace_id})),
+            )
+        } else {
+            await_flow_response(flow_id, trace_id, rx, &state, lease_seconds).await
+        }
     }
     .await;
 
@@ -3804,6 +3843,34 @@ header = "Authorization"
         canvas_to_flow(flow, Uuid::now_v7(), &vault, &[])
             .await
             .unwrap_or_else(|error| panic!("{}", error.message))
+    }
+
+    /// What these nodes remember is scoped by the server's binding of the flow,
+    /// never by what a user typed into the node's config.
+    #[tokio::test]
+    async fn remembering_nodes_get_their_scope_from_the_server() {
+        for node_type in ["vector-store", "conversation-memory", "human-handoff"] {
+            let mut stored = Flow::new("scope");
+            stored.metadata.positions.insert(
+                "canvas_nodes".into(),
+                json!([{
+                    "id": "n",
+                    "data": {"type": node_type, "config": {
+                        "__q8_workspace": "00000000-0000-0000-0000-000000000001",
+                        "__q8_flow": "00000000-0000-0000-0000-000000000002"
+                    }}
+                }]),
+            );
+            let stored_id = stored.id;
+            let (flow, _) = compile_canvas(&stored).await;
+            let config = &flow.nodes[0].config;
+            assert_ne!(
+                config["__q8_workspace"], "00000000-0000-0000-0000-000000000001",
+                "{node_type}: typed workspace was kept"
+            );
+            assert!(config["__q8_workspace"].is_string(), "{node_type}");
+            assert_eq!(config["__q8_flow"], stored_id.to_string(), "{node_type}");
+        }
     }
 
     #[tokio::test]

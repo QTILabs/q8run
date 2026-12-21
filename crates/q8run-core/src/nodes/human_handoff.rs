@@ -31,6 +31,10 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{debug, info, warn};
 
+/// Tickets of every flow, shared across runs (see `scoped_store`).
+static STORES: crate::utils::scoped_store::ScopedStores<TicketData> =
+    crate::utils::scoped_store::ScopedStores::new();
+
 /// Ticket data structure for tracking support/escalation tickets.
 #[derive(Debug, Clone)]
 pub struct TicketData {
@@ -194,13 +198,14 @@ impl HumanHandoffNode {
 
         info!(node = %self.name, ticket_id = %ticket_id, "Escalation ticket created");
 
-        // Send webhook notification if configured
-        if let Some(webhook_url) = &self.webhook_url {
-            self.notify_webhook("escalated", &ticket, webhook_url).await;
+        let webhook = self.webhook_result("escalated", &ticket).await;
+        let mut payload = ticket.to_json();
+        if let Some(webhook) = webhook {
+            payload["webhook"] = webhook;
         }
 
         // Output on "escalated" port
-        let out = msg.derive(msg.source_node, "escalated", ticket.to_json());
+        let out = msg.derive(msg.source_node, "escalated", payload);
         Ok(vec![out])
     }
 
@@ -269,13 +274,12 @@ impl HumanHandoffNode {
 
                 info!(node = %self.name, ticket_id = %ticket_id, "Ticket resolved");
 
-                // Send webhook notification if configured
-                if let Some(webhook_url) = &self.webhook_url {
-                    self.notify_webhook("resolved", &ticket_copy, webhook_url)
-                        .await;
+                let webhook = self.webhook_result("resolved", &ticket_copy).await;
+                let mut payload = ticket_copy.to_json();
+                if let Some(webhook) = webhook {
+                    payload["webhook"] = webhook;
                 }
-
-                let out = msg.derive(msg.source_node, "resolved", ticket_copy.to_json());
+                let out = msg.derive(msg.source_node, "resolved", payload);
                 Ok(vec![out])
             }
             None => {
@@ -335,13 +339,12 @@ impl HumanHandoffNode {
 
                 info!(node = %self.name, ticket_id = %ticket_id, agent = %agent, "Ticket assigned");
 
-                // Send webhook notification if configured
-                if let Some(webhook_url) = &self.webhook_url {
-                    self.notify_webhook("assigned", &ticket_copy, webhook_url)
-                        .await;
+                let webhook = self.webhook_result("assigned", &ticket_copy).await;
+                let mut payload = ticket_copy.to_json();
+                if let Some(webhook) = webhook {
+                    payload["webhook"] = webhook;
                 }
-
-                let out = msg.derive(msg.source_node, "assigned", ticket_copy.to_json());
+                let out = msg.derive(msg.source_node, "assigned", payload);
                 Ok(vec![out])
             }
             None => {
@@ -357,7 +360,23 @@ impl HumanHandoffNode {
     }
 
     /// Sends a webhook notification to an external system.
-    async fn notify_webhook(&self, event: &str, ticket: &TicketData, webhook_url: &str) {
+    /// Notifies the configured webhook, if any, and returns what happened for the
+    /// output payload: the ticket exists either way, but a lost notification
+    /// must not look like a delivered one.
+    async fn webhook_result(&self, event: &str, ticket: &TicketData) -> Option<Value> {
+        let url = self.webhook_url.as_deref()?;
+        Some(match self.notify_webhook(event, ticket, url).await {
+            Ok(()) => json!({"delivered": true}),
+            Err(error) => json!({"delivered": false, "error": error}),
+        })
+    }
+
+    async fn notify_webhook(
+        &self,
+        event: &str,
+        ticket: &TicketData,
+        webhook_url: &str,
+    ) -> Result<(), String> {
         let payload = json!({
             "event": event,
             "ticket": ticket.to_json(),
@@ -368,7 +387,7 @@ impl HumanHandoffNode {
             Ok(request) => request,
             Err(e) => {
                 warn!(node = %self.name, event = event, error = %e, "Webhook notification refused");
-                return;
+                return Err(e.to_string());
             }
         };
         match request
@@ -380,12 +399,15 @@ impl HumanHandoffNode {
             Ok(resp) => {
                 if resp.status().is_success() {
                     debug!(node = %self.name, event = event, "Webhook notification sent successfully");
+                    Ok(())
                 } else {
                     warn!(node = %self.name, event = event, status = %resp.status(), "Webhook returned non-success status");
+                    Err(format!("webhook answered {}", resp.status()))
                 }
             }
             Err(e) => {
                 warn!(node = %self.name, event = event, error = %e, "Failed to send webhook notification");
+                Err(e.to_string())
             }
         }
     }
@@ -427,6 +449,9 @@ impl NodeExecutor for HumanHandoffNode {
         }
         if let Some(timeout) = config.get("timeoutMs").and_then(|v| v.as_u64()) {
             self.timeout_ms = timeout;
+        }
+        if let Some(scope) = crate::utils::scoped_store::scope_from_config(&config) {
+            self.queue = STORES.get(scope);
         }
         Ok(())
     }

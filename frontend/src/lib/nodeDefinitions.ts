@@ -120,8 +120,19 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     icon: "Webhook",
     description: "Listen for webhook events",
     inputs: [],
-    outputs: [{ id: "payload", name: "Payload", type: "object" }],
-    defaultConfig: { path: "/hook", method: "POST" },
+    outputs: [
+      { id: "payload", name: "Payload", type: "object" },
+      { id: "filtered", name: "Filtered", type: "object" },
+      { id: "rejected", name: "Rejected", type: "object" },
+    ],
+    defaultConfig: {
+      path: "/hook",
+      method: "POST",
+      secret: "",
+      signatureHeader: "X-Hub-Signature-256",
+      eventHeader: "",
+      events: "",
+    },
   },
   {
     type: "cron-trigger",
@@ -497,7 +508,7 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     defaultConfig: {
       dbType: "postgres",
       host: "localhost",
-      port: 5432,
+      port: 0,
       database: "",
       user: "",
       password: "",

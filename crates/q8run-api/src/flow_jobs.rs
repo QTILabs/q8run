@@ -27,6 +27,9 @@ const LEASE_REFRESH: Duration = Duration::from_secs(5);
 const RECOVERY_INTERVAL: Duration = Duration::from_secs(15);
 const JOB_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const SCHEDULER_INTERVAL: Duration = Duration::from_secs(1);
+/// The scheduler looks for due schedules once per `SCHEDULER_INTERVAL`, so a
+/// shorter timer could not fire at the pace it asks for.
+const MIN_TIMER_MILLIS: u64 = 1_000;
 const MAX_FLYTE_POLL_SECONDS: u32 = 300;
 /// Starts queue, external-wait and scheduler workers after nodes are registered.
 pub fn spawn_workers(state: Arc<AppState>) -> [JoinHandle<()>; 3] {
@@ -85,6 +88,58 @@ pub(crate) fn schedules_from_snapshot(
         .collect()
 }
 
+/// The editor and the docs write cron the unix way (`0 9 * * 1-5` is weekdays,
+/// 0 or 7 is Sunday), while the `cron` crate counts Sunday as 1 through Saturday
+/// as 7. Numeric day-of-week values (the fifth field) are moved to that scale;
+/// names (`MON-FRI`), `*`, `?` and `L` pass through unchanged.
+fn unix_day_of_week(expression: &str) -> String {
+    let mut fields: Vec<String> = expression.split_whitespace().map(str::to_string).collect();
+    if let Some(field) = fields.get_mut(4) {
+        *field = field
+            .split(',')
+            .map(shift_dow_part)
+            .collect::<Vec<_>>()
+            .join(",");
+    }
+    fields.join(" ")
+}
+
+fn shift_dow_part(part: &str) -> String {
+    let (range, step) = match part.split_once('/') {
+        Some((range, step)) => (range, Some(step)),
+        None => (part, None),
+    };
+    let day = |text: &str| text.parse::<u32>().ok().filter(|n| *n <= 7);
+    let with_step = |range: String| match step {
+        Some(step) => format!("{range}/{step}"),
+        None => range,
+    };
+    match range.split_once('-') {
+        Some((from, to)) => match (day(from), day(to)) {
+            (Some(from), Some(to)) if to == 7 && from > 0 && from < 7 => {
+                // 5-7 is Friday to Sunday: Sunday sits at the start of the crate's week.
+                format!("{}-7,1", from + 1)
+            }
+            (Some(from), Some(to)) => {
+                let (from, to) = (
+                    if from == 7 { 1 } else { from + 1 },
+                    if to == 7 { 1 } else { to + 1 },
+                );
+                with_step(format!("{from}-{to}"))
+            }
+            _ => part.to_string(),
+        },
+        None => match day(range) {
+            Some(n) => with_step(if n == 7 {
+                "1".to_string()
+            } else {
+                (n + 1).to_string()
+            }),
+            None => part.to_string(),
+        },
+    }
+}
+
 fn next_schedule_time(
     trigger_type: &str,
     config: &serde_json::Value,
@@ -112,10 +167,11 @@ fn next_schedule_time(
             };
             let millis = interval
                 .checked_mul(multiplier)
-                .filter(|millis| *millis >= 100)
+                .filter(|millis| *millis >= MIN_TIMER_MILLIS)
                 .and_then(|millis| i64::try_from(millis).ok())
                 .ok_or_else(|| {
-                    "Timer interval must be at least 100ms and fit in a signed duration".to_string()
+                    "Timer interval must be at least 1 second and fit in a signed duration"
+                        .to_string()
                 })?;
             after
                 .checked_add_signed(ChronoDuration::milliseconds(millis))
@@ -130,7 +186,7 @@ fn next_schedule_time(
             };
             let field_count = expression.split_whitespace().count();
             let normalized = match field_count {
-                5 | 6 => format!("0 {expression}"),
+                5 | 6 => format!("0 {}", unix_day_of_week(expression)),
                 _ => return Err("Cron expression must have five fields and optional year".into()),
             };
             let timezone = match config.get("timezone") {
@@ -882,6 +938,17 @@ async fn scheduler_loop(state: Arc<AppState>) {
     }
 }
 
+fn timer_interval_ms(config: &serde_json::Value) -> Option<u64> {
+    let interval = config.get("interval").map_or(Some(5_000), |v| v.as_u64())?;
+    let unit = match config.get("unit").and_then(serde_json::Value::as_str) {
+        None | Some("ms") => 1,
+        Some("s") => 1_000,
+        Some("m") => 60_000,
+        _ => return None,
+    };
+    interval.checked_mul(unit)
+}
+
 fn schedule_payload(schedule: &FlowSchedule, fire_at: DateTime<Utc>) -> serde_json::Value {
     match schedule.trigger_type.as_str() {
         "cron-trigger" => serde_json::json!({
@@ -891,17 +958,93 @@ fn schedule_payload(schedule: &FlowSchedule, fire_at: DateTime<Utc>) -> serde_js
             "timestamp": fire_at.to_rfc3339(),
             "payload": schedule.config.get("payload").cloned().unwrap_or_else(|| serde_json::json!({})),
         }),
-        _ => serde_json::json!({
-            "trigger": "timer",
-            "timestamp": fire_at.to_rfc3339(),
-            "tick": 1,
-        }),
+        _ => {
+            // `tick` counts intervals since the Unix epoch: it grows by one per
+            // run and survives restarts (a per-process counter would not).
+            let interval_ms = timer_interval_ms(&schedule.config);
+            let tick = interval_ms
+                .filter(|ms| *ms > 0)
+                .map(|ms| fire_at.timestamp_millis().max(0) as u64 / ms);
+            serde_json::json!({
+                "trigger": "timer",
+                "timestamp": fire_at.to_rfc3339(),
+                "tick": tick,
+                "interval_ms": interval_ms,
+            })
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cron_weekdays_follow_the_unix_numbers_the_editor_documents() {
+        use chrono::{Datelike, Weekday};
+        // "0 9 * * 1-5" must fire Monday to Friday, never on a weekend.
+        let weekdays = serde_json::json!({"cron": "0 9 * * 1-5", "timezone": "UTC"});
+        let mut at = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..14 {
+            at = next_schedule_time("cron-trigger", &weekdays, at).unwrap();
+            seen.insert(at.weekday().number_from_monday());
+        }
+        assert_eq!(seen.into_iter().collect::<Vec<_>>(), [1, 2, 3, 4, 5]);
+
+        let next = |cron: &str| {
+            let config = serde_json::json!({"cron": cron, "timezone": "UTC"});
+            // 2026-01-07 is a Wednesday.
+            next_schedule_time(
+                "cron-trigger",
+                &config,
+                Utc.with_ymd_and_hms(2026, 1, 7, 12, 0, 0).unwrap(),
+            )
+            .unwrap()
+            .weekday()
+        };
+        assert_eq!(next("0 9 * * 0"), Weekday::Sun);
+        assert_eq!(next("0 9 * * 7"), Weekday::Sun);
+        assert_eq!(next("0 9 * * 6"), Weekday::Sat);
+        assert_eq!(next("0 9 * * MON"), Weekday::Mon);
+        assert_eq!(next("0 9 * * 5-7"), Weekday::Fri);
+        assert_eq!(
+            next("0 9 * * 0,3"),
+            Weekday::Sun,
+            "Wednesday 12:00 is past 09:00, so Sunday is next"
+        );
+    }
+
+    #[test]
+    fn timer_intervals_below_the_scheduler_pace_are_refused() {
+        let at = Utc::now();
+        let fast = serde_json::json!({"interval": 500, "unit": "ms"});
+        assert!(next_schedule_time("timer", &fast, at).is_err());
+        let ok = serde_json::json!({"interval": 1, "unit": "s"});
+        assert!(next_schedule_time("timer", &ok, at).is_ok());
+    }
+
+    #[test]
+    fn timer_tick_counts_intervals_and_reports_interval_ms() {
+        let schedule = |config: serde_json::Value| FlowSchedule {
+            workspace_id: Uuid::nil(),
+            flow_id: Uuid::nil(),
+            trigger_node_id: "t".into(),
+            trigger_type: "timer".into(),
+            snapshot: q8run_core::flow::Flow::new("t"),
+            config,
+            next_fire_at: Utc::now(),
+        };
+        let s = schedule(serde_json::json!({"interval": 10, "unit": "s"}));
+        let t0 = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+        let first = schedule_payload(&s, t0);
+        let second = schedule_payload(&s, t0 + ChronoDuration::seconds(10));
+        assert_eq!(
+            second["tick"].as_u64().unwrap(),
+            first["tick"].as_u64().unwrap() + 1
+        );
+        assert_eq!(first["interval_ms"], 10_000);
+    }
 
     #[test]
     fn cron_validation_rejects_bad_timezones_and_expressions() {
