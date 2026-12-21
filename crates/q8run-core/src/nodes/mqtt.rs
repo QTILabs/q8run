@@ -17,7 +17,7 @@ use crate::node_factory;
 use crate::utils::node_helpers::{
     error_output, error_output_with_context, require_non_empty, require_one_of,
 };
-use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
+use rumqttc::{AsyncClient, Event, MqttOptions, Outgoing, Packet, QoS};
 use std::time::Duration;
 use tracing::{info, warn};
 
@@ -103,6 +103,10 @@ impl MqttNode {
             "MQTT publish request"
         );
 
+        if self.topic.is_empty() {
+            return Ok(error_output(&msg, "MQTT topic cannot be empty"));
+        }
+
         // Extract payload as string
         let payload = extract_payload(&msg.payload);
 
@@ -123,32 +127,62 @@ impl MqttNode {
         }
 
         if self.use_tls {
+            install_crypto_provider();
             opts.set_transport(rumqttc::Transport::tls_with_default_config());
         }
 
         // Create async client
         let (client, mut eventloop) = AsyncClient::new(opts, 10);
 
-        // Spawn eventloop polling in background
-        let handle = tokio::spawn(async move { while eventloop.poll().await.is_ok() {} });
-
-        // Publish message
         let qos = match self.qos {
             0 => QoS::AtMostOnce,
             1 => QoS::AtLeastOnce,
             _ => QoS::ExactlyOnce,
         };
 
-        let result = client
+        // `publish` only queues the packet: nothing is sent until the event loop
+        // runs, and the node may only report success once the broker has taken it.
+        if let Err(e) = client
             .publish(&self.topic, qos, false, payload.as_bytes())
+            .await
+        {
+            warn!(node = %self.name, error = %e, "MQTT publish failed");
+            return Ok(error_output_with_context(
+                &msg,
+                &format!("MQTT publish failed: {}", e),
+                serde_json::json!({"topic": self.topic}),
+            ));
+        }
+
+        let timeout = Duration::from_millis(self.timeout_ms.max(1));
+        let delivered = tokio::time::timeout(timeout, async {
+            loop {
+                match eventloop.poll().await {
+                    // QoS 0 has no acknowledgement: the packet is written.
+                    Ok(Event::Outgoing(Outgoing::Publish(_))) if self.qos == 0 => return Ok(()),
+                    Ok(Event::Incoming(Packet::PubAck(_))) if self.qos == 1 => return Ok(()),
+                    Ok(Event::Incoming(Packet::PubComp(_))) if self.qos >= 2 => return Ok(()),
+                    Ok(_) => continue,
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+        })
+        .await;
+
+        // Say goodbye and let the packet go out before the connection is dropped.
+        if delivered.as_ref().is_ok_and(|r| r.is_ok()) && client.disconnect().await.is_ok() {
+            let _ = tokio::time::timeout(Duration::from_millis(500), async {
+                while let Ok(event) = eventloop.poll().await {
+                    if matches!(event, Event::Outgoing(Outgoing::Disconnect)) {
+                        break;
+                    }
+                }
+            })
             .await;
+        }
 
-        // Cleanup
-        let _ = client.disconnect().await;
-        handle.abort();
-
-        match result {
-            Ok(_) => {
+        match delivered {
+            Ok(Ok(())) => {
                 info!(
                     node = %self.name,
                     topic = %self.topic,
@@ -162,7 +196,7 @@ impl MqttNode {
                 });
                 Ok(vec![msg.derive(msg.source_node, "published", resp_payload)])
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 warn!(node = %self.name, error = %e, "MQTT publish failed");
                 Ok(error_output_with_context(
                     &msg,
@@ -170,6 +204,11 @@ impl MqttNode {
                     serde_json::json!({"topic": self.topic}),
                 ))
             }
+            Err(_) => Ok(error_output_with_context(
+                &msg,
+                &format!("MQTT publish not acknowledged within {}ms", self.timeout_ms),
+                serde_json::json!({"topic": self.topic}),
+            )),
         }
     }
 
@@ -210,6 +249,7 @@ impl MqttNode {
         }
 
         if self.use_tls {
+            install_crypto_provider();
             opts.set_transport(rumqttc::Transport::tls_with_default_config());
         }
 
@@ -243,7 +283,7 @@ impl MqttNode {
             tokio::time::timeout(timeout, self.poll_for_message(&mut eventloop)).await;
 
         match wait_result {
-            Ok(Ok(Some((publish_payload, retain)))) => {
+            Ok(Ok(Some((received_topic, publish_payload, retain)))) => {
                 info!(
                     node = %self.name,
                     topic = %self.topic,
@@ -252,7 +292,8 @@ impl MqttNode {
                 );
                 let payload_str = String::from_utf8_lossy(&publish_payload).to_string();
                 let resp_payload = serde_json::json!({
-                    "topic": self.topic,
+                    "topic": received_topic,
+                    "subscription": self.topic,
                     "payload": payload_str,
                     "qos": self.qos,
                     "retain": retain,
@@ -294,11 +335,11 @@ impl MqttNode {
     async fn poll_for_message(
         &self,
         eventloop: &mut rumqttc::EventLoop,
-    ) -> Result<Option<(Vec<u8>, bool)>, String> {
+    ) -> Result<Option<(String, Vec<u8>, bool)>, String> {
         loop {
             match eventloop.poll().await {
                 Ok(Event::Incoming(Packet::Publish(p))) => {
-                    return Ok(Some((p.payload.to_vec(), p.retain)));
+                    return Ok(Some((p.topic.clone(), p.payload.to_vec(), p.retain)));
                 }
                 Ok(Event::Incoming(_)) => {
                     // Skip other packet types, keep polling
@@ -314,6 +355,14 @@ impl MqttNode {
             }
         }
     }
+}
+
+/// rustls needs a process-wide crypto provider, and the build links two of them
+/// (ring and aws-lc), so it cannot pick one itself and `tls_with_default_config`
+/// panics. Install ring once; if something else already did, keep that.
+#[allow(deprecated)] // only the missing post-quantum key exchange; fine for a broker connection
+fn install_crypto_provider() {
+    let _ = rumqttc::tokio_rustls::rustls::crypto::ring::default_provider().install_default();
 }
 
 /// Extract payload from message (similar to extract_prompt in LLM node)

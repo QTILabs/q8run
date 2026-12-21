@@ -77,6 +77,11 @@ impl NodeExecutor for EmbeddingsNode {
     }
 
     async fn validate(&self) -> Q8Result<()> {
+        crate::utils::node_helpers::require_one_of(
+            &self.provider,
+            &["openai", "ollama"],
+            "Unsupported embeddings provider",
+        )?;
         if self.provider != "ollama" && self.api_key.is_empty() {
             return Err(crate::error::Q8Error::Internal(
                 "Embeddings node requires an API key (except for Ollama)".to_string(),

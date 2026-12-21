@@ -93,7 +93,7 @@ impl FlowExecutionCheckpoint {
         let outgoing = flow.outgoing_edges(node_id);
         for message in outputs {
             for edge in &outgoing {
-                if message.source_port == edge.from_port || outgoing.len() == 1 {
+                if message.source_port == edge.from_port {
                     self.pending_messages.push(PendingFlowMessage {
                         target_node_id: edge.to_node,
                         message: message.clone(),
@@ -438,10 +438,40 @@ fn truncate_redacted(value: &serde_json::Value) -> serde_json::Value {
     }
 }
 
+/// Runs `process`. When the node has an edge from its `error` port, a failure
+/// becomes a message on that port (`{"error": "..."}`) instead of an `Err` that
+/// fails the flow; without that edge the failure still fails the flow, so an
+/// unhandled error is never silent.
+async fn process_or_error_port(
+    executor: &dyn NodeExecutor,
+    msg: FlowMessage,
+    node_id: Uuid,
+    has_error_edge: bool,
+) -> Q8Result<Vec<FlowMessage>> {
+    if !has_error_edge {
+        return executor.process(msg).await;
+    }
+    let input = msg.clone();
+    match executor.process(msg).await {
+        Err(error) => {
+            let text = error.to_string();
+            let text = text.strip_prefix("Internal error: ").unwrap_or(&text);
+            warn!(node_id = %node_id, error = %text, "Node failed; routing to its error port");
+            Ok(vec![input.derive(
+                node_id,
+                "error",
+                serde_json::json!({ "error": text }),
+            )])
+        }
+        ok => ok,
+    }
+}
+
 /// Routes a node's output messages to its downstream channels, emitting a
-/// `MessageSent` event per delivery. A message goes to a target when its
-/// `source_port` matches the edge's port, or when the node has a single
-/// outgoing channel (the common pass-through case).
+/// `MessageSent` event per delivery. A message goes to a target only when its
+/// `source_port` is the edge's port: a node with a single outgoing edge does
+/// not get every port sent to it (an if-else with only `true` wired must not
+/// receive the `false` branch).
 async fn dispatch_outputs(
     messages: &[FlowMessage],
     out_channels: &[(String, Uuid, mpsc::Sender<FlowMessage>)],
@@ -451,7 +481,7 @@ async fn dispatch_outputs(
 ) {
     for msg in messages {
         for (port, to_node, tx) in out_channels {
-            if msg.source_port == *port || out_channels.len() == 1 {
+            if msg.source_port == *port {
                 let _ = event_tx.send(EngineEvent::MessageSent {
                     flow_id,
                     from_node: node_id,
@@ -508,6 +538,35 @@ impl FlowEngine {
         let mut types: Vec<String> = self.node_registry.read().await.keys().cloned().collect();
         types.sort();
         types
+    }
+
+    /// Builds every enabled node of `flow` from its configuration and runs
+    /// its `validate()`, without executing anything. Returns one
+    /// `(node id, node type, message)` per node that is misconfigured, so a
+    /// caller can refuse to deploy or start the flow instead of failing on
+    /// the first run.
+    pub async fn validate_nodes(&self, flow: &Flow) -> Vec<(Uuid, String, String)> {
+        let registry = self.node_registry.read().await;
+        let mut problems = Vec::new();
+        for node in flow.nodes.iter().filter(|n| n.enabled) {
+            let node_type = node.node_type.0.as_str();
+            let Some(factory) = registry.get(node_type) else {
+                problems.push((
+                    node.id,
+                    node_type.to_string(),
+                    format!("No executor registered for type '{node_type}'"),
+                ));
+                continue;
+            };
+            let checked = match factory.create(node.config.clone()).await {
+                Ok(executor) => executor.validate().await,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = checked {
+                problems.push((node.id, node_type.to_string(), error.to_string()));
+            }
+        }
+        problems
     }
 
     /// Subscribes to engine events.
@@ -874,6 +933,10 @@ impl FlowEngine {
                     })
                     .collect();
 
+                // With an edge from its `error` port, a node's processing failure
+                // (bad input, a missing field) goes down that edge instead of
+                // failing the whole flow.
+                let has_error_edge = out_channels.iter().any(|(port, ..)| port == "error");
                 let registry = self.node_registry.clone();
                 let trigger_clone = trigger_msg.cloned();
 
@@ -913,6 +976,7 @@ impl FlowEngine {
                             ))
                         })?;
                         let mut executor = factory.create(node_config).await?;
+                        executor.validate().await?;
                         executor.set_event_emitter(event_tx.clone());
 
                         let mut next = Some(first_msg);
@@ -920,7 +984,10 @@ impl FlowEngine {
                             let result = if supports_suspension {
                                 executor.process_with_control(msg).await?
                             } else {
-                                NodeProcessResult::Continue(executor.process(msg).await?)
+                                NodeProcessResult::Continue(
+                                    process_or_error_port(&*executor, msg, node_id, has_error_edge)
+                                        .await?,
+                                )
                             };
                             match result {
                                 NodeProcessResult::Continue(outputs) => {
@@ -959,6 +1026,7 @@ impl FlowEngine {
                             ))
                         })?;
                         let mut executor = factory.create(node_config).await?;
+                        executor.validate().await?;
                         executor.set_event_emitter(event_tx.clone());
 
                         let root_msg = if let Some(ref tmsg) = trigger_clone {
@@ -976,7 +1044,10 @@ impl FlowEngine {
                         let result = if supports_suspension {
                             executor.process_with_control(root_msg).await?
                         } else {
-                            NodeProcessResult::Continue(executor.process(root_msg).await?)
+                            NodeProcessResult::Continue(
+                                process_or_error_port(&*executor, root_msg, node_id, has_error_edge)
+                                    .await?,
+                            )
                         };
                         match result {
                             NodeProcessResult::Continue(outputs) => {
@@ -1320,6 +1391,64 @@ mod tests {
         assert!(
             saw_flow_error_after,
             "the node error comes before FlowError"
+        );
+    }
+
+    /// A message goes out on the port the node chose. With a single outgoing
+    /// edge, the other ports must not be sent down it (an if-else with only
+    /// `true` wired used to feed the `false` branch into it).
+    #[tokio::test]
+    async fn a_single_edge_receives_only_its_own_port() {
+        let engine = FlowEngine::new();
+        engine
+            .register_node_type(Arc::new(crate::nodes::if_else::IfElseNodeFactory))
+            .await;
+        engine
+            .register_node_type(Arc::new(crate::nodes::debug::DebugNodeFactory))
+            .await;
+
+        let mut flow = Flow::new("If only true");
+        let cond = Node::new("If", "if-else")
+            .with_input("input", PortType::Any)
+            .with_output("true", PortType::Any)
+            .with_output("false", PortType::Any)
+            .with_config(serde_json::json!({"field": "n", "operator": "==", "value": 1}));
+        let on_true = Node::new("On true", "debug").with_input("input", PortType::Any);
+        let (cond_id, true_id) = (cond.id, on_true.id);
+        flow.add_node(cond);
+        flow.add_node(on_true);
+        flow.connect(cond_id, "true", true_id, "input").unwrap();
+
+        let run = |n: i64| {
+            let flow = flow.clone();
+            let engine = &engine;
+            async move {
+                let mut events = engine.subscribe_events();
+                let msg = FlowMessage::new(
+                    cond_id,
+                    "trigger",
+                    serde_json::json!({"n": n}),
+                    Uuid::now_v7(),
+                );
+                let outcome = engine
+                    .execute_with_trigger_and_wait(flow, msg)
+                    .await
+                    .unwrap();
+                assert_eq!(outcome, ExecutionOutcome::Completed);
+                let mut reached = false;
+                while let Ok(event) = events.try_recv() {
+                    if matches!(event, EngineEvent::NodeStarted { node_id, .. } if node_id == true_id)
+                    {
+                        reached = true;
+                    }
+                }
+                reached
+            }
+        };
+        assert!(run(1).await, "the true branch reaches its node");
+        assert!(
+            !run(2).await,
+            "the false branch must not reach the true node"
         );
     }
 

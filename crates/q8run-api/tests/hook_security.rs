@@ -569,6 +569,12 @@ async fn hook_and_flow_ownership_security() {
     // ── A node that fails answers the caller at once with a generic error.
     failing_flow_answers_the_caller_without_waiting_for_the_timeout(&app, &alice).await;
 
+    // ── Routing is by port: a flow saved by an older editor wires HTTP In from `response`.
+    legacy_http_in_response_handle_still_routes(&app, &alice).await;
+
+    // ── A node its own validate() rejects stops the flow from starting.
+    invalid_node_configuration_is_refused_at_start(&app, &alice).await;
+
     // ── A vault reference to a key the workspace does not have is an error, not a literal credential.
     missing_vault_reference_is_refused_at_deploy(&app, &alice).await;
 }
@@ -634,7 +640,11 @@ async fn webhook_entry_node_verifies_signatures_of_the_received_bytes(app: &Rout
                 "config": {"method": "POST", "path": "/pay", "secret": "whsec_test"}}}),
             http_out("out", 201),
         ],
-        vec![json!({"source": "w", "target": "out", "sourceHandle": "payload"})],
+        vec![
+            json!({"source": "w", "target": "out", "sourceHandle": "payload"}),
+            // Routing is by port: a rejection reaches the caller only if it is wired.
+            json!({"source": "w", "target": "out", "sourceHandle": "rejected"}),
+        ],
     )
     .await;
     let (status, body) = deploy(app, alice, &flow).await;
@@ -710,6 +720,7 @@ async fn webhook_entry_node_verifies_signatures_of_the_received_bytes(app: &Rout
         vec![
             json!({"source": "h", "target": "w", "sourceHandle": "output"}),
             json!({"source": "w", "target": "out", "sourceHandle": "payload"}),
+            json!({"source": "w", "target": "out", "sourceHandle": "rejected"}),
         ],
     )
     .await;
@@ -792,4 +803,46 @@ async fn missing_vault_reference_is_refused_at_deploy(app: &Router, alice: &str)
     let (status, body) = deploy(app, alice, &flow).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.to_string().contains("no-such-key"), "{body}");
+}
+
+/// Older editors named HTTP In's only output `response`; the node emits `output`.
+async fn legacy_http_in_response_handle_still_routes(app: &Router, alice: &str) {
+    let flow = create_flow(
+        app,
+        alice,
+        vec![
+            json!({"id": "h", "data": {"type": "http-in", "label": "h",
+                "config": {"method": "POST", "path": "/legacy"},
+                "outputs": [{"id": "response", "name": "Response", "type": "object"}]}}),
+            http_out("out", 201),
+        ],
+        vec![json!({"source": "h", "target": "out", "sourceHandle": "response"})],
+    )
+    .await;
+    let (status, body) = deploy(app, alice, &flow).await;
+    assert_eq!(status, StatusCode::OK, "deploy: {body}");
+    let (status, body) = hook_signed(app, &flow, "/legacy", "{}", None, &[]).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
+async fn invalid_node_configuration_is_refused_at_start(app: &Router, alice: &str) {
+    let flow = create_flow(
+        app,
+        alice,
+        vec![
+            json!({"id": "h", "data": {"type": "http-in", "label": "h",
+                "config": {"method": "POST", "path": "/batch"}}}),
+            json!({"id": "b", "data": {"type": "batch", "label": "My batch",
+                "config": {"size": 0}}}),
+        ],
+        vec![json!({"source": "h", "target": "b", "sourceHandle": "output"})],
+    )
+    .await;
+    let (status, body) = deploy(app, alice, &flow).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let error = body.to_string();
+    assert!(
+        error.contains("My batch") && error.contains("Batch size"),
+        "{error}"
+    );
 }

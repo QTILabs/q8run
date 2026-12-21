@@ -208,6 +208,11 @@ impl NodeExecutor for HttpRequestNode {
 
     async fn validate(&self) -> Q8Result<()> {
         require_non_empty(&self.url, "HTTP Request node requires a URL")?;
+        crate::utils::node_helpers::require_one_of(
+            &self.method,
+            &["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"],
+            "Invalid HTTP method",
+        )?;
         Ok(())
     }
 

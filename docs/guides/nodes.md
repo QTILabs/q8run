@@ -12,6 +12,9 @@ For the current state of each integration, see [status](../status.md). None of t
 ## Conventions
 
 - Every node has an `error` output port unless stated otherwise. Expect a payload with an `error` message.
+- Messages are routed by output port: an edge receives only what its own port emits (an if-else with only `true` wired never gets the `false` branch). A message on a port with no edge is dropped.
+- When a node's processing fails (bad input, a missing field) and the node has an edge from its `error` port, the failure goes down that edge as `{error}`. Without that edge the failure fails the flow, so it is never silent.
+- A node's configuration is validated when the flow is started or deployed: `POST /flows/{id}/start` answers 400 `Invalid node configuration: <node> (<type>): <message>` for, for example, batch `size` 0, an empty database `query`, an unknown LLM `provider` or an MQTT node without a topic. Saving still accepts half-configured flows.
 - Config keys are camelCase JSON as stored in the flow.
 - Outbound HTTP from nodes goes through the egress policy: `Q8_EGRESS_POLICY` (`strict` by default), `Q8_EGRESS_ALLOW` and `Q8_EGRESS_MAX_RESPONSE_BYTES` (10 MiB default). Private or in-cluster targets must be listed in `Q8_EGRESS_ALLOW`; see [configuration](configuration.md).
 - Templates such as `{req.body.name}` resolve against the incoming message payload by dot path.
@@ -23,7 +26,7 @@ Credentials are never typed into a flow. A config value of the form `vault:<key>
 - The reference is resolved server-side in the flow's own workspace when the flow is compiled to run. Saved flows and job snapshots keep only the `vault:` string.
 - Keys starting with `__integrations/` are reserved and rejected.
 - Developers and above can edit the vault ([authentication and workspaces](authentication-and-workspaces.md)).
-- Generic fields resolve a missing key by leaving the `vault:<key>` string unchanged. The `mcp`, `openapi`, `duckle`, `flyte2`, `resonate` and `script` nodes validate their credentials at save/import time and reject raw tokens: the credential field must be `vault:<key>` with a non-reserved key.
+- A `vault:<key>` reference to a key the workspace does not have makes start/deploy answer 400 (it is never sent to a provider as if it were the credential); text with spaces after `vault:` is left as it is. The `mcp`, `openapi`, `duckle`, `flyte2`, `resonate` and `script` nodes validate their credentials at save/import time and reject raw tokens: the credential field must be `vault:<key>` with a non-reserved key.
 - Duckle `params` values may also be `vault:<key>`; an unresolved one stops the node before any request is sent ([ADR 0018](../decisions/0018-duckle-mcp-and-vault-params.md)).
 
 ## Deactivate and sticky notes
@@ -56,7 +59,7 @@ Cron and timer starts persist schedules; stopping the flow retires them. Schedul
 | `switch` | First matching rule wins (`eq`, `neq`, `gt`, `lt`, `gte`, `lte`, `regex`, `contains`, `empty`, `notempty`) | `property`, `rules[] {type, value, port}` | `out1`, `out2`, …, `default` |
 | `filter` | Pass or reject on one condition | `property`, `condition`, `value` | `pass`, `reject` |
 | `loop` | Emit one message per array element | array field | one message per item (`item`, `index`, `total`) |
-| `batch` | Split an array into chunks | `size`, `field` | one message per chunk |
+| `batch` | Split an array into chunks | `size` (> 0), `field` | one message per chunk; an empty array gives one empty chunk |
 | `aggregator` | `count`, `sum`, `avg`, `min`, `max`, `group_by` over an array | `operation`, `field`, `groupBy` | result |
 | `delay` | Pause a message | `delayMs`, or `delay` with `unit` (`ms`, `s`, `m`) as the editor writes it; `delayMs` wins when both are set | passes through |
 | `function` | Template, static value or pass-through | `template`, `outputValue` | transformed payload |
@@ -73,7 +76,7 @@ Cron and timer starts persist schedules; stopping the flow retires them. Schedul
 |---|---|---|
 | `http-request` | Outbound HTTP call; `response` for any status, `error` for network/timeout/parse failures | `url` (`{path}` values after the host are percent-encoded as one path segment or query value; a placeholder in the scheme or host part is inserted as is), `method`, `headers`, `bodyPath`, `timeout` |
 | `database` | SQL against PostgreSQL, MySQL, SQLite or SQL Server | `dbType`, `host`, `port`, `database`, `user`, `password`, `query`, `params`, or `connectionString` |
-| `mqtt` | `subscribe` (waits for one message) or `publish` | `action`, `broker`, `topic`, `clientId`, `username`, `password`, `useTls`, `keepAlive`, `timeout` |
+| `mqtt` | `subscribe` (waits for one message) or `publish` | `action`, `broker`, `topic`, `clientId`, `username`, `password`, `useTls`, `keepAlive`, `timeout`. `publish` answers `published` only after the broker took the packet (written for QoS 0, PUBACK for 1, PUBCOMP for 2), otherwise `error`; `subscribe` returns the topic the message arrived on (`subscription` is the filter) |
 | `twilio` | SMS, call, number lookup | `action` (`sms`, `call`, `lookup`), `accountSid`, `authToken`, `fromNumber`, `baseUrl` (optional; replaces both `api.twilio.com` and `lookups.twilio.com`, and may be `http://` for a mock or internal host the egress policy allows) |
 | `whatsapp` | WhatsApp Business Cloud API messages | `action` (`send_text`, `send_template`, `send_media`), `phoneNumberId`, `accessToken`, `apiVersion` |
 | `crm` | HubSpot or Salesforce contacts and deals | `provider`, `apiKey`, `baseUrl` (the Salesforce instance; for HubSpot an optional replacement of `https://api.hubapi.com`), `action`, `timeoutMs` |
@@ -95,7 +98,7 @@ All use `provider` (`openai`, `anthropic`, `ollama` where listed in the node sou
 | `summarizer` | `simple` or `map-reduce` summary | `strategy`, `maxLength`, `language` |
 | `structured-output` | Force JSON matching a `schema`, with retries | outputs `output`, `error` |
 | `prompt-template` | `{{variable}}` rendering | `template`, `strictMode` (a `{{variable}}` in the template that the input has no value for; braces inside a value are text and are never rendered) |
-| `text-splitter` | `fixed`, `sentences`, `paragraphs`, `tokens` | `strategy`, `chunkSize`, `overlap`; output `chunks` |
+| `text-splitter` | `fixed`, `sentences`, `paragraphs`, `tokens` | `strategy`, `chunkSize` (> 0, in characters), `overlap` (smaller than `chunkSize`); output `chunks` |
 | `embeddings` | Vector embeddings (OpenAI, Ollama) | output `embedding` |
 | `vector-store` | In-memory cosine search; actions `store`, `search`, `delete`, `clear`. A collection belongs to the workspace of the flow: the same name in another workspace is another collection. Held in the process, lost on restart | outputs `stored`, `results`, `deleted`, `cleared` |
 | `conversation-memory` | `save`, `load`, `clear`, `list` conversation history | outputs `saved`, `history`, `cleared`, `listed` |

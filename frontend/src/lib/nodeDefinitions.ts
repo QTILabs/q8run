@@ -100,7 +100,7 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     icon: "Globe",
     description: "Receive HTTP requests",
     inputs: [],
-    outputs: [{ id: "response", name: "Response", type: "object" }],
+    outputs: [{ id: "output", name: "Request", type: "object" }],
     defaultConfig: { method: "POST", path: "/" },
   },
   {
@@ -712,7 +712,6 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
       strategy: "fixed",
       chunkSize: 512,
       overlap: 50,
-      separator: "",
     },
   },
   {
