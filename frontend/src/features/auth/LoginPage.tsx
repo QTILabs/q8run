@@ -62,6 +62,7 @@ export function LoginPage() {
     >
       <Show when={oidcEnabled()}>
         <a
+          rel="external"
           href={`/api/v1/auth/oidc/login?return_to=${encodeURIComponent(returnTo())}`}
           class={cn(
             buttonVariants({ variant: "outline", size: "lg" }),
