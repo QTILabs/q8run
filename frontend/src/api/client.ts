@@ -1,4 +1,5 @@
 import ky from "ky";
+import { loginUrl } from "~/lib/returnTo";
 
 // Auth is carried by the HttpOnly session cookie (SEC-009): `credentials:
 // "include"` sends it with every request, so no Authorization header or
@@ -37,7 +38,7 @@ export const api = ky.create({
     afterResponse: [
       (_request, _options, response) => {
         if (response.status === 401) {
-          window.location.href = "/login";
+          window.location.href = loginUrl(window.location.pathname);
         }
       },
     ],
