@@ -23,11 +23,36 @@
 </p>
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/QTILabs/q8run/0e2a9b472e628a0f9eb29796266f858e42874bc5/q8run-flow-demo.mp4"><img src="https://raw.githubusercontent.com/QTILabs/q8run/0e2a9b472e628a0f9eb29796266f858e42874bc5/q8run-flow-demo.jpg" alt="q8run flow editor showing Webhook Trigger, Function, and HTTP Response with a completed run" width="800" /></a><br/>
-  <a href="https://raw.githubusercontent.com/QTILabs/q8run/0e2a9b472e628a0f9eb29796266f858e42874bc5/q8run-flow-demo.mp4">Download the 39-second demo (MP4, 1.7 MB)</a>
+  <a href="https://raw.githubusercontent.com/QTILabs/q8run/ae64a3c18c624da4f88021e165468407a9432230/q8run-flow-demo.mp4"><img src="https://raw.githubusercontent.com/QTILabs/q8run/ae64a3c18c624da4f88021e165468407a9432230/q8run-flow-demo.jpg" alt="q8run flow editor showing a Webhook Trigger connected to a Function node" width="800" /></a><br/>
+  <a href="https://raw.githubusercontent.com/QTILabs/q8run/ae64a3c18c624da4f88021e165468407a9432230/q8run-flow-demo.mp4">Watch the full 2-minute demo (MP4, 7.4 MB)</a>
 </p>
 
 ---
+
+## Why q8run?
+
+q8run is an open-source visual flow engine built from the ground up in **Rust** for performance, safety, and extensibility. Inspired by tools like Node-RED and n8n, q8run is designed for developers who need real-time automation with a modern stack.
+
+**Key principles:**
+
+- **Fast** - Rust + Tokio async runtime, compiled to native code
+- **Visual** - Drag-and-drop node editor with real-time WebSocket sync
+- **Extensible** - WebAssembly plugin sandbox (write plugins in any language that compiles to WASM)
+- **Lightweight** - Single binary, embedded SQLite, no external database server needed to get started
+- **Secure** - AES-256-GCM credential vault, JWT auth, sandboxed plugin execution
+
+## Comparison
+
+| Feature | q8run | Node-RED | n8n |
+|---|:---:|:---:|:---:|
+| Language | Rust | Node.js | Node.js |
+| Visual editor | Yes | Yes | Yes |
+| Self-hosted | Yes | Yes | Yes |
+| WASM plugins | Yes | No | No |
+| AI nodes (LLM, embeddings, agents) | 12 built-in | Community | Limited |
+| Credential vault (AES-256-GCM) | Built-in | Separate | Built-in |
+| Single binary deploy | Yes | No | No |
+| Open source | Apache-2.0 / MIT | Apache-2.0 | Sustainable Use |
 
 ## What you can build
 
@@ -294,6 +319,32 @@ MySQL is available to the Database node, not as q8run's own storage backend.
 Script jobs and external services require their own configuration. See the
 [user guides](docs/guides/README.md) and [project status](docs/status.md) for
 setup requirements and what has been verified.
+
+## Roadmap
+
+- [x] Core engine with DAG validation and topological scheduling
+- [x] REST API (Axum 0.8)
+- [x] SQLite / PostgreSQL persistence
+- [x] Visual node editor (Solid, solid-flow, Tailwind)
+- [x] Built-in node catalog (see [nodes](docs/guides/nodes.md))
+- [x] Real-time WebSocket execution events
+- [x] Namespaced hook routes (`/hook/{workspace_slug}/{flow_id}/{path}`)
+- [x] Smart config UI (dropdowns, password fields, code editors)
+- [x] PostgreSQL storage; MySQL database-node connections
+- [x] Flow management, import/export, authentication, and credential vault
+- [x] WASM plugin execution (wasmtime sandbox with capabilities)
+- [x] Docker deployment (multi-stage build, GHCR registry)
+- [x] CI/CD pipeline (GitHub Actions: build, test, deploy, release)
+- [x] Plugin install/remove CLI (`q8run plugin install`, `q8run plugin remove`)
+- [x] Standalone binary with embedded editor, including Windows
+- [x] Helm chart for Kubernetes (PostgreSQL-backed multi-replica opt-in)
+- [ ] Flow duplication
+- [ ] MySQL storage adapter (MySQL is available to the Database node)
+- [ ] Plugin marketplace
+- [ ] Local-environment integrations (roadmap only; see ADR 0002)
+
+See [project status](docs/status.md) for verification limits. Planned items
+are not shipped features.
 
 ## Contributing
 
