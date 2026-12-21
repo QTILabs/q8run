@@ -57,10 +57,10 @@ Global flags go before the subcommand.
 
 | Name | Default | Meaning |
 |---|---|---|
-| `Q8_JWT_SECRET` | generated | **Secret.** Signs sessions. Required with PostgreSQL or MySQL (startup fails without it). With SQLite it is generated once into `<data dir>/secrets/jwt.key`. Generate with `openssl rand -base64 32`. |
+| `Q8_JWT_SECRET` | generated | **Secret.** Signs sessions. Required with PostgreSQL. With SQLite it is generated once into `<data dir>/secrets/jwt.key` if unset. Generate with `openssl rand -base64 32`. |
 | `Q8_VAULT_SECRET` | see meaning | **Secret.** Encrypts the credential vault. If unset it falls back to `Q8_JWT_SECRET` when that is set, otherwise to a key generated into `<data dir>/secrets/vault.key`. |
 
-Empty values count as unset. With PostgreSQL or MySQL, startup refuses a secret that is `change-me-in-production` or shorter than 16 characters. With SQLite it only warns.
+Empty values count as unset. With PostgreSQL, startup refuses a secret that is `change-me-in-production` or shorter than 16 characters. With SQLite it only warns.
 
 :::warning
 Losing the vault key makes every stored credential unreadable. Back up `secrets/vault.key` (or keep `Q8_VAULT_SECRET` safe), and do not change it on a running install.

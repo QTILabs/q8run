@@ -1,12 +1,12 @@
-<h1 align="center">q8run</h1>
+<p align="center"><img src="assets/logo/q8run-wordmark.svg" alt="q8run" width="220" /></p>
 
 <h3 align="center">Open-Source Visual Flow Engine</h3>
 
 <p align="center">q8run is a fork of <a href="https://github.com/z8run/z8run">z8run</a>.</p>
 
 <p align="center">
-  Build, connect, and automate anything - visually.<br/>
-  Self-hosted alternative to <b>n8n</b> and <b>Node-RED</b>, built with Rust + Solid.
+  Build and run visual workflows for automation, data processing, and AI.<br/>
+  Self-hosted, with a Rust engine and a SolidJS editor.
 </p>
 
 <p align="center">
@@ -19,18 +19,17 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick Start</a>
+  <a href="#quick-start">Quick Start</a> | <a href="docs/guides/README.md">User Guides</a>
 </p>
 
 <p align="center">
-  <img src="assets/demo.gif" alt="q8run flow editor demo" width="800" />
+  <a href="https://raw.githubusercontent.com/QTILabs/q8run/ae64a3c18c624da4f88021e165468407a9432230/q8run-flow-demo.mp4"><img src="https://raw.githubusercontent.com/QTILabs/q8run/ae64a3c18c624da4f88021e165468407a9432230/q8run-flow-demo.jpg" alt="q8run flow editor showing a Webhook Trigger connected to a Function node" width="800" /></a><br/>
+  <a href="https://raw.githubusercontent.com/QTILabs/q8run/ae64a3c18c624da4f88021e165468407a9432230/q8run-flow-demo.mp4">Watch the full 2-minute demo (MP4, 7.4 MB)</a>
 </p>
 
 ---
 
 ## Why q8run?
-
-> Most workflow tools are either slow (Node.js), locked-in (SaaS), or hard to extend. q8run is none of those.
 
 q8run is an open-source visual flow engine built from the ground up in **Rust** for performance, safety, and extensibility. Inspired by tools like Node-RED and n8n, q8run is designed for developers who need real-time automation with a modern stack.
 
@@ -39,7 +38,7 @@ q8run is an open-source visual flow engine built from the ground up in **Rust** 
 - **Fast** - Rust + Tokio async runtime, compiled to native code
 - **Visual** - Drag-and-drop node editor with real-time WebSocket sync
 - **Extensible** - WebAssembly plugin sandbox (write plugins in any language that compiles to WASM)
-- **Lightweight** - Single binary, embedded SQLite, zero external dependencies to get started
+- **Lightweight** - Single binary, embedded SQLite, no external database server needed to get started
 - **Secure** - AES-256-GCM credential vault, JWT auth, sandboxed plugin execution
 
 ## Comparison
@@ -54,6 +53,13 @@ q8run is an open-source visual flow engine built from the ground up in **Rust** 
 | Credential vault (AES-256-GCM) | Built-in | Separate | Built-in |
 | Single binary deploy | Yes | No | No |
 | Open source | Apache-2.0 / MIT | Apache-2.0 | Sustainable Use |
+
+## What you can build
+
+- Connect webhooks, schedules, databases, and APIs with a drag-and-drop editor.
+- Map JSON in the Function node using input-field autocomplete and a live output preview. Inspect past runs and per-node results on the canvas.
+- Use workspace-scoped flows and credentials with local sign-in or optional OIDC.
+- Run a single binary with SQLite, or deploy with PostgreSQL using Docker Compose or Helm. Extend the node palette with sandboxed WASM plugins.
 
 ## Quick Start
 
@@ -70,10 +76,10 @@ needed. Download it from [Releases](https://github.com/QTILabs/q8run/releases):
 
 Each file has a `.sha256` next to it to verify the download.
 
-Start it by double-clicking it, or from a terminal:
+Run the downloaded binary for your platform:
 
 ```bash
-./q8run                       # Windows: q8run.exe
+./q8run-linux-x86_64          # macOS: ./q8run-macos-arm64; Windows: .\q8run.exe
 ```
 
 It opens the editor at `http://localhost:7700` in your browser; create an
@@ -127,7 +133,7 @@ which proxies to the API on port 7700.
 ```bash
 git clone https://github.com/QTILabs/q8run.git
 cd q8run
-cp .env.example .env          # set Q8_JWT_SECRET and POSTGRES_PASSWORD
+cp .env.example .env          # set Q8_JWT_SECRET, Q8_VAULT_SECRET, and POSTGRES_PASSWORD
 docker compose up -d
 ```
 
@@ -138,7 +144,10 @@ docker pull ghcr.io/qtilabs/q8run-api:latest
 docker pull ghcr.io/qtilabs/q8run-nginx:latest
 ```
 
-The server starts on `http://localhost:7700`.
+Open `http://localhost` (or use the host port set by `Q8_PUBLIC_PORT`).
+Compose needs a reachable PostgreSQL server; it does not start one. See
+[Docker Compose setup](docs/guides/getting-started.md#docker-compose) for the
+database and network requirements.
 
 > **TLS / production deployment:** the bundled Nginx config (`deploy/nginx.conf`)
 > listens on plain HTTP (port 80) and assumes TLS is terminated **upstream**
@@ -152,19 +161,13 @@ The server starts on `http://localhost:7700`.
 ### Test the API
 
 ```bash
-# Health check
-curl http://localhost:7700/api/v1/health
-
-# Workspace routes live under /api/v1/w/{slug}/...; a new account's personal
-# workspace is u-<username> (list yours with GET /api/v1/workspaces).
-# Create a flow
-curl -X POST http://localhost:7700/api/v1/w/u-alice/flows \
-  -H "Content-Type: application/json" \
-  -d '{"name": "My First Flow"}'
-
-# List all flows
-curl http://localhost:7700/api/v1/w/u-alice/flows
+curl --fail http://localhost:7700/api/v1/health
+curl --fail http://localhost:7700/api/v1/ready
 ```
+
+These URLs use the standalone server port. With Compose, use the published
+Nginx port instead. Flow and workspace APIs require a signed-in session; see
+[Authentication and workspaces](docs/guides/authentication-and-workspaces.md).
 
 ## Architecture
 
@@ -173,7 +176,7 @@ q8run is organized as a Rust workspace with focused crates:
 ```
 q8run/
 ├── crates/
-│   ├── q8run-core       # Flow engine, DAG validation, scheduler, 41 built-in nodes
+│   ├── q8run-core       # Flow engine, DAG validation, scheduler, built-in nodes
 │   ├── q8run-storage    # SQLite / PostgreSQL persistence layer
 │   ├── q8run-runtime    # WASM plugin sandbox (wasmtime)
 │   └── q8run-api        # REST + WebSocket server (Axum)
@@ -191,8 +194,8 @@ q8run/
 1. **Flows** are directed acyclic graphs (DAGs) of nodes connected by typed ports
 2. **Nodes** process messages and pass them to connected outputs
 3. **The scheduler** compiles flows into parallel execution plans using topological ordering
-4. **Plugins** run inside a WebAssembly sandbox with no network, filesystem or clock access, and with per-call CPU, time and memory limits
-5. **The editor** receives execution events live over a WebSocket (JSON), only for the flows its user owns
+4. **Plugins** run with CPU, time and memory limits. No host I/O is available by default; approved plugins can make HTTP requests to declared hosts.
+5. **The editor** receives live execution events over a WebSocket scoped to the signed-in user's workspace.
 
 ## CLI
 
@@ -256,7 +259,7 @@ raise it.
 | `Q8_DATA_DIR` | `./data` (per-user folder in desktop mode and `init`) | Data directory (database, keys, plugins, `q8run.env` from `init`) |
 | `Q8_DB_URL` | SQLite auto | Database URL (`sqlite://` or `postgres://`) |
 | `Q8_LOG_LEVEL` | `info` | Log level (trace, debug, info, warn, error) |
-| `Q8_JWT_SECRET` | - | JWT signing secret. **Required** for PostgreSQL/MySQL; with SQLite, generated once and kept in `<data dir>/secrets/jwt.key`. Generate with `openssl rand -base64 32` |
+| `Q8_JWT_SECRET` | - | Required with PostgreSQL. With SQLite, generated once and stored in `<data dir>/secrets/jwt.key` if unset. Generate with `openssl rand -base64 32` |
 | `Q8_VAULT_SECRET` | - | Encryption key for the credential vault. Falls back to `Q8_JWT_SECRET` when that is set, else generated once in `<data dir>/secrets/vault.key` |
 | `Q8_NO_BROWSER` | - | Set to `1` so desktop mode doesn't open the browser |
 | `POSTGRES_PASSWORD` | - | Password for the PostgreSQL user (Docker deployment) |
@@ -299,25 +302,23 @@ OpenAPI imports accept JSON only, with a 2 MiB upload limit and a 2,000-operatio
 
 ### WebSocket
 
-Connect to `ws://localhost:7700/ws/engine?workspace={slug}` (required, `400` without it; `404` when the slug is unknown or you are not a member) to receive execution events as JSON messages (`flow_started`, `node_completed`, `flow_stopped`, ...). The connection is authenticated with the session cookie, and events are limited to that workspace. In an editor, send `{"type":"presence.join","flow_id":"<uuid>"}` and `{"type":"presence.leave","flow_id":"<uuid>"}`; `flow_presence` updates include everyone currently connected to that flow, while the editor badges omit the current user. Each connection may join at most 16 flows. Presence is advisory and local to one server process.
+Connect to `ws://localhost:7700/ws/engine?workspace={slug}` (required, `400` without it; `404` when the slug is unknown or you are not a member) to receive workspace-scoped execution events as JSON (`flow_started`, `node_completed`, `flow_stopped`, ...). The connection uses the session cookie. Editors send `{"type":"presence.join","flow_id":"<uuid>"}` and `{"type":"presence.leave","flow_id":"<uuid>"}` to track advisory presence, for up to 16 flows per connection. Presence is process-local with SQLite and shared across replicas with PostgreSQL.
 
 ## Built-in Nodes
 
-q8run ships with 41 built-in nodes (the authoritative list is the `register_node_type(...)` calls in `crates/q8run-core/src/nodes/mod.rs`):
+See the [node reference](docs/guides/nodes.md) for the complete list, configuration keys, and outputs. Highlights include:
 
-| Category | Nodes |
+| Category | Examples |
 |---|---|
-| **Input / Trigger** | HTTP In, Timer, Webhook (HMAC-SHA256 signature validation), Webhook Trigger, Cron Trigger |
-| **Process** | Function, JSON Transform (parse/stringify/extract), HTTP Request (outbound), MCP Tool (Streamable HTTP), Filter |
-| **Output** | Debug, HTTP Response |
-| **Logic** | Switch (multi-rule routing), Delay |
-| **Control flow** | If/Else, Loop |
-| **Data** | Database (PostgreSQL, MySQL, SQLite), MQTT (publish/subscribe) |
-| **Data engineering** | CSV, Aggregator, Batch |
-| **Data shaping** | Mapper |
-| **Security** | Sanitize |
-| **AI** | LLM, Embeddings, Classifier, Prompt Template, Text Splitter, Vector Store, Structured Output, Summarizer, AI Agent, Image Gen, STT, TTS |
-| **Integration** | Twilio (SMS/Call/Lookup), WhatsApp, CRM (HubSpot/Salesforce), Conversation Memory, Human Handoff |
+| Triggers and flow control | HTTP In, Webhook Trigger, Cron Trigger, If/Else, Switch, Loop, Delay |
+| Data | Function, JSON Transform, Mapper, Database (PostgreSQL, MySQL, SQLite), CSV, Aggregator, ZEN Decision |
+| Connectivity | HTTP Request and Response, MQTT, MCP Tool, OpenAPI Operation, Duckle, Flyte 2, Resonate |
+| AI and integrations | LLM, Embeddings, AI Agent, Conversation Memory, Twilio, WhatsApp, HubSpot and Salesforce CRM |
+
+MySQL is available to the Database node, not as q8run's own storage backend.
+Script jobs and external services require their own configuration. See the
+[user guides](docs/guides/README.md) and [project status](docs/status.md) for
+setup requirements and what has been verified.
 
 ## Roadmap
 
@@ -325,32 +326,25 @@ q8run ships with 41 built-in nodes (the authoritative list is the `register_node
 - [x] REST API (Axum 0.8)
 - [x] SQLite / PostgreSQL persistence
 - [x] Visual node editor (Solid, solid-flow, Tailwind)
-- [x] 41 built-in nodes (HTTP In/Out/Request, MCP Tool, OpenAPI Operation, Debug, Function, Switch, Filter, Delay, Timer, Webhook, JSON Transform, Database, MQTT, CSV, Aggregator, Batch, Mapper, Sanitize, If/Else, Loop, triggers + 12 AI nodes)
+- [x] Built-in node catalog (see [nodes](docs/guides/nodes.md))
 - [x] Real-time WebSocket execution events
 - [x] Namespaced hook routes (`/hook/{workspace_slug}/{flow_id}/{path}`)
 - [x] Smart config UI (dropdowns, password fields, code editors)
-- [x] Multi-database support (PostgreSQL, MySQL, SQLite)
-- [x] Flow management UI (list, create, delete from browser)
-- [x] Deploy & test from UI (save, deploy, stop buttons)
-- [x] Authentication & multi-user (JWT + argon2)
-- [x] Credential vault (AES-256-GCM encrypted connections)
-- [x] Flow import/export (JSON)
+- [x] PostgreSQL storage; MySQL database-node connections
+- [x] Flow management, import/export, authentication, and credential vault
 - [x] WASM plugin execution (wasmtime sandbox with capabilities)
-- [x] MQTT node (publish/subscribe with TLS)
-- [x] AI suite: LLM, Embeddings, Classifier, Prompt Template, Text Splitter, Vector Store, Structured Output, Summarizer, AI Agent, Image Gen
 - [x] Docker deployment (multi-stage build, GHCR registry)
 - [x] CI/CD pipeline (GitHub Actions: build, test, deploy, release)
-- [x] Domain setup with Cloudflare (landing + app subdomains)
 - [x] Plugin install/remove CLI (`q8run plugin install`, `q8run plugin remove`)
-- [x] Standalone binary with embedded editor, including Windows (`--features embed-ui`, desktop mode, `q8run init`)
-- [ ] Undo/redo in the flow editor
+- [x] Standalone binary with embedded editor, including Windows
+- [x] Helm chart for Kubernetes (PostgreSQL-backed multi-replica opt-in)
 - [ ] Flow duplication
-- [ ] Node search/filter in the palette
-- [ ] Rate limiting on the API
-- [ ] Integration tests
-- [ ] MySQL storage adapter
+- [ ] MySQL storage adapter (MySQL is available to the Database node)
 - [ ] Plugin marketplace
-- [x] Helm chart for Kubernetes (`deploy/helm/q8run`, PostgreSQL-backed multi-replica opt-in)
+- [ ] Local-environment integrations (roadmap only; see ADR 0002)
+
+See [project status](docs/status.md) for verification limits. Planned items
+are not shipped features.
 
 ## Contributing
 
