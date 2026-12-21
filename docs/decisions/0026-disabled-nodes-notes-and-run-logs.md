@@ -13,8 +13,8 @@ The editor needs n8n-style "deactivate" and sticky notes, and a way to look at w
 - **Run logs.** The execution recorder accumulates node events and `message_sent` counts per run and writes them to `executions.node_logs` in `record_completion` (SQLite and PostgreSQL; no schema change):
   `{ "version": 1, "partial": bool, "outputs_dropped": bool, "nodes": { "<engine node id>": { "status", "duration_us"?, "output"?, "error"? } }, "edges": { "<from id>><to id>": count } }`.
   Statuses are `running`, `waiting_external`, `completed`, `skipped`, `error`. Engine node ids are `uuid_v5(flow id, canvas id)`.
-- **Limits.** At most 500 nodes are logged per run. A log over 256 KiB is stored without output previews (`outputs_dropped`). Node events have no trace id, so a run only receives events while it is the only in-flight run of its flow; overlapping runs of one flow are both marked `partial` and receive none.
-- **Editor.** Past runs are shown on the canvas from `node_logs`; the Run output panel lists nodes and shows the picked node's result. Output is the engine's preview of the first output message, not the full payload.
+- **Limits.** At most 500 nodes are logged per run. A log over 256 KiB is stored without output previews (`outputs_dropped`). A node's output preview keeps its nesting (strings 100 characters, objects 30 keys, arrays 3 items, 6 levels) and is bounded at 2 KiB; a larger one falls back to the flat top-level preview. Redaction is by key name, so a secret under a custom key name is visible in a nested preview. Node events have no trace id, so a run only receives events while it is the only in-flight run of its flow; overlapping runs of one flow are both marked `partial` and receive none.
+- **Editor.** Past runs are shown on the canvas from `node_logs`; the Run output panel lists nodes and shows the picked node's result. Output is the engine's preview of the first output message, not the full payload. The function node editor reads it to suggest input paths.
 
 ## Consequences
 
