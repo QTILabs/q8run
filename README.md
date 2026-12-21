@@ -23,8 +23,8 @@
 </p>
 
 <p align="center">
-  <img src="assets/demo.gif" alt="q8run flow editor demo" width="800" /><br/>
-  <a href="https://raw.githubusercontent.com/QTILabs/q8run/ae64a3c18c624da4f88021e165468407a9432230/q8run-flow-demo.mp4">Download the full 2-minute demo (MP4, 7.4 MB)</a>
+  <video src="https://github.com/user-attachments/assets/2e31fe06-8d7f-455c-bc2a-57b4c07d5778" controls preload="metadata" width="800"></video><br/>
+  <a href="https://raw.githubusercontent.com/QTILabs/q8run/ae64a3c18c624da4f88021e165468407a9432230/q8run-flow-demo.mp4">Download the original full demo (MP4, 7.4 MB)</a>
 </p>
 
 ---
