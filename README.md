@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/logo/q8run-wordmark.svg" alt="q8run" width="220" /></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo/q8run-wordmark-light.svg"><img src="assets/logo/q8run-wordmark-dark.svg" alt="q8run" width="220" /></picture></p>
 
 <h3 align="center">Open-Source Visual Flow Engine</h3>
 
@@ -23,8 +23,8 @@
 </p>
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/QTILabs/q8run/ae64a3c18c624da4f88021e165468407a9432230/q8run-flow-demo.mp4"><img src="https://raw.githubusercontent.com/QTILabs/q8run/ae64a3c18c624da4f88021e165468407a9432230/q8run-flow-demo.jpg" alt="q8run flow editor showing a Webhook Trigger connected to a Function node" width="800" /></a><br/>
-  <a href="https://raw.githubusercontent.com/QTILabs/q8run/ae64a3c18c624da4f88021e165468407a9432230/q8run-flow-demo.mp4">Watch the full 2-minute demo (MP4, 7.4 MB)</a>
+  <video src="https://github.com/user-attachments/assets/2e31fe06-8d7f-455c-bc2a-57b4c07d5778" controls preload="metadata" width="800"></video><br/>
+  <a href="https://github.com/user-attachments/assets/2e31fe06-8d7f-455c-bc2a-57b4c07d5778">Open the full demo video</a> · <a href="https://raw.githubusercontent.com/QTILabs/q8run/assets/readme-demo/q8run-flow-demo.mp4">Download from assets branch</a>
 </p>
 
 ---
