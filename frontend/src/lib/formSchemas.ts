@@ -25,6 +25,14 @@ export const RegisterFormSchema = v.object({
 export const CreateFlowFormSchema = v.object({
   name: v.pipe(v.string(), v.trim(), v.nonEmpty("Give the flow a name")),
 });
+export const CreateWorkspaceFormSchema = v.object({
+  name: v.pipe(
+    v.string(),
+    v.trim(),
+    v.nonEmpty("Enter a workspace name"),
+    v.check((name) => [...name].length <= 100, "Use at most 100 characters"),
+  ),
+});
 
 export const VaultFormSchema = v.object({
   key: v.pipe(

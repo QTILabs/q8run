@@ -2,19 +2,27 @@ import { Field, Form, createForm, reset } from "@formisch/solid/v2";
 import { Plus, Trash2 } from "@lucide/solid";
 import { useMutation, useQueryClient } from "@tanstack/solid-query";
 import { HTTPError } from "ky";
-import { Errored, For, Loading, Show, createSignal } from "solid-js";
+import { Errored, For, Loading, Show, createSignal, flush } from "solid-js";
 import { workspacesApi } from "~/api/workspaces";
 import { ConfirmDialog } from "~/components/common/ConfirmDialog";
 import { FormField } from "~/components/common/FormField";
 import { FORM_GRID, FormAction } from "~/components/common/FormGrid";
 import { OptionSelect } from "~/components/common/OptionSelect";
 import { RoleBadge } from "~/components/common/RoleBadge";
-import { PageLoading } from "~/components/common/Spinner";
+import { PageLoading, Spinner } from "~/components/common/Spinner";
 import { notifyError, notifySuccess } from "~/components/common/notify";
 import { PageShell } from "~/components/layout/AppShell";
 import { PageHeader } from "~/components/layout/PageHeader";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
 import {
   Table,
@@ -25,10 +33,13 @@ import {
   TableRow,
 } from "~/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
-import { GroupMappingFormSchema } from "~/lib/formSchemas";
+import {
+  CreateWorkspaceFormSchema,
+  GroupMappingFormSchema,
+} from "~/lib/formSchemas";
 import { formInput } from "~/lib/formisch";
 import { canManage } from "~/lib/returnTo";
-import type { GrantableRole, GroupMapping } from "~/lib/schemas";
+import type { GrantableRole, GroupMapping, Workspace } from "~/lib/schemas";
 import { useGroupMappings } from "~/queries/hooks";
 import { qk } from "~/queries/keys";
 import { useAuth } from "~/state/auth";
@@ -45,6 +56,13 @@ export function WorkspaceSettingsPage() {
   const [deleteTarget, setDeleteTarget] = createSignal<GroupMapping | null>(
     null,
   );
+  const [showCreateWorkspace, setShowCreateWorkspace] = createSignal(false);
+  const [createWorkspaceError, setCreateWorkspaceError] = createSignal<
+    string | null
+  >(null);
+  const createWorkspaceForm = createForm({
+    schema: CreateWorkspaceFormSchema,
+  });
   const form = createForm({
     schema: GroupMappingFormSchema,
     initialInput: { group: "", role: "viewer" },
@@ -74,12 +92,45 @@ export function WorkspaceSettingsPage() {
     },
     onError: (err) => notifyError(err, "Failed to delete mapping"),
   }));
+  const createWorkspace = useMutation(() => ({
+    mutationFn: (name: string) => workspacesApi.create(name),
+    onSuccess: async (created) => {
+      await queryClient.cancelQueries({ queryKey: qk.workspaces() });
+      queryClient.setQueryData<Workspace[]>(qk.workspaces(), (current) => {
+        const workspaces = current ?? auth.workspaces();
+        return workspaces.some((workspace) => workspace.slug === created.slug)
+          ? workspaces
+          : [...workspaces, created];
+      });
+      flush();
+      auth.switchWorkspace(created.slug);
+      setShowCreateWorkspace(false);
+      reset(createWorkspaceForm);
+      setCreateWorkspaceError(null);
+    },
+    onError: () => setCreateWorkspaceError("Could not create workspace"),
+  }));
+
+  const dismissCreateWorkspace = () => {
+    if (createWorkspace.isPending) return;
+    setShowCreateWorkspace(false);
+    reset(createWorkspaceForm);
+    setCreateWorkspaceError(null);
+  };
 
   return (
     <PageShell>
       <PageHeader
         title="Workspace settings"
         description="Who can access this workspace, and how they get in."
+        actions={
+          <Button
+            variant="outline"
+            onClick={() => setShowCreateWorkspace(true)}
+          >
+            <Plus /> New workspace
+          </Button>
+        }
       />
       <Show
         when={auth.activeSlug()}
@@ -255,6 +306,65 @@ export function WorkspaceSettingsPage() {
           </Tabs>
         )}
       </Show>
+      <Dialog
+        open={showCreateWorkspace()}
+        onOpenChange={(open) => {
+          if (open) setShowCreateWorkspace(true);
+          else dismissCreateWorkspace();
+        }}
+      >
+        <DialogContent>
+          <Form
+            of={createWorkspaceForm}
+            class="flex flex-col gap-4"
+            onSubmit={(output) => {
+              setCreateWorkspaceError(null);
+              createWorkspace.mutate(output.name);
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>Create a workspace</DialogTitle>
+              <DialogDescription>
+                You will be the owner and can invite others from Workspace
+                settings.
+              </DialogDescription>
+            </DialogHeader>
+            <Field of={createWorkspaceForm} path={["name"]}>
+              {(field) => (
+                <FormField
+                  label="Workspace name"
+                  htmlFor="workspace-name"
+                  error={field.errors?.[0]}
+                >
+                  <Input
+                    {...formInput(field)}
+                    id="workspace-name"
+                    value={field.input ?? ""}
+                  />
+                </FormField>
+              )}
+            </Field>
+            <Show when={createWorkspaceError()}>
+              <Alert variant="destructive" role="alert">
+                <AlertDescription>{createWorkspaceError()}</AlertDescription>
+              </Alert>
+            </Show>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={createWorkspace.isPending}
+                onClick={dismissCreateWorkspace}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={createWorkspace.isPending}>
+                {createWorkspace.isPending ? <Spinner /> : null} Create
+              </Button>
+            </DialogFooter>
+          </Form>
+        </DialogContent>
+      </Dialog>
       <ConfirmDialog
         open={deleteTarget() !== null}
         title="Delete mapping"

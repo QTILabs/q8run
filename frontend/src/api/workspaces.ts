@@ -16,6 +16,8 @@ import {
   InvitePreviewSchema,
   type WorkspaceMember,
   WorkspaceMemberListSchema,
+  type Workspace,
+  WorkspaceSchema,
 } from "~/lib/schemas";
 
 export type {
@@ -38,6 +40,12 @@ export interface CreateInviteInput {
 }
 
 export const workspacesApi = {
+  create: (name: string): Promise<Workspace> =>
+    api
+      .post("workspaces", { json: { name } })
+      .json<unknown>()
+      .then((v) => parse(WorkspaceSchema, v)),
+
   /** Newest first. Admin or owner only. `action` is an exact action or a prefix ending in `.`. */
   listAuditEvents: (
     slug: string,

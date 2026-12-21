@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { FLOW_ID, mockApi } from "./mockApi";
 
-test("session expiry preserves the flow return destination", async ({ page }) => {
+test("session expiry preserves the flow return destination", async ({
+  page,
+}) => {
   await mockApi(page);
   let sessionExpired = false;
   await page.route("**/api/v1/auth/session", (route) =>
