@@ -1,7 +1,7 @@
 //! REST API v1 routes.
 
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::{HeaderMap, HeaderValue, StatusCode},
     response::IntoResponse,
     routing::{delete, get, post},
@@ -113,6 +113,11 @@ pub fn hook_routes() -> Router<Arc<AppState>> {
     Router::new()
         .route(
             "/{workspace_slug}/{flow_id}",
+            axum::routing::any(hook_handler),
+        )
+        // The root hook with a trailing slash is the same hook.
+        .route(
+            "/{workspace_slug}/{flow_id}/",
             axum::routing::any(hook_handler),
         )
         .route(
@@ -1041,6 +1046,22 @@ pub(crate) fn collect_hook_routes(stored: &Flow) -> Result<Vec<HookRoute>, ApiEr
         }
 
         let config = &data["config"];
+        // A protected trigger without a secret can only ever answer 500 at request
+        // time; say so when it is deployed.
+        if node_type == "webhook-trigger"
+            && matches!(
+                config["authType"].as_str().unwrap_or("none"),
+                "bearer" | "basic" | "hmac" | "hmac-sha256-replay"
+            )
+            && config["authToken"]
+                .as_str()
+                .is_none_or(|t| t.trim().is_empty())
+        {
+            return Err(ApiError::bad_request(format!(
+                "Webhook Trigger '{node_id}' uses authType '{}' but has no authToken",
+                config["authType"].as_str().unwrap_or("")
+            )));
+        }
         let method = config["method"].as_str().unwrap_or("POST").to_uppercase();
         let path = normalize_hook_path(config["path"].as_str().unwrap_or("/"));
 
@@ -2404,6 +2425,51 @@ enum HookAuthError {
     Misconfigured(&'static str),
 }
 
+/// The request body as the flow sees it: JSON when it is JSON (or has no
+/// declared type), text when the caller declared another content type, so a
+/// `text/plain` body that happens to look like JSON stays the text it was sent as.
+fn hook_body_json(body: &str, headers: &HeaderMap) -> serde_json::Value {
+    if body.is_empty() {
+        return serde_json::Value::Null;
+    }
+    let declared_other = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| !ct.to_ascii_lowercase().contains("json"));
+    if declared_other {
+        return serde_json::Value::String(body.to_string());
+    }
+    serde_json::from_str(body).unwrap_or_else(|_| serde_json::Value::String(body.to_string()))
+}
+
+/// The query string as an object. A key that appears once is a string, a key that
+/// repeats (`?tag=a&tag=b`) is an array of all its values in order.
+fn hook_query_json(raw: &str) -> serde_json::Value {
+    let mut out = serde_json::Map::new();
+    for (key, value) in url::form_urlencoded::parse(raw.as_bytes()) {
+        let value = serde_json::Value::String(value.into_owned());
+        match out.get_mut(key.as_ref()) {
+            None => {
+                out.insert(key.into_owned(), value);
+            }
+            Some(serde_json::Value::Array(list)) => list.push(value),
+            Some(existing) => {
+                let first = existing.take();
+                *existing = serde_json::Value::Array(vec![first, value]);
+            }
+        }
+    }
+    serde_json::Value::Object(out)
+}
+
+/// The credentials after an `Authorization` scheme; scheme names are
+/// case-insensitive (RFC 9110), so `BEARER x` and `bearer x` both count.
+fn strip_scheme<'a>(authorization: &'a str, scheme: &str) -> Option<&'a str> {
+    let (name, rest) = authorization.split_once(' ')?;
+    name.eq_ignore_ascii_case(scheme)
+        .then_some(rest.trim_start())
+}
+
 /// Constant-time byte comparison. Only the length (not a secret) can leak.
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
@@ -2433,9 +2499,7 @@ fn verify_hook_auth(
 
     match auth_type {
         "bearer" => {
-            let token = authorization
-                .strip_prefix("Bearer ")
-                .or_else(|| authorization.strip_prefix("bearer "));
+            let token = strip_scheme(authorization, "Bearer");
             match token {
                 Some(t) if ct_eq(t.as_bytes(), expected.as_bytes()) => Ok(()),
                 _ => Err(Unauthorized(
@@ -2445,13 +2509,10 @@ fn verify_hook_auth(
         }
         "basic" => {
             // Expected secret is "username:password"; the header carries it base64-encoded.
-            let decoded = authorization
-                .strip_prefix("Basic ")
-                .or_else(|| authorization.strip_prefix("basic "))
-                .and_then(|b64| {
-                    use base64::Engine;
-                    base64::engine::general_purpose::STANDARD.decode(b64).ok()
-                });
+            let decoded = strip_scheme(authorization, "Basic").and_then(|b64| {
+                use base64::Engine;
+                base64::engine::general_purpose::STANDARD.decode(b64).ok()
+            });
             match decoded {
                 Some(bytes) if ct_eq(&bytes, expected.as_bytes()) => Ok(()),
                 _ => Err(Unauthorized(
@@ -2467,7 +2528,10 @@ fn verify_hook_auth(
                 .or_else(|| headers.get("x-hub-signature-256"))
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("");
-            let provided = raw_sig.strip_prefix("sha256=").unwrap_or(raw_sig);
+            let provided = raw_sig
+                .get(..7)
+                .filter(|p| p.eq_ignore_ascii_case("sha256="))
+                .map_or(raw_sig, |_| &raw_sig[7..]);
             let mut mac = Hmac::<sha2::Sha256>::new_from_slice(expected.as_bytes())
                 .map_err(|_| Misconfigured("Invalid HMAC key configuration"))?;
             mac.update(body.as_bytes());
@@ -2608,9 +2672,30 @@ pub(crate) fn restrict_to_trigger(flow: &mut Flow, trigger: Uuid) {
 ///   POST /hook/{slug}/{flow_id}/branch       → matches http-in with path="/branch"
 ///   GET  /hook/{slug}/{flow_id}/users?id=5   → matches http-in with path="/users"
 async fn hook_handler(
+    state: State<Arc<AppState>>,
+    params: Path<HashMap<String, String>>,
+    query_params: axum::extract::RawQuery,
+    method: axum::http::Method,
+    headers: HeaderMap,
+    body: String,
+) -> axum::response::Response {
+    let response = hook_run(state, params, query_params, method, headers, body)
+        .await
+        .into_response();
+    // 204 and 304 never carry a body, nor a length or type that describes one.
+    if matches!(response.status().as_u16(), 204 | 304) {
+        let (mut parts, _) = response.into_parts();
+        parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+        parts.headers.remove(axum::http::header::CONTENT_TYPE);
+        return axum::response::Response::from_parts(parts, axum::body::Body::empty());
+    }
+    response
+}
+
+async fn hook_run(
     State(state): State<Arc<AppState>>,
     Path(params): Path<HashMap<String, String>>,
-    Query(query_params): Query<HashMap<String, String>>,
+    axum::extract::RawQuery(raw_query): axum::extract::RawQuery,
     method: axum::http::Method,
     headers: HeaderMap,
     body: String,
@@ -2936,15 +3021,9 @@ async fn hook_handler(
         };
         restrict_to_trigger(&mut exec_flow, trigger_id);
 
-        let body_json: serde_json::Value = serde_json::from_str(&body).unwrap_or_else(|_| {
-            if body.is_empty() {
-                serde_json::json!(null)
-            } else {
-                serde_json::json!(body)
-            }
-        });
+        let body_json = hook_body_json(&body, &headers);
         let headers_json = payload_headers(&headers);
-        let query_json = serde_json::to_value(&query_params).unwrap_or(serde_json::json!({}));
+        let query_json = hook_query_json(raw_query.as_deref().unwrap_or(""));
         let mut trigger_payload = serde_json::json!({
             "method": method_str,
             "path": sub_path,
@@ -3664,6 +3743,38 @@ mod tests {
         let basic = headers(&[("authorization", &format!("Basic {creds}"))]);
         assert_eq!(verify_hook_auth("basic", "user:pass", &basic, ""), Ok(()));
         assert!(verify_hook_auth("basic", "user:other", &basic, "").is_err());
+    }
+
+    #[test]
+    fn query_keys_repeat_into_arrays_and_text_bodies_stay_text() {
+        let q = hook_query_json("a=1&tag=x&tag=y&tag=z&e=%C3%A9");
+        assert_eq!(q["a"], "1");
+        assert_eq!(q["tag"], serde_json::json!(["x", "y", "z"]));
+        assert_eq!(q["e"], "é");
+        assert_eq!(hook_query_json(""), serde_json::json!({}));
+
+        let json_header = headers(&[("content-type", "application/json; charset=utf-8")]);
+        let text_header = headers(&[("content-type", "text/plain")]);
+        let none = headers(&[]);
+        assert_eq!(hook_body_json(r#"{"a":1}"#, &json_header)["a"], 1);
+        assert_eq!(hook_body_json(r#"{"a":1}"#, &none)["a"], 1);
+        assert_eq!(hook_body_json(r#"{"a":1}"#, &text_header), r#"{"a":1}"#);
+        assert_eq!(hook_body_json("not json", &json_header), "not json");
+        assert_eq!(hook_body_json("", &json_header), serde_json::Value::Null);
+    }
+
+    #[test]
+    fn auth_scheme_case_and_hex_case_do_not_matter() {
+        use hmac::{Hmac, Mac};
+        let bearer = headers(&[("authorization", "BEARER s3cret")]);
+        assert_eq!(verify_hook_auth("bearer", "s3cret", &bearer, ""), Ok(()));
+        let wrong = headers(&[("authorization", "BEARER nope")]);
+        assert!(verify_hook_auth("bearer", "s3cret", &wrong, "").is_err());
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(b"key").unwrap();
+        mac.update(b"{}");
+        let upper = hex::encode(mac.finalize().into_bytes()).to_uppercase();
+        let signed = headers(&[("x-hub-signature-256", &format!("SHA256={upper}"))]);
+        assert_eq!(verify_hook_auth("hmac", "key", &signed, "{}"), Ok(()));
     }
 
     #[test]

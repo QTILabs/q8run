@@ -296,7 +296,9 @@ async fn invoke_is_stable_and_child_settlement_is_workspace_scoped() {
             .unwrap(),
         "resolved"
     );
-    assert!(gateway
+    // A different resolution of a settled promise is a conflict (HTTP 409), which the
+    // route tells from a missing promise (404) by the word "unavailable".
+    let conflict = gateway
         .resolve_callback(
             workspace_id,
             flow.id,
@@ -305,7 +307,9 @@ async fn invoke_is_stable_and_child_settlement_is_workspace_scoped() {
             json!({"approved": false}),
         )
         .await
-        .is_err());
+        .unwrap_err();
+    assert!(!conflict.contains("unavailable"), "{conflict}");
+    assert!(conflict.contains("already settled"), "{conflict}");
     assert_eq!(
         fake.promises.lock().unwrap()[&child_id]["state"],
         "resolved"

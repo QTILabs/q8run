@@ -68,10 +68,10 @@ async fn call_openai(
         .map_err(|e| format!("OpenAI request failed: {}", e))?;
 
     let json = check_json_response(resp, "OpenAI").await?;
-    Ok(json["choices"][0]["message"]["content"]
+    json["choices"][0]["message"]["content"]
         .as_str()
-        .unwrap_or("")
-        .to_string())
+        .map(str::to_string)
+        .ok_or_else(|| "OpenAI response has no message text".to_string())
 }
 
 async fn call_anthropic(
@@ -83,6 +83,8 @@ async fn call_anthropic(
     let body = serde_json::json!({
         "model": p.model,
         "max_tokens": p.max_tokens,
+        // Anthropic accepts 0 to 1 only.
+        "temperature": p.temperature.clamp(0.0, 1.0),
         "system": p.system_prompt,
         "messages": [{"role": "user", "content": p.user_prompt}],
     });
@@ -99,10 +101,10 @@ async fn call_anthropic(
         .map_err(|e| format!("Anthropic request failed: {}", e))?;
 
     let json = check_json_response(resp, "Anthropic").await?;
-    Ok(json["content"][0]["text"]
+    json["content"][0]["text"]
         .as_str()
-        .unwrap_or("")
-        .to_string())
+        .map(str::to_string)
+        .ok_or_else(|| "Anthropic response has no message text".to_string())
 }
 
 async fn call_ollama(
@@ -130,8 +132,8 @@ async fn call_ollama(
         .map_err(|e| format!("Ollama request failed: {}", e))?;
 
     let json = check_json_response(resp, "Ollama").await?;
-    Ok(json["message"]["content"]
+    json["message"]["content"]
         .as_str()
-        .unwrap_or("")
-        .to_string())
+        .map(str::to_string)
+        .ok_or_else(|| "Ollama response has no message text".to_string())
 }

@@ -223,10 +223,12 @@ impl LlmNode {
 
         let json: serde_json::Value =
             serde_json::from_str(&text).map_err(|e| format!("Parse error: {}", e))?;
+        // A 200 without message text (no choices, a refusal shape) is an error,
+        // not an empty answer.
         let content = json["choices"][0]["message"]["content"]
             .as_str()
-            .unwrap_or("")
-            .to_string();
+            .map(str::to_string)
+            .ok_or_else(|| "OpenAI response has no message text".to_string())?;
         Ok(content)
     }
 
@@ -243,6 +245,8 @@ impl LlmNode {
         let mut body = serde_json::json!({
             "model": self.model,
             "max_tokens": self.max_tokens,
+            // Anthropic accepts 0 to 1 only.
+            "temperature": self.temperature.clamp(0.0, 1.0),
             "messages": [{"role": "user", "content": user_content}],
         });
 
@@ -274,10 +278,12 @@ impl LlmNode {
         let json: serde_json::Value =
             serde_json::from_str(&text).map_err(|e| format!("Parse error: {}", e))?;
         // Anthropic returns content as array of blocks
+        // A 200 without message text (no choices, a refusal shape) is an error,
+        // not an empty answer.
         let content = json["content"][0]["text"]
             .as_str()
-            .unwrap_or("")
-            .to_string();
+            .map(str::to_string)
+            .ok_or_else(|| "Anthropic response has no message text".to_string())?;
         Ok(content)
     }
 
@@ -327,10 +333,12 @@ impl LlmNode {
 
         let json: serde_json::Value =
             serde_json::from_str(&text).map_err(|e| format!("Parse error: {}", e))?;
+        // A 200 without message text (no choices, a refusal shape) is an error,
+        // not an empty answer.
         let content = json["message"]["content"]
             .as_str()
-            .unwrap_or("")
-            .to_string();
+            .map(str::to_string)
+            .ok_or_else(|| "Ollama response has no message text".to_string())?;
         Ok(content)
     }
 
@@ -439,6 +447,8 @@ impl LlmNode {
         let mut body = serde_json::json!({
             "model": self.model,
             "max_tokens": self.max_tokens,
+            // Anthropic accepts 0 to 1 only.
+            "temperature": self.temperature.clamp(0.0, 1.0),
             "messages": [{"role": "user", "content": user_content}],
             "stream": true,
         });

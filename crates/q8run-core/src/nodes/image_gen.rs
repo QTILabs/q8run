@@ -115,16 +115,19 @@ impl ImageGenNode {
         } else {
             &self.base_url
         };
-        let url = format!("{}/images/generations", base);
+        let url = format!("{}/images/generations", base.trim_end_matches('/'));
 
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "model": self.model,
             "prompt": prompt,
             "size": self.size,
-            "quality": self.quality,
-            "style": self.style,
             "n": 1,
         });
+        // Only DALL-E 3 takes quality and style; DALL-E 2 answers 400 to them.
+        if self.model == "dall-e-3" {
+            body["quality"] = self.quality.clone().into();
+            body["style"] = self.style.clone().into();
+        }
 
         let resp = client
             .post(&url)?
@@ -189,7 +192,11 @@ impl ImageGenNode {
         // Parse size into width and height
         let (width, height) = parse_size(&self.size);
 
-        let url = format!("{}/generation/{}/text-to-image", base, self.model);
+        let url = format!(
+            "{}/generation/{}/text-to-image",
+            base.trim_end_matches('/'),
+            self.model
+        );
 
         let body = serde_json::json!({
             "text_prompts": [

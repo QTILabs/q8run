@@ -45,7 +45,12 @@ pub struct WebhookNode {
 fn verify_hmac_sha256(secret: &str, body: &str, signature: &str) -> bool {
     use std::fmt::Write;
 
-    let sig_hex = signature.strip_prefix("sha256=").unwrap_or(signature);
+    // Hex digits and the `sha256=` prefix may be in either case.
+    let sig_hex = signature
+        .get(..7)
+        .filter(|p| p.eq_ignore_ascii_case("sha256="))
+        .map_or(signature, |_| &signature[7..])
+        .to_ascii_lowercase();
 
     // Compute HMAC-SHA256 using a simple implementation
     // In production you'd use `hmac` + `sha2` crates, but we can compute
@@ -434,6 +439,22 @@ mod tests {
         let results = node.process(msg).await.unwrap();
         assert_eq!(results[0].source_port, "payload");
         assert_eq!(results[0].payload["event"], "push");
+    }
+
+    #[test]
+    fn uppercase_hex_signatures_verify() {
+        let body = r#"{"a":1}"#;
+        let good = format!("sha256={}", {
+            use std::fmt::Write;
+            let mut s = String::new();
+            for b in hmac_sha256(b"k", body.as_bytes()) {
+                let _ = write!(s, "{b:02x}");
+            }
+            s
+        });
+        assert!(verify_hmac_sha256("k", body, &good));
+        assert!(verify_hmac_sha256("k", body, &good.to_uppercase()));
+        assert!(!verify_hmac_sha256("k", "{}", &good.to_uppercase()));
     }
 
     #[tokio::test]

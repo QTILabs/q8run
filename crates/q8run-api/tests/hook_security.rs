@@ -581,6 +581,15 @@ async fn hook_and_flow_ownership_security() {
     // ── Method ANY and the immediate response mode promised by the editor.
     any_method_and_immediate_response(&app, &alice).await;
 
+    // ── A protected trigger without a secret is refused when deployed.
+    empty_token_is_refused_at_deploy(&app, &alice).await;
+
+    // ── The root hook answers with and without a trailing slash.
+    root_hook_with_trailing_slash(&app, &alice).await;
+
+    // ── 204 and 304 have no body.
+    no_content_statuses_have_no_body(&app, &alice).await;
+
     // ── A vault reference to a key the workspace does not have is an error, not a literal credential.
     missing_vault_reference_is_refused_at_deploy(&app, &alice).await;
 }
@@ -918,4 +927,90 @@ async fn any_method_and_immediate_response(app: &Router, alice: &str) {
     let (status, body) = hook_signed(app, &flow, "/fast", "{}", None, &[]).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     assert_eq!(body["accepted"], true);
+}
+
+async fn no_content_statuses_have_no_body(app: &Router, alice: &str) {
+    for status in [204u16, 304] {
+        let flow = create_flow(
+            app,
+            alice,
+            vec![
+                trigger("t", "/nc", json!({"authType": "none"})),
+                http_out("out", status),
+            ],
+            vec![json!({"source": "t", "target": "out", "sourceHandle": "output"})],
+        )
+        .await;
+        let (deployed, body) = deploy(app, alice, &flow).await;
+        assert_eq!(deployed, StatusCode::OK, "{body}");
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/hook/u-alice/{flow}/nc"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status().as_u16(), status);
+        let length = res.headers().get("content-length").cloned();
+        let bytes = axum::body::to_bytes(res.into_body(), 1024).await.unwrap();
+        assert!(bytes.is_empty(), "{status} carried a body: {bytes:?}");
+        assert!(
+            length.as_ref().is_none_or(|l| l == "0"),
+            "{status} announced a body length: {length:?}"
+        );
+    }
+}
+
+async fn empty_token_is_refused_at_deploy(app: &Router, alice: &str) {
+    for auth in ["bearer", "basic", "hmac"] {
+        let flow = create_flow(
+            app,
+            alice,
+            vec![
+                trigger("t", "/empty", json!({"authType": auth, "authToken": ""})),
+                http_out("out", 200),
+            ],
+            vec![json!({"source": "t", "target": "out", "sourceHandle": "output"})],
+        )
+        .await;
+        let (status, body) = deploy(app, alice, &flow).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{auth}: {body}");
+        assert!(body.to_string().contains("authToken"), "{auth}: {body}");
+    }
+}
+
+async fn root_hook_with_trailing_slash(app: &Router, alice: &str) {
+    let flow = create_flow(
+        app,
+        alice,
+        vec![
+            trigger("t", "/", json!({"authType": "none"})),
+            http_out("out", 201),
+        ],
+        vec![json!({"source": "t", "target": "out", "sourceHandle": "output"})],
+    )
+    .await;
+    let (status, body) = deploy(app, alice, &flow).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for uri in [
+        format!("/hook/u-alice/{flow}"),
+        format!("/hook/u-alice/{flow}/"),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(&uri)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED, "{uri}");
+    }
 }

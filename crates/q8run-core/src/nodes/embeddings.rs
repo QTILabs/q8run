@@ -107,7 +107,7 @@ impl EmbeddingsNode {
         } else {
             &self.base_url
         };
-        let url = format!("{}/embeddings", base);
+        let url = format!("{}/embeddings", base.trim_end_matches('/'));
 
         let body = serde_json::json!({
             "model": self.model,
@@ -155,7 +155,7 @@ impl EmbeddingsNode {
         } else {
             &self.base_url
         };
-        let url = format!("{}/api/embeddings", base);
+        let url = format!("{}/api/embeddings", base.trim_end_matches('/'));
 
         let body = serde_json::json!({
             "model": self.model,

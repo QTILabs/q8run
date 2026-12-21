@@ -151,11 +151,32 @@ impl NodeExecutor for ClassifierNode {
 
 /// Parse the LLM response into a classification JSON.
 /// Falls back gracefully if the LLM doesn't return perfect JSON.
+/// The model may answer with a category that is not in the list (or in other
+/// letter case). Case differences are put right; anything else becomes
+/// "unknown" with the answer kept in `reasoning`, so downstream routing never
+/// sees a category the node was not given.
+fn within_categories(mut json: serde_json::Value, categories: &[String]) -> serde_json::Value {
+    let answered = json["category"].as_str().unwrap_or("").trim().to_string();
+    if let Some(known) = categories
+        .iter()
+        .find(|c| c.eq_ignore_ascii_case(&answered))
+    {
+        json["category"] = serde_json::Value::String(known.clone());
+        return json;
+    }
+    serde_json::json!({
+        "category": "unknown",
+        "confidence": 0.0,
+        "reasoning": format!("The model answered '{answered}', which is not one of the categories"),
+        "raw_response": json,
+    })
+}
+
 fn parse_classification(response: &str, categories: &[String]) -> serde_json::Value {
     // Try parsing as JSON first
     if let Ok(json) = serde_json::from_str::<serde_json::Value>(response) {
         if json.get("category").is_some() {
-            return json;
+            return within_categories(json, categories);
         }
     }
 
@@ -179,7 +200,7 @@ fn parse_classification(response: &str, categories: &[String]) -> serde_json::Va
 
     if let Ok(json) = serde_json::from_str::<serde_json::Value>(json_str.trim()) {
         if json.get("category").is_some() {
-            return json;
+            return within_categories(json, categories);
         }
     }
 
@@ -217,3 +238,24 @@ node_factory!(ClassifierNodeFactory, ClassifierNode, "classifier", {
     context: String::new(),
     timeout_ms: 15000
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cats() -> Vec<String> {
+        vec!["positive".into(), "negative".into()]
+    }
+
+    #[test]
+    fn a_category_outside_the_list_is_unknown_and_case_is_put_right() {
+        let outside = parse_classification(r#"{"category":"angry","confidence":0.9}"#, &cats());
+        assert_eq!(outside["category"], "unknown");
+        assert_eq!(outside["confidence"], 0.0);
+        assert!(outside["reasoning"].as_str().unwrap().contains("angry"));
+
+        let cased = parse_classification(r#"{"category":"Positive","confidence":0.8}"#, &cats());
+        assert_eq!(cased["category"], "positive");
+        assert_eq!(cased["confidence"], 0.8);
+    }
+}

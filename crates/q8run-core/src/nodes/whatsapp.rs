@@ -59,6 +59,24 @@ impl NodeExecutor for WhatsAppNode {
             "WhatsApp node requires phoneNumberId",
         )?;
         require_non_empty(&self.access_token, "WhatsApp node requires accessToken")?;
+        // Both go into the request path.
+        if !self.phone_number_id.chars().all(|c| c.is_ascii_digit()) {
+            return Err(crate::error::Q8Error::Internal(
+                "WhatsApp phoneNumberId must be the numeric id from Meta".to_string(),
+            ));
+        }
+        let version = self.api_version.strip_prefix('v').unwrap_or("");
+        let version_ok = !version.is_empty()
+            && version.split('.').count() <= 2
+            && version
+                .split('.')
+                .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()));
+        if !version_ok {
+            return Err(crate::error::Q8Error::Internal(format!(
+                "WhatsApp apiVersion '{}' must look like v18.0",
+                self.api_version
+            )));
+        }
         match self.action.as_str() {
             "send_text" | "send_template" | "send_media" => {}
             _ => {
@@ -213,17 +231,7 @@ impl WhatsAppNode {
             self.api_version, self.phone_number_id
         );
 
-        let body = serde_json::json!({
-            "messaging_product": "whatsapp",
-            "to": to,
-            "type": "template",
-            "template": {
-                "name": template_name,
-                "language": {
-                    "code": language_code
-                }
-            }
-        });
+        let body = template_body(&to, &template_name, &language_code, &msg.payload);
 
         if !url.starts_with("https://") {
             return Ok(error_output(&msg, "URL must use HTTPS"));
@@ -321,14 +329,10 @@ impl WhatsAppNode {
             self.api_version, self.phone_number_id
         );
 
-        let body = serde_json::json!({
-            "messaging_product": "whatsapp",
-            "to": to,
-            "type": "image",
-            "image": {
-                "link": media_url
-            }
-        });
+        let body = match media_body(&to, &media_url, &msg.payload) {
+            Ok(body) => body,
+            Err(error) => return Ok(error_output(&msg, &error)),
+        };
 
         if !url.starts_with("https://") {
             return Ok(error_output(&msg, "URL must use HTTPS"));
@@ -400,6 +404,74 @@ impl WhatsAppNode {
             }
         }
     }
+}
+
+/// The Cloud API body of a template message. `variables` (or `templateVariables`)
+/// in the payload fill the template's body placeholders in order.
+fn template_body(to: &str, name: &str, language: &str, payload: &Value) -> Value {
+    let variables: Vec<Value> = ["variables", "templateVariables"]
+        .iter()
+        .find_map(|key| payload.get(*key).and_then(|v| v.as_array()))
+        .map(|list| {
+            list.iter()
+                .map(|v| {
+                    let text = match v {
+                        Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    };
+                    serde_json::json!({"type": "text", "text": text})
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut template = serde_json::json!({
+        "name": name,
+        "language": {"code": language}
+    });
+    if !variables.is_empty() {
+        template["components"] = serde_json::json!([{"type": "body", "parameters": variables}]);
+    }
+    serde_json::json!({
+        "messaging_product": "whatsapp",
+        "to": to,
+        "type": "template",
+        "template": template,
+    })
+}
+
+/// The Cloud API body of a media message. `mediaType` (image, document, audio or
+/// video; default image), `caption` and, for documents, `filename` come from the
+/// payload.
+fn media_body(to: &str, link: &str, payload: &Value) -> Result<Value, String> {
+    let kind = payload
+        .get("mediaType")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("image")
+        .to_ascii_lowercase();
+    if !matches!(kind.as_str(), "image" | "document" | "audio" | "video") {
+        return Err(format!(
+            "Unsupported mediaType '{kind}'. Use image, document, audio or video"
+        ));
+    }
+    let mut media = serde_json::json!({"link": link});
+    // Audio takes no caption.
+    if kind != "audio" {
+        if let Some(caption) = payload.get("caption").and_then(|v| v.as_str()) {
+            media["caption"] = Value::String(caption.to_string());
+        }
+    }
+    if kind == "document" {
+        if let Some(filename) = payload.get("filename").and_then(|v| v.as_str()) {
+            media["filename"] = Value::String(filename.to_string());
+        }
+    }
+    Ok(serde_json::json!({
+        "messaging_product": "whatsapp",
+        "to": to,
+        "type": kind,
+        kind.as_str(): media,
+    }))
 }
 
 /// Extract template name from payload
@@ -610,6 +682,49 @@ mod tests {
         assert!(node.is_ok());
         let node = node.unwrap();
         assert_eq!(node.node_type(), "whatsapp");
+    }
+
+    #[tokio::test]
+    async fn body_builders_and_path_validation() {
+        let template = template_body(
+            "628",
+            "welcome",
+            "id",
+            &serde_json::json!({"variables": ["Ada", 7]}),
+        );
+        assert_eq!(
+            template["template"]["components"][0]["parameters"],
+            serde_json::json!([{"type": "text", "text": "Ada"}, {"type": "text", "text": "7"}])
+        );
+        let plain = template_body("628", "welcome", "id", &serde_json::json!({}));
+        assert!(plain["template"].get("components").is_none());
+
+        let doc = media_body(
+            "628",
+            "https://x/a.pdf",
+            &serde_json::json!({"mediaType": "document", "caption": "c", "filename": "a.pdf"}),
+        )
+        .unwrap();
+        assert_eq!(doc["type"], "document");
+        assert_eq!(doc["document"]["filename"], "a.pdf");
+        assert_eq!(
+            media_body("628", "u", &serde_json::json!({})).unwrap()["type"],
+            "image"
+        );
+        assert!(media_body("628", "u", &serde_json::json!({"mediaType": "gif"})).is_err());
+
+        let node = |id: &str, version: &str| WhatsAppNode {
+            name: "t".into(),
+            phone_number_id: id.into(),
+            access_token: "x".into(),
+            action: "send_text".into(),
+            api_version: version.into(),
+            timeout_ms: 1000,
+        };
+        assert!(node("123", "v18.0").validate().await.is_ok());
+        assert!(node("123/../x", "v18.0").validate().await.is_err());
+        assert!(node("123", "v18.0/../../").validate().await.is_err());
+        assert!(node("123", "18.0").validate().await.is_err());
     }
 
     #[tokio::test]

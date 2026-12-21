@@ -125,12 +125,31 @@ impl NodeExecutor for VectorStoreNode {
             &["store", "search", "delete", "clear"],
             "Invalid Vector Store action",
         )?;
+        if self.action == "search" && self.top_k == 0 {
+            return Err(crate::error::Q8Error::Internal(
+                "Vector Store topK must be at least 1".to_string(),
+            ));
+        }
         Ok(())
     }
 
     fn node_type(&self) -> &str {
         "vector-store"
     }
+}
+
+/// The payload's `embedding` as numbers. Every element has to be a number: a
+/// dropped element would shift the dimensions without a word.
+fn parse_embedding(payload: &serde_json::Value) -> Result<Vec<f64>, String> {
+    let list = payload
+        .get("embedding")
+        .and_then(|v| v.as_array())
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| "No embedding array provided in payload".to_string())?;
+    list.iter()
+        .map(|x| x.as_f64())
+        .collect::<Option<Vec<f64>>>()
+        .ok_or_else(|| "The embedding must contain only numbers".to_string())
 }
 
 impl VectorStoreNode {
@@ -148,21 +167,16 @@ impl VectorStoreNode {
         let store = get_store();
 
         // Extract embedding from payload
-        let embedding = msg
-            .payload
-            .get("embedding")
-            .and_then(|v| {
-                v.as_array()
-                    .map(|arr| arr.iter().filter_map(|x| x.as_f64()).collect::<Vec<f64>>())
-            })
-            .unwrap_or_default();
-
-        if embedding.is_empty() {
-            let err = serde_json::json!({
-                "error": "No embedding array provided in payload"
-            });
-            return Ok(vec![msg.derive(msg.source_node, "error", err)]);
-        }
+        let embedding = match parse_embedding(&msg.payload) {
+            Ok(v) => v,
+            Err(error) => {
+                return Ok(vec![msg.derive(
+                    msg.source_node,
+                    "error",
+                    serde_json::json!({ "error": error }),
+                )])
+            }
+        };
 
         let text = msg
             .payload
@@ -193,10 +207,23 @@ impl VectorStoreNode {
 
         // Write to store
         let mut collections = store.write().await;
-        collections
-            .entry(self.key())
-            .or_insert_with(Vec::new)
-            .push(entry);
+        let entries = collections.entry(self.key()).or_insert_with(Vec::new);
+        if let Some(existing) = entries.first() {
+            if existing.embedding.len() != entry.embedding.len() {
+                let err = serde_json::json!({
+                    "error": format!(
+                        "Embedding has {} dimensions but collection '{}' holds {}",
+                        entry.embedding.len(), self.collection, existing.embedding.len()
+                    )
+                });
+                return Ok(vec![msg.derive(msg.source_node, "error", err)]);
+            }
+        }
+        // The same id replaces its entry: a second store of one id is an update.
+        match entries.iter_mut().find(|e| e.id == entry.id) {
+            Some(existing) => *existing = entry,
+            None => entries.push(entry),
+        }
 
         let total_entries = collections.get(&self.key()).map(|c| c.len()).unwrap_or(0);
 
@@ -221,24 +248,31 @@ impl VectorStoreNode {
         let store = get_store();
 
         // Extract query embedding
-        let query_embedding = msg
-            .payload
-            .get("embedding")
-            .and_then(|v| {
-                v.as_array()
-                    .map(|arr| arr.iter().filter_map(|x| x.as_f64()).collect::<Vec<f64>>())
-            })
-            .unwrap_or_default();
-
-        if query_embedding.is_empty() {
-            let err = serde_json::json!({
-                "error": "No embedding array provided for search"
-            });
-            return Ok(vec![msg.derive(msg.source_node, "error", err)]);
-        }
+        let query_embedding = match parse_embedding(&msg.payload) {
+            Ok(v) => v,
+            Err(error) => {
+                return Ok(vec![msg.derive(
+                    msg.source_node,
+                    "error",
+                    serde_json::json!({ "error": error }),
+                )])
+            }
+        };
 
         let collections = store.read().await;
         let entries = collections.get(&self.key()).cloned().unwrap_or_default();
+
+        if let Some(first) = entries.first() {
+            if first.embedding.len() != query_embedding.len() {
+                let err = serde_json::json!({
+                    "error": format!(
+                        "Query has {} dimensions but collection '{}' holds {}",
+                        query_embedding.len(), self.collection, first.embedding.len()
+                    )
+                });
+                return Ok(vec![msg.derive(msg.source_node, "error", err)]);
+            }
+        }
 
         if entries.is_empty() {
             let payload = serde_json::json!({
@@ -390,6 +424,51 @@ mod tests {
         let msg = FlowMessage::new(Uuid::nil(), "input", payload, Uuid::now_v7());
         let out = node.process(msg).await.unwrap().remove(0);
         (out.source_port, out.payload)
+    }
+
+    #[tokio::test]
+    async fn ids_are_updated_dimensions_checked_and_top_k_validated() {
+        let ws = Some(Uuid::now_v7());
+        let store = node(ws, "store").await;
+        let (_, first) = run(
+            store.as_ref(),
+            json!({"embedding": [1.0, 0.0], "text": "one", "id": "dup"}),
+        )
+        .await;
+        assert_eq!(first["total_entries"], 1);
+        // The same id replaces its entry instead of adding a second one.
+        let (port, again) = run(
+            store.as_ref(),
+            json!({"embedding": [0.0, 1.0], "text": "two", "id": "dup"}),
+        )
+        .await;
+        assert_eq!(port, "stored");
+        assert_eq!(again["total_entries"], 1, "{again}");
+
+        // Another length cannot join the collection, nor be searched against it.
+        let (port, error) = run(
+            store.as_ref(),
+            json!({"embedding": [1.0, 0.0, 0.0], "id": "x"}),
+        )
+        .await;
+        assert_eq!(port, "error", "{error}");
+        assert!(error["error"].as_str().unwrap().contains("dimensions"));
+        let (port, _) = run(
+            node(ws, "search").await.as_ref(),
+            json!({"embedding": [1.0]}),
+        )
+        .await;
+        assert_eq!(port, "error");
+
+        // An element that is not a number is refused, not dropped.
+        let (port, error) = run(store.as_ref(), json!({"embedding": [1.0, "x"], "id": "y"})).await;
+        assert_eq!(port, "error", "{error}");
+
+        let zero = VectorStoreNodeFactory
+            .create(json!({"action": "search", "topK": 0}))
+            .await
+            .unwrap();
+        assert!(zero.validate().await.is_err());
     }
 
     #[tokio::test]

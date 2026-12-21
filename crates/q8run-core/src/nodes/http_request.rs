@@ -117,8 +117,8 @@ impl NodeExecutor for HttpRequestNode {
         // Add custom headers from config
         if let serde_json::Value::Object(headers) = &self.headers {
             for (key, value) in headers {
-                if let Some(val_str) = value.as_str() {
-                    request = request.header(key.as_str(), val_str);
+                if let Some(text) = header_text(value) {
+                    request = request.header(key.as_str(), text);
                 }
             }
         }
@@ -203,6 +203,14 @@ impl NodeExecutor for HttpRequestNode {
             "timeout" => timeout_ms: u64,
             "headers" => headers: value,
         );
+        // The editor can hold the timeout as text ("5000").
+        if let Some(ms) = config
+            .get("timeout")
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+        {
+            self.timeout_ms = ms;
+        }
         Ok(())
     }
 
@@ -213,11 +221,30 @@ impl NodeExecutor for HttpRequestNode {
             &["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"],
             "Invalid HTTP method",
         )?;
+        // A header value that is not text, a number or a boolean cannot be sent;
+        // it used to be dropped without a word.
+        if let serde_json::Value::Object(headers) = &self.headers {
+            if let Some((key, _)) = headers.iter().find(|(_, v)| header_text(v).is_none()) {
+                return Err(crate::error::Q8Error::Internal(format!(
+                    "HTTP Request header '{key}' must be text, a number or true/false"
+                )));
+            }
+        }
         Ok(())
     }
 
     fn node_type(&self) -> &str {
         "http-request"
+    }
+}
+
+/// A header value as sent: text as it is, numbers and booleans as their text.
+fn header_text(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        _ => None,
     }
 }
 
@@ -263,6 +290,47 @@ mod tests {
         let url = "https://api.example.com/static";
         let resolved = resolve_template(url, &data);
         assert_eq!(resolved, "https://api.example.com/static");
+    }
+
+    #[tokio::test]
+    async fn header_values_and_a_text_timeout_are_honoured() {
+        use crate::engine::NodeExecutorFactory;
+        let node = HttpRequestNodeFactory
+            .create(serde_json::json!({
+                "url": "http://example.com", "timeout": "1500",
+                "headers": {"X-Retries": 3, "X-Flag": true, "X-Name": "a"}
+            }))
+            .await
+            .unwrap();
+        assert!(node.validate().await.is_ok());
+        let bad = HttpRequestNodeFactory
+            .create(serde_json::json!({"url": "http://example.com",
+                                       "headers": {"X-Nested": {"a": 1}}}))
+            .await
+            .unwrap();
+        let error = bad.validate().await.unwrap_err().to_string();
+        assert!(error.contains("X-Nested"), "{error}");
+        assert_eq!(header_text(&serde_json::json!(3)).as_deref(), Some("3"));
+        assert_eq!(
+            header_text(&serde_json::json!(true)).as_deref(),
+            Some("true")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_text_timeout_sets_the_request_timeout() {
+        let mut node = HttpRequestNode {
+            name: String::new(),
+            url: String::new(),
+            method: "GET".into(),
+            body_path: String::new(),
+            headers: serde_json::json!({}),
+            timeout_ms: 5000,
+        };
+        node.configure(serde_json::json!({"timeout": "1500"}))
+            .await
+            .unwrap();
+        assert_eq!(node.timeout_ms, 1500);
     }
 
     #[test]

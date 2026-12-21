@@ -442,7 +442,7 @@ impl AiAgentNode {
         } else {
             &self.base_url
         };
-        let url = format!("{}/chat/completions", base);
+        let url = format!("{}/chat/completions", base.trim_end_matches('/'));
 
         let mut body = serde_json::json!({
             "model": self.model,
@@ -538,7 +538,7 @@ impl AiAgentNode {
         } else {
             &self.base_url
         };
-        let url = format!("{}/messages", base);
+        let url = format!("{}/messages", base.trim_end_matches('/'));
 
         // Separate system message from conversation messages
         let (system_msg, conv_messages): (Vec<_>, Vec<_>) = messages
@@ -657,7 +657,7 @@ impl AiAgentNode {
         } else {
             &self.base_url
         };
-        let url = format!("{}/api/chat", base);
+        let url = format!("{}/api/chat", base.trim_end_matches('/'));
 
         let mut body = serde_json::json!({
             "model": self.model,
