@@ -23,6 +23,8 @@ export interface FieldDescriptor {
     | "code-editor";
   /** Placeholder text */
   placeholder?: string;
+  /** In the node dialog, offer the Input sample's paths (`{` completion, insert). */
+  inputPaths?: boolean;
   /** Default value if not set */
   defaultValue?: unknown;
   /** For select fields */
@@ -367,8 +369,9 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
   "function:template": {
     type: "code-editor",
     language: "json",
-    placeholder: '{"greeting":"Hello {req.body.name}"}',
-    hint: "JSON with {path} placeholders. Empty passes the message through.",
+    inputPaths: true,
+    placeholder: '{"greeting":"Hello {body.name}"}',
+    hint: "JSON with {path} placeholders. Type { for the input's paths. Empty passes the message through.",
   },
 
   // ─── Structured Output ─────────────────────────────────────────
