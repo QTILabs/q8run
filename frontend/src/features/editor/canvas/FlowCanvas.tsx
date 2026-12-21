@@ -41,6 +41,7 @@ import {
   setMinimap,
 } from "~/state/preferences";
 import { theme } from "~/state/theme";
+import { CONNECTION_RADIUS_PX } from "../nodes/handleHit";
 import { Q8Edge } from "./Q8Edge";
 import { hoveredEdge } from "./canvasHover";
 import { deleteEdges, deleteNodes } from "./deleteActions";
@@ -186,6 +187,8 @@ export function FlowCanvas(props: {
           proOptions={{ hideAttribution: true }}
           fitViewOptions={FIT_VIEW}
           minZoom={0.1}
+          // A drop this close to a handle connects to it.
+          connectionRadius={CONNECTION_RADIUS_PX}
           snapGrid={[20, 20]}
           forceColorMode={theme()}
           // Delete/Backspace is handled by the page so undo history stays in one place.

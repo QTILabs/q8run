@@ -26,6 +26,7 @@
 - The product is renamed q8run ([ADR 0025](decisions/0025-rename-to-q8run.md), accepted); the first release is 0.1.0. Databases created by z8run are not upgraded in place (`q8_binding_id` column, PostgreSQL V23 policies).
 
 ## Log
+- 2026-12-21 — Editor: dragging from an output handle draws an edge (the port name/"+" box beside an output used to cover the handle's right half and took the pointer, so the node moved instead). Port handles have a 24px transparent target, a crosshair cursor, and a 24px snap radius for drops. Checked by unit tests only; not yet tried with a real mouse in a browser.
 - 2026-12-21 — In the function node dialog, typing `{` in the template offers the Input sample's paths, and clicking or dragging a field in the Input list inserts `{path}`. Completion code loads with the lazy code editor chunk. Nothing is persisted.
 - 2026-12-21 — The function node dialog shows the real output of the upstream node (a run in the editor, else the newest stored run; redacted and truncated) as its Input sample, and its Output follows the sample and template live. The preview resolver mirrors the server; both test suites run one shared fixture.
 - 2026-12-21 — A node's output preview (live events and run logs) keeps nested keys, bounded at 2 KiB; the per-message preview is unchanged. The function template resolves in one pass: a value holding `{...}` is no longer re-resolved (it used to loop forever).
