@@ -22,9 +22,11 @@
   <a href="#quick-start">Quick Start</a> | <a href="docs/guides/README.md">User Guides</a>
 </p>
 
+https://github.com/user-attachments/assets/2e31fe06-8d7f-455c-bc2a-57b4c07d5778
+
 <p align="center">
-  <video src="https://github.com/user-attachments/assets/2e31fe06-8d7f-455c-bc2a-57b4c07d5778" controls preload="metadata" width="800"></video><br/>
-  <a href="https://github.com/user-attachments/assets/2e31fe06-8d7f-455c-bc2a-57b4c07d5778">Open the full demo video</a> · <a href="https://raw.githubusercontent.com/QTILabs/q8run/assets/readme-demo/q8run-flow-demo.mp4">Download from assets branch</a>
+  <a href="https://github.com/user-attachments/assets/2e31fe06-8d7f-455c-bc2a-57b4c07d5778">Open the full demo video</a> ·
+  <a href="https://raw.githubusercontent.com/QTILabs/q8run/assets/readme-demo/q8run-flow-demo.mp4">Download from assets branch</a>
 </p>
 
 ---
