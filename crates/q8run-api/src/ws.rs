@@ -136,23 +136,39 @@ pub(crate) fn event_to_json(event: &EngineEvent) -> serde_json::Value {
             "flow_id": flow_id.to_string(),
             "trace_id": trace_id.to_string(),
         }),
-        EngineEvent::NodeStarted { flow_id, node_id } => serde_json::json!({
+        EngineEvent::NodeStarted {
+            flow_id,
+            trace_id,
+            node_id,
+        } => serde_json::json!({
             "type": "node_started",
             "flow_id": flow_id.to_string(),
+            "trace_id": trace_id.to_string(),
             "node_id": node_id.to_string(),
         }),
-        EngineEvent::NodeWaitingExternal { flow_id, node_id } => serde_json::json!({
+        EngineEvent::NodeWaitingExternal {
+            flow_id,
+            trace_id,
+            node_id,
+        } => serde_json::json!({
             "type": "node_waiting_external",
             "flow_id": flow_id.to_string(),
+            "trace_id": trace_id.to_string(),
             "node_id": node_id.to_string(),
         }),
-        EngineEvent::NodeExternalResolved { flow_id, node_id } => serde_json::json!({
+        EngineEvent::NodeExternalResolved {
+            flow_id,
+            trace_id,
+            node_id,
+        } => serde_json::json!({
             "type": "node_external_resolved",
             "flow_id": flow_id.to_string(),
+            "trace_id": trace_id.to_string(),
             "node_id": node_id.to_string(),
         }),
         EngineEvent::NodeCompleted {
             flow_id,
+            trace_id,
             node_id,
             duration_us,
             output_preview,
@@ -160,6 +176,7 @@ pub(crate) fn event_to_json(event: &EngineEvent) -> serde_json::Value {
             let mut v = serde_json::json!({
                 "type": "node_completed",
                 "flow_id": flow_id.to_string(),
+                "trace_id": trace_id.to_string(),
                 "node_id": node_id.to_string(),
                 "duration_us": duration_us,
             });
@@ -168,23 +185,31 @@ pub(crate) fn event_to_json(event: &EngineEvent) -> serde_json::Value {
             }
             v
         }
-        EngineEvent::NodeSkipped { flow_id, node_id } => serde_json::json!({
+        EngineEvent::NodeSkipped {
+            flow_id,
+            trace_id,
+            node_id,
+        } => serde_json::json!({
             "type": "node_skipped",
             "flow_id": flow_id.to_string(),
+            "trace_id": trace_id.to_string(),
             "node_id": node_id.to_string(),
         }),
         EngineEvent::NodeError {
             flow_id,
+            trace_id,
             node_id,
             error,
         } => serde_json::json!({
             "type": "node_error",
             "flow_id": flow_id.to_string(),
+            "trace_id": trace_id.to_string(),
             "node_id": node_id.to_string(),
             "error": error,
         }),
         EngineEvent::MessageSent {
             flow_id,
+            trace_id,
             from_node,
             to_node,
             message_id,
@@ -193,6 +218,7 @@ pub(crate) fn event_to_json(event: &EngineEvent) -> serde_json::Value {
             let mut v = serde_json::json!({
                 "type": "message_sent",
                 "flow_id": flow_id.to_string(),
+                "trace_id": trace_id.to_string(),
                 "from_node": from_node.to_string(),
                 "to_node": to_node.to_string(),
                 "message_id": message_id.to_string(),
@@ -507,15 +533,70 @@ mod tests {
     #[test]
     fn external_wait_events_are_serialized_for_the_editor() {
         let flow_id = uuid::Uuid::now_v7();
+        let trace_id = uuid::Uuid::now_v7();
         let node_id = uuid::Uuid::now_v7();
-        let waiting = event_to_json(&EngineEvent::NodeWaitingExternal { flow_id, node_id });
+        let waiting = event_to_json(&EngineEvent::NodeWaitingExternal {
+            flow_id,
+            trace_id,
+            node_id,
+        });
         assert_eq!(waiting["type"], "node_waiting_external");
         assert_eq!(waiting["flow_id"], flow_id.to_string());
+        assert_eq!(waiting["trace_id"], trace_id.to_string());
         assert_eq!(waiting["node_id"], node_id.to_string());
 
-        let resumed = event_to_json(&EngineEvent::NodeExternalResolved { flow_id, node_id });
+        let resumed = event_to_json(&EngineEvent::NodeExternalResolved {
+            flow_id,
+            trace_id,
+            node_id,
+        });
         assert_eq!(resumed["type"], "node_external_resolved");
         assert_eq!(resumed["flow_id"], flow_id.to_string());
+        assert_eq!(resumed["trace_id"], trace_id.to_string());
         assert_eq!(resumed["node_id"], node_id.to_string());
+    }
+
+    #[test]
+    fn node_and_message_events_include_their_trace() {
+        let flow_id = uuid::Uuid::now_v7();
+        let trace_id = uuid::Uuid::now_v7();
+        let node_id = uuid::Uuid::now_v7();
+        let events = [
+            EngineEvent::NodeStarted {
+                flow_id,
+                trace_id,
+                node_id,
+            },
+            EngineEvent::NodeCompleted {
+                flow_id,
+                trace_id,
+                node_id,
+                duration_us: 10,
+                output_preview: None,
+            },
+            EngineEvent::NodeSkipped {
+                flow_id,
+                trace_id,
+                node_id,
+            },
+            EngineEvent::NodeError {
+                flow_id,
+                trace_id,
+                node_id,
+                error: "failed".into(),
+            },
+            EngineEvent::MessageSent {
+                flow_id,
+                trace_id,
+                from_node: node_id,
+                to_node: node_id,
+                message_id: uuid::Uuid::now_v7(),
+                payload_preview: None,
+            },
+        ];
+
+        for event in events {
+            assert_eq!(event_to_json(&event)["trace_id"], trace_id.to_string());
+        }
     }
 }

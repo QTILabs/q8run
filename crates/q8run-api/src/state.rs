@@ -102,6 +102,8 @@ impl AppState {
             engine.subscribe_events(),
             Arc::clone(&executions),
             instance_id,
+            events.clone(),
+            cluster.clone(),
         );
 
         if cluster.is_some() {
@@ -225,5 +227,117 @@ impl AppState {
                 event_types: manifest.events.clone(),
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use q8run_core::flow::Flow;
+    use q8run_core::node::{Node, PortType};
+    use q8run_storage::credential_vault::SqliteCredentialVault;
+    use q8run_storage::repository::{
+        personal_workspace_id, FlowRepository, UserRecord, UserRepository,
+    };
+    use q8run_storage::sqlite::SqliteStorage;
+    use std::time::Duration;
+    use tokio::time::timeout;
+    use uuid::Uuid;
+
+    async fn next_execution_changed(
+        events: &mut broadcast::Receiver<serde_json::Value>,
+    ) -> serde_json::Value {
+        timeout(Duration::from_secs(5), async {
+            loop {
+                let event = events
+                    .recv()
+                    .await
+                    .expect("application event stream remains open");
+                if event["type"] == "execution_changed" {
+                    return event;
+                }
+            }
+        })
+        .await
+        .expect("execution history change is published")
+    }
+
+    #[tokio::test]
+    async fn execution_changed_notifications_follow_history_writes() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let storage = Arc::new(SqliteStorage::from_pool(pool.clone()));
+        storage.migrate().await.unwrap();
+        let key = Uuid::now_v7().to_string();
+        let vault = Arc::new(SqliteCredentialVault::new(pool, &key));
+        let owner_id = Uuid::now_v7();
+        storage
+            .create_user(&UserRecord {
+                id: owner_id,
+                email: format!("{owner_id}@example.test"),
+                username: format!("user-{}", owner_id.simple()),
+                password_hash: "unused".into(),
+                roles: vec!["user".into()],
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            })
+            .await
+            .unwrap();
+
+        let workspace_id = personal_workspace_id(owner_id);
+        let mut flow = Flow::new("history notification timing");
+        flow.nodes.push(
+            Node::new("Delay", "delay")
+                .with_input("input", PortType::Any)
+                .with_output("output", PortType::Any)
+                .with_config(serde_json::json!({ "delayMs": 500 })),
+        );
+        storage
+            .save_flow_in_workspace(workspace_id, &flow, Some(owner_id))
+            .await
+            .unwrap();
+
+        let state = AppState::new(
+            storage.clone(),
+            storage.clone(),
+            storage.clone(),
+            storage,
+            vault,
+            AppStateConfig {
+                jwt_secret: key,
+                port: 0,
+                cluster: None,
+            },
+        );
+        q8run_core::nodes::register_builtin_nodes(&state.engine).await;
+        let mut notifications = state.events.subscribe();
+        let trace_id = state.engine.execute(flow.clone()).await.unwrap();
+
+        let started = next_execution_changed(&mut notifications).await;
+        assert_eq!(started["flow_id"], flow.id.to_string());
+        assert_eq!(started["trace_id"], trace_id.to_string());
+        let history = state
+            .executions
+            .get_history_in_workspace(workspace_id, flow.id, 10)
+            .await
+            .unwrap();
+        assert_eq!(history[0].trace_id, trace_id);
+        assert_eq!(history[0].status, "running");
+
+        let completed = next_execution_changed(&mut notifications).await;
+        assert_eq!(completed["flow_id"], flow.id.to_string());
+        assert_eq!(completed["trace_id"], trace_id.to_string());
+        let history = state
+            .executions
+            .get_history_in_workspace(workspace_id, flow.id, 10)
+            .await
+            .unwrap();
+        assert_eq!(history[0].trace_id, trace_id);
+        assert_eq!(history[0].status, "completed");
+        assert!(history[0].completed_at.is_some());
     }
 }

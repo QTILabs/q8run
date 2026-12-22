@@ -4,6 +4,7 @@ import {
   type ParentProps,
   createContext,
   createEffect,
+  createMemo,
   createSignal,
   createStore,
   useContext,
@@ -75,6 +76,14 @@ const FLOW_END_EVENTS = [
   "flow_queue_stopped",
 ];
 
+/** Saved-run statuses that mean the run is over. */
+const TERMINAL_RECORD_STATUSES = [
+  "completed",
+  "error",
+  "stopped",
+  "interrupted",
+];
+
 /** Maps an engine event to the status badge its node should show. */
 function statusFor(type: string): NodeStatus | null {
   switch (type) {
@@ -103,8 +112,8 @@ export function createEngineState(deps: EngineDeps) {
     connected: false,
     running: false,
     logs: [] as EngineLogEntry[],
-    /** Accumulated streaming text by engine node id. */
-    streamingNodes: {} as Record<string, string>,
+    /** Trace of the run on show: set by the open flow's latest `flow_started`. */
+    trace: null as string | null,
     /** Editors per flow, from presence frames. */
     presence: {} as Record<string, FlowPresenceUser[]>,
     /** Messages the last run sent along each connection, `source>target` canvas ids. */
@@ -119,7 +128,8 @@ export function createEngineState(deps: EngineDeps) {
   // variables; the store mirrors it for display.
   let logCounter = 0;
   let logs: EngineLogEntry[] = [];
-  let streaming: Record<string, string> = {};
+  /** Flow whose run state is on show; a change drops that state. */
+  let shownFlow: string | null = null;
   /** Engine id → canvas id from the last start response (a supplement). */
   let startedMap: NodeMap = {};
   /** Node events that arrived before any mapping could place them. */
@@ -216,27 +226,35 @@ export function createEngineState(deps: EngineDeps) {
     }
   };
 
+  /** Whether the event belongs to the run on show: tagged with its trace and not another flow's. */
+  const isVisible = (event: EngineEvent) => {
+    const flowId = deps.flowId();
+    return (
+      !!flowId &&
+      !!event.trace_id &&
+      event.trace_id === lastTrace &&
+      (!event.flow_id || event.flow_id === flowId)
+    );
+  };
+
+  /** Keeps success/error visible for a moment, then resets nodes to idle. */
+  const finishRun = () => {
+    setState((s) => {
+      s.running = false;
+    });
+    clearTimeout(resetTimer ?? undefined);
+    resetTimer = setTimeout(() => {
+      deps.resetAllNodeStatus();
+      resetTimer = null;
+    }, STATUS_RESET_MS);
+  };
+
   const addLog = (event: EngineEvent) => {
-    // Stream chunks accumulate per node instead of creating a log row each.
-    if (event.type === "stream_chunk") {
-      const nodeId = event.node_id;
-      if (nodeId) {
-        if (event.done) {
-          const { [nodeId]: _done, ...rest } = streaming;
-          streaming = rest;
-        } else if (event.chunk) {
-          streaming = {
-            ...streaming,
-            [nodeId]: (streaming[nodeId] ?? "") + event.chunk,
-          };
-          const node = resolveNode(nodeId);
-          if (node) deps.setNodeStatus(node.canvasId, "running");
-        }
-        const next = streaming;
-        setState((s) => {
-          s.streamingNodes = next;
-        });
-      }
+    // Stream chunks carry no trace, so they can't be attributed to a run.
+    if (event.type === "stream_chunk") return;
+    // Cache-only notification, not something to display.
+    if (event.type === "execution_changed") {
+      deps.onEvent?.(event);
       return;
     }
 
@@ -252,55 +270,48 @@ export function createEngineState(deps: EngineDeps) {
       s.logs = nextLogs;
     });
 
-    if (event.type === "message_sent" && event.from_node && event.to_node) {
-      const from = resolveNode(event.from_node);
-      const to = resolveNode(event.to_node);
-      if (from && to) {
-        const key = `${from.canvasId}>${to.canvasId}`;
-        setState((s) => {
-          s.edgeItems[key] = (s.edgeItems[key] ?? 0) + 1;
-        });
-      }
-    }
-
     if (event.type === "flow_started") {
-      // A run that waited on something external resumes under the same trace.
-      // It carries on from what the run already did instead of starting over.
-      const resumed = !!event.trace_id && event.trace_id === lastTrace;
-      lastTrace = event.trace_id ?? null;
-      setState((s) => {
-        s.running = true;
-        s.replay = null;
-        if (!resumed) {
-          s.edgeItems = {};
-          s.nodeRuns = [];
-        }
-      });
-      if (resumed) {
-        if (resetTimer) {
-          clearTimeout(resetTimer);
-          resetTimer = null;
-        }
-      } else {
-        pendingNodeEvents = []; // clear any stale queue
-        deps.resetAllNodeStatus();
-      }
-    } else if (FLOW_END_EVENTS.includes(event.type)) {
-      setState((s) => {
-        s.running = false;
-      });
-      // Keep success/error visible for a moment, then reset to idle.
-      if (resetTimer) clearTimeout(resetTimer);
-      resetTimer = setTimeout(() => {
-        deps.resetAllNodeStatus();
+      if (event.trace_id && event.flow_id === deps.flowId()) {
+        // A run that waited on something external resumes under the same trace.
+        // It carries on from what the run already did instead of starting over.
+        const resumed = event.trace_id === lastTrace;
+        lastTrace = event.trace_id;
+        clearTimeout(resetTimer ?? undefined);
         resetTimer = null;
-      }, STATUS_RESET_MS);
-    }
-
-    // Unplaced events (start response still in flight, or another flow's)
-    // wait for `setNodeMap`; the next flow_started drops them.
-    if (event.node_id && !applyNodeEvent(event)) {
-      pendingNodeEvents = [...pendingNodeEvents, event].slice(-MAX_LOG_ENTRIES);
+        setState((s) => {
+          s.trace = lastTrace;
+          s.running = true;
+          s.replay = null;
+          if (!resumed) {
+            s.edgeItems = {};
+            s.nodeRuns = [];
+          }
+        });
+        if (!resumed) {
+          startedMap = {};
+          pendingNodeEvents = []; // clear any stale queue
+          deps.resetAllNodeStatus();
+        }
+      }
+    } else if (isVisible(event)) {
+      if (event.type === "message_sent" && event.from_node && event.to_node) {
+        const from = resolveNode(event.from_node);
+        const to = resolveNode(event.to_node);
+        if (from && to) {
+          const key = `${from.canvasId}>${to.canvasId}`;
+          setState((s) => {
+            s.edgeItems[key] = (s.edgeItems[key] ?? 0) + 1;
+          });
+        }
+      }
+      if (FLOW_END_EVENTS.includes(event.type)) finishRun();
+      // Unplaced events (start response still in flight) wait for
+      // `setNodeMap`; the next new trace drops them.
+      if (event.node_id && !applyNodeEvent(event)) {
+        pendingNodeEvents = [...pendingNodeEvents, event].slice(
+          -MAX_LOG_ENTRIES,
+        );
+      }
     }
     deps.onEvent?.(event);
   };
@@ -312,25 +323,38 @@ export function createEngineState(deps: EngineDeps) {
     });
   };
 
-  /** Drops everything bound to the current socket/workspace. */
-  const reset = () => {
+  /** Drops the live/replay canvas state; workspace queue log and presence stay. */
+  const resetFlowView = () => {
     lastTrace = null;
-    logs = [];
     startedMap = {};
-    streaming = {};
     pendingNodeEvents = [];
-    if (resetTimer) {
-      clearTimeout(resetTimer);
-      resetTimer = null;
-    }
+    clearTimeout(resetTimer ?? undefined);
+    resetTimer = null;
     setState((s) => {
-      s.logs = [];
+      s.trace = null;
       s.running = false;
-      s.streamingNodes = {};
-      s.presence = {};
       s.edgeItems = {};
       s.nodeRuns = [];
       s.replay = null;
+    });
+  };
+
+  createEffect(
+    () => deps.flowId(),
+    (flowId) => {
+      if (flowId === shownFlow) return;
+      shownFlow = flowId;
+      resetFlowView();
+    },
+  );
+
+  /** Drops everything bound to the current socket/workspace. */
+  const reset = () => {
+    logs = [];
+    resetFlowView();
+    setState((s) => {
+      s.logs = [];
+      s.presence = {};
     });
   };
 
@@ -355,10 +379,11 @@ export function createEngineState(deps: EngineDeps) {
         unplaced++;
         continue;
       }
-      // Runs recorded before node errors were reported can show the failing
-      // node as still running; in a failed run that node is the one that failed.
+      // Terminal runs must not leave their last node looking active.
       const unfinished =
-        entry.status === "running" && record.status === "error";
+        entry.status === "running" &&
+        TERMINAL_RECORD_STATUSES.includes(record.status) &&
+        record.status !== "completed";
       const status = unfinished ? "error" : nodeStatusFromLog(entry.status);
       deps.setNodeStatus(node.canvasId, status);
       runs.push({
@@ -421,6 +446,8 @@ export function createEngineState(deps: EngineDeps) {
   return {
     state,
     addLog,
+    liveLogs,
+    reconcileExecutionHistory,
     clearPresence,
     clearLogs,
     showRun,
@@ -463,6 +490,7 @@ function createEngineSocket(
   engine: EngineState,
   slug: Accessor<string | null>,
   enabled: Accessor<boolean>,
+  onOpen: (workspace: string) => void,
 ) {
   const [socket, setSocket] = createSignal<WebSocket | null>(null);
 
@@ -483,6 +511,7 @@ function createEngineSocket(
           delay = RECONNECT_MS;
           setSocket(ws);
           engine.setConnected(true);
+          onOpen(workspace);
         };
         ws.onmessage = (e) => {
           if (current !== ws) return;
@@ -555,11 +584,17 @@ function syncQueryCache(
           : old,
     );
   }
+  if (event.type === "execution_changed") {
+    // The record is written: refresh exactly this flow's history.
+    if (event.trace_id) {
+      void queryClient.invalidateQueries({
+        queryKey: qk.executions(slug, flowId),
+      });
+    }
+    return;
+  }
   if (event.type === "flow_started" || FLOW_END_EVENTS.includes(event.type)) {
     void queryClient.invalidateQueries({ queryKey: qk.flows(slug) });
-    void queryClient.invalidateQueries({
-      queryKey: qk.executions(slug, flowId),
-    });
   }
   if (event.type === "flow_queued") {
     void queryClient.invalidateQueries({ queryKey: qk.flows(slug) });
@@ -593,6 +628,10 @@ export function EngineProvider(props: ParentProps) {
     engine,
     auth.activeSlug,
     () => auth.user() !== null,
+    (workspace) =>
+      void queryClient.invalidateQueries({
+        queryKey: qk.executionHistory(workspace),
+      }),
   );
 
   return (

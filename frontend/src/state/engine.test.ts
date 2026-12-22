@@ -61,13 +61,21 @@ function setup() {
 describe("external execution status", () => {
   it("shows waiting state until the external call resolves", () => {
     const { editor, engine } = setup();
+    engine.addLog({ type: "flow_started", flow_id: "flow-1", trace_id: "t1" });
     engine.setNodeMap({ [CANVAS_ID]: ENGINE_ID });
-
-    engine.addLog({ type: "node_waiting_external", node_id: ENGINE_ID });
+    engine.addLog({
+      type: "node_waiting_external",
+      node_id: ENGINE_ID,
+      trace_id: "t1",
+    });
     flush();
     expect(editor.meta.nodeStatus[CANVAS_ID]).toBe("waiting_external");
 
-    engine.addLog({ type: "node_external_resolved", node_id: ENGINE_ID });
+    engine.addLog({
+      type: "node_external_resolved",
+      node_id: ENGINE_ID,
+      trace_id: "t1",
+    });
     flush();
     expect(editor.meta.nodeStatus[CANVAS_ID]).toBe("success");
   });
@@ -75,10 +83,14 @@ describe("external execution status", () => {
   it("clears running state when a queued external job is stopped", () => {
     vi.useFakeTimers();
     const { engine } = setup();
-    engine.setRunning(true);
+    engine.addLog({ type: "flow_started", flow_id: "flow-1", trace_id: "t1" });
     flush();
 
-    engine.addLog({ type: "flow_queue_stopped", flow_id: "flow-1" });
+    engine.addLog({
+      type: "flow_queue_stopped",
+      flow_id: "flow-1",
+      trace_id: "t1",
+    });
     flush();
 
     expect(engine.state.running).toBe(false);
@@ -146,13 +158,17 @@ describe("engine events for a loaded deployed flow", () => {
     expect(engine.resolveNode(ENGINE_A)?.label).toBe("Parse order");
     expect(engine.resolveNode(ENGINE_B)?.label).toBe("Notify");
 
-    engine.addLog({ type: "flow_started", flow_id: FLOW_ID });
-    engine.addLog({ type: "node_started", node_id: ENGINE_A });
+    engine.addLog({ type: "flow_started", flow_id: FLOW_ID, trace_id: "t1" });
+    engine.addLog({ type: "node_started", node_id: ENGINE_A, trace_id: "t1" });
     flush();
     expect(editor.meta.nodeStatus.node_a).toBe("running");
 
-    engine.addLog({ type: "node_completed", node_id: ENGINE_A });
-    engine.addLog({ type: "node_error", node_id: ENGINE_B });
+    engine.addLog({
+      type: "node_completed",
+      node_id: ENGINE_A,
+      trace_id: "t1",
+    });
+    engine.addLog({ type: "node_error", node_id: ENGINE_B, trace_id: "t1" });
     flush();
     expect(editor.meta.nodeStatus.node_a).toBe("success");
     expect(editor.meta.nodeStatus.node_b).toBe("error");
@@ -160,10 +176,11 @@ describe("engine events for a loaded deployed flow", () => {
 
   it("counts the messages a run sends over each connection, reset by the next run", () => {
     const { engine } = loadDeployed();
-    engine.addLog({ type: "flow_started", flow_id: FLOW_ID });
+    engine.addLog({ type: "flow_started", flow_id: FLOW_ID, trace_id: "t1" });
     const send = () =>
       engine.addLog({
         type: "message_sent",
+        trace_id: "t1",
         from_node: ENGINE_A,
         to_node: ENGINE_B,
       });
@@ -174,7 +191,7 @@ describe("engine events for a loaded deployed flow", () => {
     flush();
     expect(engine.state.edgeItems["node_a>node_b"]).toBe(2);
 
-    engine.addLog({ type: "flow_started", flow_id: FLOW_ID });
+    engine.addLog({ type: "flow_started", flow_id: FLOW_ID, trace_id: "t2" });
     flush();
     expect(engine.state.edgeItems["node_a>node_b"]).toBeUndefined();
   });
@@ -182,16 +199,28 @@ describe("engine events for a loaded deployed flow", () => {
   it("keeps what a run did when it resumes under the same trace after a wait", () => {
     const { editor, engine } = loadDeployed();
     engine.addLog({ type: "flow_started", flow_id: FLOW_ID, trace_id: "t1" });
-    engine.addLog({ type: "node_started", node_id: ENGINE_A });
-    engine.addLog({ type: "node_completed", node_id: ENGINE_A });
-    engine.addLog({ type: "node_started", node_id: ENGINE_B });
-    engine.addLog({ type: "node_waiting_external", node_id: ENGINE_B });
+    engine.addLog({ type: "node_started", node_id: ENGINE_A, trace_id: "t1" });
+    engine.addLog({
+      type: "node_completed",
+      node_id: ENGINE_A,
+      trace_id: "t1",
+    });
+    engine.addLog({ type: "node_started", node_id: ENGINE_B, trace_id: "t1" });
+    engine.addLog({
+      type: "node_waiting_external",
+      node_id: ENGINE_B,
+      trace_id: "t1",
+    });
     flush();
     expect(editor.meta.nodeStatus.node_b).toBe("waiting_external");
 
     // The continuation: same trace, the waiting node resolves, the flow ends.
     engine.addLog({ type: "flow_started", flow_id: FLOW_ID, trace_id: "t1" });
-    engine.addLog({ type: "node_external_resolved", node_id: ENGINE_B });
+    engine.addLog({
+      type: "node_external_resolved",
+      node_id: ENGINE_B,
+      trace_id: "t1",
+    });
     engine.addLog({ type: "flow_completed", flow_id: FLOW_ID, trace_id: "t1" });
     flush();
     expect(editor.meta.nodeStatus.node_a).toBe("success");
@@ -210,16 +239,22 @@ describe("engine events for a loaded deployed flow", () => {
 
   it("lists what each node did in the run, with duration, output and error", () => {
     const { engine } = loadDeployed();
-    engine.addLog({ type: "flow_started", flow_id: FLOW_ID });
-    engine.addLog({ type: "node_started", node_id: ENGINE_A });
+    engine.addLog({ type: "flow_started", flow_id: FLOW_ID, trace_id: "t1" });
+    engine.addLog({ type: "node_started", node_id: ENGINE_A, trace_id: "t1" });
     engine.addLog({
       type: "node_completed",
       node_id: ENGINE_A,
+      trace_id: "t1",
       duration_us: 1500,
       output: { order: 7 },
     });
-    engine.addLog({ type: "node_started", node_id: ENGINE_B });
-    engine.addLog({ type: "node_error", node_id: ENGINE_B, error: "boom" });
+    engine.addLog({ type: "node_started", node_id: ENGINE_B, trace_id: "t1" });
+    engine.addLog({
+      type: "node_error",
+      node_id: ENGINE_B,
+      trace_id: "t1",
+      error: "boom",
+    });
     flush();
 
     expect(engine.state.nodeRuns).toMatchObject([
@@ -232,7 +267,7 @@ describe("engine events for a loaded deployed flow", () => {
       { canvasId: "node_b", status: "error", error: "boom" },
     ]);
 
-    engine.addLog({ type: "flow_started", flow_id: FLOW_ID });
+    engine.addLog({ type: "flow_started", flow_id: FLOW_ID, trace_id: "t2" });
     flush();
     expect(engine.state.nodeRuns).toEqual([]);
   });
@@ -327,7 +362,7 @@ describe("engine events for a loaded deployed flow", () => {
       expect(engine.state.replay).toBeNull();
 
       engine.showRun(record(log));
-      engine.addLog({ type: "flow_started", flow_id: FLOW_ID });
+      engine.addLog({ type: "flow_started", flow_id: FLOW_ID, trace_id: "t1" });
       flush();
       expect(engine.state.replay).toBeNull();
       expect(engine.state.nodeRuns).toEqual([]);
@@ -338,21 +373,24 @@ describe("engine events for a loaded deployed flow", () => {
     const { editor, engine } = loadDeployed();
     // First start: mapping covers only node_a.
     engine.setNodeMap({ node_a: ENGINE_A });
+    engine.addLog({ type: "flow_started", flow_id: FLOW_ID, trace_id: "t1" });
 
     editor.updateNodeData("node_a", { label: "Parse order v2" });
     flush();
     expect(engine.resolveNode(ENGINE_A)?.label).toBe("Parse order v2");
 
     // node_b was added after that start; its events still land on the canvas.
-    engine.addLog({ type: "node_started", node_id: ENGINE_B });
+    engine.addLog({ type: "node_started", node_id: ENGINE_B, trace_id: "t1" });
     flush();
     expect(editor.meta.nodeStatus.node_b).toBe("running");
   });
 
   it("ignores events of nodes that are not on this canvas", () => {
     const { editor, engine } = loadDeployed();
+    engine.addLog({ type: "flow_started", flow_id: FLOW_ID, trace_id: "t1" });
     engine.addLog({
       type: "node_started",
+      trace_id: "t1",
       node_id: "00000000-0000-5000-8000-000000000000",
     });
     flush();

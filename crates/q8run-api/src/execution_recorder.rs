@@ -9,8 +9,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::cluster::PgClusterCoordinator;
+use crate::event_fanout;
 use q8run_core::engine::EngineEvent;
 use q8run_storage::repository::ExecutionRepository;
+use serde_json::{json, Value};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::Receiver;
 use tracing::{debug, warn};
@@ -32,10 +35,8 @@ struct NodeRecord {
 /// What one run did, per node and per connection, for replay in the editor.
 ///
 /// Keys are engine node ids (`uuid_v5(flow id, canvas id)`), which the editor
-/// maps back to canvas nodes. Node events carry no trace id, so a run is only
-/// attributed events while it is the one run of its flow in flight; if another
-/// run of the same flow overlaps, both are marked `partial` instead of
-/// recording events that may belong to the other run.
+/// maps back to canvas nodes. Trace ids route events to their exact execution,
+/// including overlapping runs. A lagged event stream marks active runs partial.
 #[derive(Debug, Default)]
 struct RunLog {
     nodes: BTreeMap<Uuid, NodeRecord>,
@@ -153,36 +154,48 @@ struct InFlight {
     log: RunLog,
 }
 
-/// Routes a node/message event to the one in-flight run of its flow.
+/// Routes a node/message event to its trace's in-flight run.
 fn route_event(in_flight: &mut HashMap<Uuid, InFlight>, event: &EngineEvent) {
-    let flow_id = event.flow_id();
-    let traces: Vec<Uuid> = in_flight
-        .iter()
-        .filter(|(_, run)| run.flow_id == flow_id)
-        .map(|(trace, _)| *trace)
-        .collect();
-    match traces.as_slice() {
-        [] => {}
-        [only] => {
-            if let Some(run) = in_flight.get_mut(only) {
-                run.log.apply(event);
-            }
-        }
-        overlapping => {
-            for trace in overlapping {
-                if let Some(run) = in_flight.get_mut(trace) {
-                    run.log.partial = true;
-                }
-            }
+    let Some(trace_id) = event.trace_id() else {
+        return;
+    };
+    if let Some(run) = in_flight.get_mut(&trace_id) {
+        if run.flow_id == event.flow_id() {
+            run.log.apply(event);
         }
     }
 }
 
+fn take_matching(
+    in_flight: &mut HashMap<Uuid, InFlight>,
+    flow_id: Uuid,
+    trace_id: Uuid,
+) -> Option<InFlight> {
+    if in_flight
+        .get(&trace_id)
+        .is_some_and(|run| run.flow_id == flow_id)
+    {
+        in_flight.remove(&trace_id)
+    } else {
+        None
+    }
+}
+
+fn execution_changed_event(flow_id: Uuid, trace_id: Uuid) -> Value {
+    json!({
+        "type": "execution_changed",
+        "flow_id": flow_id.to_string(),
+        "trace_id": trace_id.to_string(),
+    })
+}
+
 /// Spawns the recorder and keeps active execution ownership leases alive.
 pub fn spawn(
-    mut events: Receiver<EngineEvent>,
+    mut engine_events: Receiver<EngineEvent>,
     executions: Arc<dyn ExecutionRepository>,
     owner_id: Uuid,
+    client_events: tokio::sync::broadcast::Sender<Value>,
+    cluster: Option<Arc<PgClusterCoordinator>>,
 ) {
     tokio::spawn(async move {
         let mut in_flight: HashMap<Uuid, InFlight> = HashMap::new();
@@ -196,63 +209,89 @@ pub fn spawn(
                         warn!(%error, %owner_id, "Failed to refresh execution owner lease");
                     }
                 }
-                received = events.recv() => match received {
+                received = engine_events.recv() => match received {
                     Ok(EngineEvent::FlowStarted { flow_id, trace_id }) => {
                         if in_flight.contains_key(&trace_id) {
                             continue;
                         }
                         match executions.record_start(flow_id, trace_id, owner_id).await {
                             Ok(execution_id) => {
-                                // A second run of the same flow makes node events
-                                // ambiguous; both runs are then recorded as partial.
-                                let overlaps = in_flight.values().any(|run| run.flow_id == flow_id);
-                                if overlaps {
-                                    for run in in_flight.values_mut().filter(|run| run.flow_id == flow_id) {
-                                        run.log.partial = true;
-                                    }
-                                }
-                                let log = RunLog {
-                                    partial: overlaps,
-                                    ..RunLog::default()
-                                };
-                                in_flight.insert(trace_id, InFlight { execution_id, flow_id, log });
+                                in_flight.insert(
+                                    trace_id,
+                                    InFlight {
+                                        execution_id,
+                                        flow_id,
+                                        log: RunLog::default(),
+                                    },
+                                );
+                                event_fanout::publish(
+                                    &client_events,
+                                    cluster.as_deref(),
+                                    flow_id,
+                                    execution_changed_event(flow_id, trace_id),
+                                )
+                                .await;
                             }
                             Err(error) => warn!(%error, %flow_id, "Failed to record execution start"),
                         }
                     }
-                    Ok(EngineEvent::FlowCompleted { trace_id, duration_ms, .. }) => {
-                        if let Some(run) = in_flight.remove(&trace_id) {
-                            if let Err(error) = executions
+                    Ok(EngineEvent::FlowCompleted { flow_id, trace_id, duration_ms }) => {
+                        if let Some(run) = take_matching(&mut in_flight, flow_id, trace_id) {
+                            match executions
                                 .record_completion(run.execution_id, owner_id, "completed", duration_ms, None, &run.log.to_json())
                                 .await
                             {
-                                warn!(%error, "Failed to record execution completion");
+                                Ok(()) => event_fanout::publish(
+                                    &client_events,
+                                    cluster.as_deref(),
+                                    flow_id,
+                                    execution_changed_event(flow_id, trace_id),
+                                )
+                                .await,
+                                Err(error) => warn!(%error, %flow_id, %trace_id, "Failed to record execution completion"),
                             }
                         }
                     }
-                    Ok(EngineEvent::FlowError { trace_id, error, .. }) => {
-                        if let Some(run) = in_flight.remove(&trace_id) {
-                            if let Err(record_error) = executions
+                    Ok(EngineEvent::FlowError { flow_id, trace_id, error }) => {
+                        if let Some(run) = take_matching(&mut in_flight, flow_id, trace_id) {
+                            match executions
                                 .record_completion(run.execution_id, owner_id, "error", 0, Some(&error), &run.log.to_json())
                                 .await
                             {
-                                warn!(%record_error, "Failed to record execution error");
+                                Ok(()) => event_fanout::publish(
+                                    &client_events,
+                                    cluster.as_deref(),
+                                    flow_id,
+                                    execution_changed_event(flow_id, trace_id),
+                                )
+                                .await,
+                                Err(record_error) => warn!(%record_error, %flow_id, %trace_id, "Failed to record execution error"),
                             }
                         }
                     }
-                    Ok(EngineEvent::FlowStopped { trace_id, duration_ms, .. }) => {
-                        if let Some(run) = in_flight.remove(&trace_id) {
-                            if let Err(error) = executions
+                    Ok(EngineEvent::FlowStopped { flow_id, trace_id, duration_ms }) => {
+                        if let Some(run) = take_matching(&mut in_flight, flow_id, trace_id) {
+                            match executions
                                 .record_completion(run.execution_id, owner_id, "stopped", duration_ms, None, &run.log.to_json())
                                 .await
                             {
-                                warn!(%error, "Failed to record stopped execution");
+                                Ok(()) => event_fanout::publish(
+                                    &client_events,
+                                    cluster.as_deref(),
+                                    flow_id,
+                                    execution_changed_event(flow_id, trace_id),
+                                )
+                                .await,
+                                Err(error) => warn!(%error, %flow_id, %trace_id, "Failed to record stopped execution"),
                             }
                         }
                     }
                     Ok(event) => route_event(&mut in_flight, &event),
                     Err(RecvError::Lagged(missed)) => {
-                        warn!(missed, "Execution recorder lagged; some runs may be unrecorded");
+                        for run in in_flight.values_mut() {
+                            run.log.partial = true;
+                        }
+                        warn!(missed, "Execution recorder lagged; active runs marked partial");
                     }
                     Err(RecvError::Closed) => {
                         debug!("Engine event stream closed; execution recorder stopping");
@@ -292,7 +331,14 @@ pub fn spawn_stale_reaper(executions: Arc<dyn ExecutionRepository>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Utc;
+    use q8run_core::flow::Flow;
+    use q8run_storage::repository::{
+        personal_workspace_id, FlowRepository, UserRecord, UserRepository,
+    };
+    use q8run_storage::sqlite::SqliteStorage;
     use serde_json::json;
+    use tokio::sync::broadcast;
 
     fn ids() -> (Uuid, Uuid, Uuid) {
         (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7())
@@ -301,13 +347,16 @@ mod tests {
     #[test]
     fn records_node_outcomes_and_messages_per_connection() {
         let (flow, a, b) = ids();
+        let trace = Uuid::now_v7();
         let mut log = RunLog::default();
         log.apply(&EngineEvent::NodeStarted {
             flow_id: flow,
+            trace_id: trace,
             node_id: a,
         });
         log.apply(&EngineEvent::NodeCompleted {
             flow_id: flow,
+            trace_id: trace,
             node_id: a,
             duration_us: 1200,
             output_preview: Some(json!({ "ok": true })),
@@ -315,6 +364,7 @@ mod tests {
         for _ in 0..2 {
             log.apply(&EngineEvent::MessageSent {
                 flow_id: flow,
+                trace_id: trace,
                 from_node: a,
                 to_node: b,
                 message_id: Uuid::now_v7(),
@@ -323,10 +373,10 @@ mod tests {
         }
         log.apply(&EngineEvent::NodeError {
             flow_id: flow,
+            trace_id: trace,
             node_id: b,
             error: "boom".into(),
         });
-
         let value = log.to_json();
         assert_eq!(value["version"], 1);
         assert_eq!(value["partial"], false);
@@ -344,13 +394,16 @@ mod tests {
     #[test]
     fn a_resolved_external_wait_is_recorded_as_completed() {
         let (flow, a, _) = ids();
+        let trace = Uuid::now_v7();
         let mut log = RunLog::default();
         log.apply(&EngineEvent::NodeStarted {
             flow_id: flow,
+            trace_id: trace,
             node_id: a,
         });
         log.apply(&EngineEvent::NodeWaitingExternal {
             flow_id: flow,
+            trace_id: trace,
             node_id: a,
         });
         assert_eq!(
@@ -359,6 +412,7 @@ mod tests {
         );
         log.apply(&EngineEvent::NodeExternalResolved {
             flow_id: flow,
+            trace_id: trace,
             node_id: a,
         });
         assert_eq!(log.to_json()["nodes"][a.to_string()]["status"], "completed");
@@ -367,11 +421,13 @@ mod tests {
     #[test]
     fn oversized_logs_drop_outputs_and_say_so() {
         let (flow, _, _) = ids();
+        let trace = Uuid::now_v7();
         let mut log = RunLog::default();
         let big = "x".repeat(2_000);
         for _ in 0..200 {
             log.apply(&EngineEvent::NodeCompleted {
                 flow_id: flow,
+                trace_id: trace,
                 node_id: Uuid::now_v7(),
                 duration_us: 1,
                 output_preview: Some(json!({ "blob": big })),
@@ -385,9 +441,12 @@ mod tests {
     }
 
     #[test]
-    fn overlapping_runs_of_one_flow_are_partial_and_get_no_events() {
-        let (flow, node, _) = ids();
-        let (first, second, other) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    fn same_flow_traces_keep_event_logs_separate() {
+        let (flow, first_node, second_node) = ids();
+        let first = Uuid::now_v7();
+        let second = Uuid::now_v7();
+        let other_flow = Uuid::now_v7();
+        let other_trace = Uuid::now_v7();
         let mut in_flight = HashMap::new();
         for trace in [first, second] {
             in_flight.insert(
@@ -400,10 +459,10 @@ mod tests {
             );
         }
         in_flight.insert(
-            other,
+            other_trace,
             InFlight {
                 execution_id: Uuid::now_v7(),
-                flow_id: Uuid::now_v7(),
+                flow_id: other_flow,
                 log: RunLog::default(),
             },
         );
@@ -412,18 +471,104 @@ mod tests {
             &mut in_flight,
             &EngineEvent::NodeStarted {
                 flow_id: flow,
+                trace_id: first,
+                node_id: first_node,
+            },
+        );
+        route_event(
+            &mut in_flight,
+            &EngineEvent::MessageSent {
+                flow_id: flow,
+                trace_id: first,
+                from_node: first_node,
+                to_node: second_node,
+                message_id: Uuid::now_v7(),
+                payload_preview: None,
+            },
+        );
+        route_event(
+            &mut in_flight,
+            &EngineEvent::NodeCompleted {
+                flow_id: flow,
+                trace_id: first,
+                node_id: first_node,
+                duration_us: 10,
+                output_preview: Some(json!({ "run": "first" })),
+            },
+        );
+        route_event(
+            &mut in_flight,
+            &EngineEvent::NodeStarted {
+                flow_id: flow,
+                trace_id: second,
+                node_id: second_node,
+            },
+        );
+        route_event(
+            &mut in_flight,
+            &EngineEvent::MessageSent {
+                flow_id: flow,
+                trace_id: second,
+                from_node: second_node,
+                to_node: first_node,
+                message_id: Uuid::now_v7(),
+                payload_preview: None,
+            },
+        );
+        route_event(
+            &mut in_flight,
+            &EngineEvent::NodeCompleted {
+                flow_id: flow,
+                trace_id: second,
+                node_id: second_node,
+                duration_us: 20,
+                output_preview: Some(json!({ "run": "second" })),
+            },
+        );
+
+        let first_log = &in_flight[&first].log;
+        assert!(!first_log.partial);
+        assert_eq!(first_log.nodes.len(), 1);
+        assert_eq!(
+            first_log.nodes[&first_node].output,
+            Some(json!({ "run": "first" }))
+        );
+        assert_eq!(first_log.edges[&format!("{first_node}>{second_node}")], 1);
+
+        let second_log = &in_flight[&second].log;
+        assert!(!second_log.partial);
+        assert_eq!(second_log.nodes.len(), 1);
+        assert_eq!(
+            second_log.nodes[&second_node].output,
+            Some(json!({ "run": "second" }))
+        );
+        assert_eq!(second_log.edges[&format!("{second_node}>{first_node}")], 1);
+        assert!(in_flight[&other_trace].log.nodes.is_empty());
+    }
+
+    #[test]
+    fn terminal_event_must_match_flow_and_trace() {
+        let (flow, node, _) = ids();
+        let trace = Uuid::now_v7();
+        let mut in_flight = HashMap::from([(
+            trace,
+            InFlight {
+                execution_id: Uuid::now_v7(),
+                flow_id: flow,
+                log: RunLog::default(),
+            },
+        )]);
+        assert!(take_matching(&mut in_flight, Uuid::now_v7(), trace).is_none());
+        assert!(take_matching(&mut in_flight, flow, Uuid::now_v7()).is_none());
+        route_event(
+            &mut in_flight,
+            &EngineEvent::NodeSkipped {
+                flow_id: flow,
+                trace_id: trace,
                 node_id: node,
             },
         );
-        for trace in [first, second] {
-            let run = &in_flight[&trace];
-            assert!(run.log.partial, "overlap must be flagged");
-            assert!(
-                run.log.nodes.is_empty(),
-                "ambiguous events must not be attributed"
-            );
-        }
-        assert!(!in_flight[&other].log.partial);
+        assert!(take_matching(&mut in_flight, flow, trace).is_some());
     }
 
     #[test]
@@ -443,12 +588,178 @@ mod tests {
             &mut in_flight,
             &EngineEvent::NodeSkipped {
                 flow_id: flow,
+                trace_id: trace,
                 node_id: node,
             },
         );
         assert_eq!(
             in_flight[&trace].log.to_json()["nodes"][node.to_string()]["status"],
             "skipped"
+        );
+    }
+
+    #[tokio::test]
+    async fn overlapping_runs_resume_and_complete_by_trace() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let storage = Arc::new(SqliteStorage::from_pool(pool));
+        storage.migrate().await.unwrap();
+        let owner_id = Uuid::now_v7();
+        storage
+            .create_user(&UserRecord {
+                id: owner_id,
+                email: format!("{owner_id}@example.test"),
+                username: format!("user-{}", owner_id.simple()),
+                password_hash: "unused".into(),
+                roles: vec!["user".into()],
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            })
+            .await
+            .unwrap();
+        let flow = Flow::new("overlapping trace logs");
+        let workspace_id = personal_workspace_id(owner_id);
+        storage
+            .save_flow_in_workspace(workspace_id, &flow, Some(owner_id))
+            .await
+            .unwrap();
+
+        let (engine_events, recorder_events) = broadcast::channel(32);
+        let (client_events, mut notifications) = broadcast::channel(16);
+        spawn(
+            recorder_events,
+            storage.clone(),
+            owner_id,
+            client_events,
+            None,
+        );
+
+        let first_trace = Uuid::now_v7();
+        let second_trace = Uuid::now_v7();
+        let first_node = Uuid::now_v7();
+        let second_node = Uuid::now_v7();
+        for event in [
+            EngineEvent::FlowStarted {
+                flow_id: flow.id,
+                trace_id: first_trace,
+            },
+            EngineEvent::FlowStarted {
+                flow_id: flow.id,
+                trace_id: second_trace,
+            },
+            EngineEvent::NodeStarted {
+                flow_id: flow.id,
+                trace_id: first_trace,
+                node_id: first_node,
+            },
+            EngineEvent::MessageSent {
+                flow_id: flow.id,
+                trace_id: first_trace,
+                from_node: first_node,
+                to_node: second_node,
+                message_id: Uuid::now_v7(),
+                payload_preview: None,
+            },
+            EngineEvent::NodeStarted {
+                flow_id: flow.id,
+                trace_id: second_trace,
+                node_id: second_node,
+            },
+            EngineEvent::MessageSent {
+                flow_id: flow.id,
+                trace_id: second_trace,
+                from_node: second_node,
+                to_node: first_node,
+                message_id: Uuid::now_v7(),
+                payload_preview: None,
+            },
+            // Resuming the first trace must keep its already-recorded edge.
+            EngineEvent::FlowStarted {
+                flow_id: flow.id,
+                trace_id: first_trace,
+            },
+            EngineEvent::NodeCompleted {
+                flow_id: flow.id,
+                trace_id: first_trace,
+                node_id: first_node,
+                duration_us: 10,
+                output_preview: Some(json!({ "run": "first" })),
+            },
+            EngineEvent::NodeCompleted {
+                flow_id: flow.id,
+                trace_id: second_trace,
+                node_id: second_node,
+                duration_us: 20,
+                output_preview: Some(json!({ "run": "second" })),
+            },
+            EngineEvent::FlowCompleted {
+                flow_id: flow.id,
+                trace_id: second_trace,
+                duration_ms: 20,
+            },
+            EngineEvent::FlowCompleted {
+                flow_id: flow.id,
+                trace_id: first_trace,
+                duration_ms: 30,
+            },
+        ] {
+            engine_events.send(event).unwrap();
+        }
+
+        for _ in 0..4 {
+            let changed = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let event = notifications.recv().await.unwrap();
+                    if event["type"] == "execution_changed" {
+                        return event;
+                    }
+                }
+            })
+            .await
+            .expect("each successful history write is announced");
+            assert_eq!(changed["flow_id"], flow.id.to_string());
+        }
+
+        let history = storage
+            .get_history_in_workspace(workspace_id, flow.id, 10)
+            .await
+            .unwrap();
+        assert_eq!(history.len(), 2);
+        let first = history
+            .iter()
+            .find(|run| run.trace_id == first_trace)
+            .unwrap();
+        assert_eq!(first.status, "completed");
+        assert_eq!(first.node_logs["partial"], false);
+        assert_eq!(first.node_logs["nodes"].as_object().unwrap().len(), 1);
+        assert_eq!(
+            first.node_logs["nodes"][first_node.to_string()]["output"],
+            json!({ "run": "first" })
+        );
+        assert_eq!(first.node_logs["edges"].as_object().unwrap().len(), 1);
+        assert_eq!(
+            first.node_logs["edges"][format!("{first_node}>{second_node}")],
+            1
+        );
+
+        let second = history
+            .iter()
+            .find(|run| run.trace_id == second_trace)
+            .unwrap();
+        assert_eq!(second.status, "completed");
+        assert_eq!(second.node_logs["partial"], false);
+        assert_eq!(second.node_logs["nodes"].as_object().unwrap().len(), 1);
+        assert_eq!(
+            second.node_logs["nodes"][second_node.to_string()]["output"],
+            json!({ "run": "second" })
+        );
+        assert_eq!(second.node_logs["edges"].as_object().unwrap().len(), 1);
+        assert_eq!(
+            second.node_logs["edges"][format!("{second_node}>{first_node}")],
+            1
         );
     }
 }
