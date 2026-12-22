@@ -52,6 +52,13 @@ export const UserInfoSchema = v.looseObject({
 });
 export type UserInfo = v.InferOutput<typeof UserInfoSchema>;
 
+/** GET /auth/me: the user plus the current account's OIDC link status.
+ *  Optional: an older server omits it, which means unknown, not unlinked. */
+export const ProfileSchema = v.looseObject({
+  ...UserInfoSchema.entries,
+  oidc_linked: v.optional(v.nullable(v.boolean())),
+});
+
 /** Login/register body. The session token is NOT here: it lives only in
  *  the HttpOnly cookie (A-09). */
 export const AuthResponseSchema = v.looseObject({ user: UserInfoSchema });

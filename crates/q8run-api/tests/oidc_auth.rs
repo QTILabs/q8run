@@ -197,6 +197,13 @@ async fn session_user(app: &Router, token: &str) -> Value {
     r.body["user"].clone()
 }
 
+/// `/me` body for a session token.
+async fn me(app: &Router, token: &str) -> Value {
+    let r = get(app, "/api/v1/auth/me", &[session_cookie(token)]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    r.body
+}
+
 struct Started {
     authorize_url: String,
     state: String,
@@ -468,6 +475,7 @@ async fn oidc_sign_in_scenarios() {
     );
     let (plain_token, plain_id) = register(&plain, "plainuser").await;
     let (_, auto_id) = register(&plain, "autolinkuser").await;
+    assert_eq!(me(&plain, &plain_token).await["oidc_linked"], Value::Null);
 
     let reserved = post_json(
         &plain,
@@ -534,6 +542,14 @@ async fn oidc_sign_in_scenarios() {
         local_login(&app, "plainuser", "password123").await.status,
         StatusCode::OK
     );
+    assert_eq!(me(&app, &plain_token).await["oidc_linked"], false);
+    // A link at another issuer alone does not count as linked here.
+    state
+        .user_storage
+        .link_oidc_identity(plain_id.parse().unwrap(), "https://other-idp.example", "x")
+        .await
+        .unwrap();
+    assert_eq!(me(&app, &plain_token).await["oidc_linked"], false);
 
     // --- New verified identity: user, session, /api/v1/auth/session ----------------
     let alice = Identity::new("sub-alice", "alice@idp.example");
@@ -719,6 +735,7 @@ async fn oidc_sign_in_scenarios() {
     .await;
     assert_denied(&r, "/?sso_error=conflict");
 
+    assert_eq!(me(&app, &local_token).await["oidc_linked"], false);
     // A fresh identity links; later SSO login lands on the local user.
     let linked = Identity::new("sub-linked", "linked@idp.example");
     let s = start(&app, &mock, "/", Some(&local_token)).await;
@@ -731,6 +748,17 @@ async fn oidc_sign_in_scenarios() {
     .await;
     assert!(r.status.is_redirection(), "link: {} {}", r.status, r.body);
     assert_eq!(r.location(), "/");
+    // Same browser session, no new login: now linked; others unaffected; nothing leaks.
+    let after_link = me(&app, &local_token).await;
+    assert_eq!(after_link["oidc_linked"], true);
+    for key in ["subject", "sub", "issuer", "groups", "oidc_subject"] {
+        assert!(after_link.get(key).is_none(), "leaked {key}");
+    }
+    assert!(!after_link.to_string().contains("sub-linked"));
+    assert!(!after_link.to_string().contains(&issuer));
+    assert_eq!(me(&app, &plain_token).await["oidc_linked"], false);
+    let r = get(&app, "/api/v1/auth/session", &[session_cookie(&local_token)]).await;
+    assert!(r.body.get("oidc_linked").is_none() && r.body["user"].get("oidc_linked").is_none());
     let r = login(&app, &mock, "/", &linked).await;
     let t = assert_signed_in(&r, "/");
     let user = session_user(&app, &t).await;
@@ -1130,9 +1158,11 @@ async fn oidc_sign_in_scenarios() {
         "/",
     );
     assert_eq!(session_user(&app, &token).await["id"], auto_id.as_str());
+    assert_eq!(me(&app, &token).await["oidc_linked"], true);
     let token = assert_signed_in(&login(&app, &mock, "/", &plain_identity).await, "/");
     let linked_user_id = session_user(&app, &token).await["id"].clone();
     assert_eq!(linked_user_id, plain_id.as_str());
+    assert_eq!(me(&app, &token).await["oidc_linked"], true);
     assert_ne!(linked_user_id, auto_id.as_str());
 
     drop(app);

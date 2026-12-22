@@ -143,15 +143,41 @@ export function AccountPage() {
                     </Badge>
                   </div>
                   <Show when={c().oidcEnabled}>
-                    <p class="text-xs/relaxed text-muted-foreground">
-                      The server does not report whether this account is already
-                      linked to your identity provider.
-                    </p>
-                    <form action="/api/v1/auth/oidc/link" method="post">
-                      <Button type="submit" variant="outline">
-                        Link single sign-on
-                      </Button>
-                    </form>
+                    <Show
+                      when={
+                        profile.status === "success"
+                          ? profile.data.oidc_linked
+                          : undefined
+                      }
+                      fallback={
+                        <Show
+                          when={
+                            profile.status === "success" &&
+                            profile.data.oidc_linked === false
+                          }
+                          fallback={
+                            <p class="text-xs/relaxed text-muted-foreground">
+                              {profile.status === "pending"
+                                ? "Checking single sign-on link…"
+                                : "Could not determine single sign-on link status."}
+                            </p>
+                          }
+                        >
+                          <p class="text-xs/relaxed text-muted-foreground">
+                            Single sign-on not linked
+                          </p>
+                          <form action="/api/v1/auth/oidc/link" method="post">
+                            <Button type="submit" variant="outline">
+                              Link single sign-on
+                            </Button>
+                          </form>
+                        </Show>
+                      }
+                    >
+                      <p class="text-xs/relaxed text-muted-foreground">
+                        Single sign-on linked
+                      </p>
+                    </Show>
                   </Show>
                 </>
               )}

@@ -402,6 +402,11 @@ impl OidcProvider {
         }
     }
 
+    /// The exact configured issuer.
+    pub(crate) fn issuer(&self) -> &str {
+        &self.config.issuer
+    }
+
     /// Discovers the configured issuer and pins its metadata/JWKS for token verification.
     #[allow(clippy::disallowed_methods)] // The OIDC library requires reqwest; this client is limited to the configured HTTPS issuer and never follows redirects.
     pub async fn discover(config: OidcConfig) -> Result<Self> {
