@@ -1463,9 +1463,7 @@ async fn plugin_node_config(
     Ok(config)
 }
 
-/// Node types that exist only on the editor canvas (annotations): never part
-/// of a flow, never executed, and ignored by deploy, hooks and schedules.
-const CANVAS_ONLY_NODE_TYPES: &[&str] = &["sticky_note"];
+/// Canvas saved by z8run used the "z8node" renderer; the editor only registers "q8node".
 fn normalize_canvas_node_renderers(nodes: &mut serde_json::Value) {
     if let Some(nodes) = nodes.as_array_mut() {
         for node in nodes {
@@ -1476,6 +1474,9 @@ fn normalize_canvas_node_renderers(nodes: &mut serde_json::Value) {
     }
 }
 
+/// Node types that exist only on the editor canvas (annotations): never part
+/// of a flow, never executed, and ignored by deploy, hooks and schedules.
+const CANVAS_ONLY_NODE_TYPES: &[&str] = &["sticky_note"];
 
 fn canvas_node_type(node: &serde_json::Value) -> &str {
     node["data"]["type"]
@@ -3543,11 +3544,14 @@ mod tests {
         normalize_canvas_node_renderers(&mut nodes);
         assert_eq!(nodes[0]["type"], "q8node");
         assert_eq!(nodes[0]["position"], json!({"x": 9, "y": 18}));
-        assert_eq!(nodes[0]["data"], json!({
-            "type": "webhook",
-            "disabled": true,
-            "config": {"path": "/hook"}
-        }));
+        assert_eq!(
+            nodes[0]["data"],
+            json!({
+                "type": "webhook",
+                "disabled": true,
+                "config": {"path": "/hook"}
+            })
+        );
         assert_eq!(nodes[1]["type"], "q8node");
         assert_eq!(nodes[2]["type"], "custom");
         assert!(nodes[3].get("type").is_none());
@@ -3557,7 +3561,6 @@ mod tests {
         normalize_canvas_node_renderers(&mut non_array);
         assert_eq!(non_array, json!({"type": "z8node"}));
     }
-
 
     #[test]
     fn script_nodes_require_valid_configs_and_workspace_vault_refs() {

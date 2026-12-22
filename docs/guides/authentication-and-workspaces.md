@@ -24,6 +24,7 @@ Environment variables (Helm values in [Kubernetes](deployment-kubernetes.md)):
 | `Q8_OIDC_CLIENT_SECRET` | Secret key | Client secret; keep it in the Secret, not in values. |
 | `Q8_OIDC_REDIRECT_URI` | derived | The chart sets `<publicBaseUrl>/api/v1/auth/oidc/callback`. |
 | `Q8_OIDC_AUTO_PROVISION` | `oidc.autoProvision` | Default `true`. |
+| `Q8_OIDC_AUTO_LINK` | `extraEnv` only | Operator-approved `(issuer, sub) → user UUID` bindings; see ADR 0028. |
 | `Q8_OIDC_ONLY` | `oidc.only` | Disable local login/registration. |
 | `Q8_OIDC_BUTTON_LABEL` | `oidc.buttonLabel` | Default "Continue with single sign-on". |
 | `Q8_OIDC_SCOPES` | `oidc.scopes` | Extra scopes after `openid email`. |
@@ -47,7 +48,7 @@ In Keycloak, register `https://q8run.example.com/api/v1/auth/oidc/callback` as t
 
 - **OIDC-only** (`oidc.only`): password login and registration return 403. Startup fails without full OIDC config. There is no break-glass; unset the option and restart to recover. Existing sessions keep working; local-only users must link an identity first.
 - **Auto-provision off** (`oidc.autoProvision: false`): a new identity may sign in only with a live invite link; refusals go to `/login?sso_error=not_provisioned` ([ADR 0016](../decisions/0016-helm-service-urls-and-oidc-provisioning.md)).
-- **Account linking**: if an account with the same email exists, SSO sign-in is refused (409) rather than merged. Sign in locally, then `POST /api/v1/auth/oidc/link` (browser session) to link the identity.
+- **Account linking**: if an account with the same email exists, SSO sign-in is refused (409) rather than merged. Sign in locally, then `POST /api/v1/auth/oidc/link` (browser session) to link the identity. Exception: an operator-approved `Q8_OIDC_AUTO_LINK` binding links that exact `(issuer, sub)` to its configured user when the emails match; otherwise the sign-in is refused with `sso_error=conflict`.
 - The sign-in attempt lives 10 minutes.
 
 ## Workspaces and roles
