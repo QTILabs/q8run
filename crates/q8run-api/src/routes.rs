@@ -3544,11 +3544,14 @@ mod tests {
         normalize_canvas_node_renderers(&mut nodes);
         assert_eq!(nodes[0]["type"], "q8node");
         assert_eq!(nodes[0]["position"], json!({"x": 9, "y": 18}));
-        assert_eq!(nodes[0]["data"], json!({
-            "type": "webhook",
-            "disabled": true,
-            "config": {"path": "/hook"}
-        }));
+        assert_eq!(
+            nodes[0]["data"],
+            json!({
+                "type": "webhook",
+                "disabled": true,
+                "config": {"path": "/hook"}
+            })
+        );
         assert_eq!(nodes[1]["type"], "q8node");
         assert_eq!(nodes[2]["type"], "custom");
         assert!(nodes[3].get("type").is_none());
@@ -3558,7 +3561,6 @@ mod tests {
         normalize_canvas_node_renderers(&mut non_array);
         assert_eq!(non_array, json!({"type": "z8node"}));
     }
-
 
     #[test]
     fn script_nodes_require_valid_configs_and_workspace_vault_refs() {
