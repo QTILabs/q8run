@@ -316,6 +316,31 @@ export function createEngineState(deps: EngineDeps) {
     deps.onEvent?.(event);
   };
 
+  /** Log rows of the run on show, for the output panel. */
+  const liveLogs = createMemo(() => {
+    const flowId = deps.flowId();
+    const trace = state.trace;
+    if (!flowId || !trace) return [];
+    return state.logs.filter(
+      ({ event }) =>
+        event.trace_id === trace &&
+        (!event.flow_id || event.flow_id === flowId),
+    );
+  });
+
+  /**
+   * Clears a stale busy UI when the saved record of the run on show is
+   * already terminal (its terminal frame was missed). Never replays a run.
+   */
+  const reconcileExecutionHistory = (records: readonly ExecutionRecord[]) => {
+    const flowId = deps.flowId();
+    if (!state.running || !state.trace || state.replay || !flowId) return;
+    const saved = records.find(
+      (r) => r.flow_id === flowId && r.trace_id === state.trace,
+    );
+    if (saved && TERMINAL_RECORD_STATUSES.includes(saved.status)) finishRun();
+  };
+
   const clearLogs = () => {
     logs = [];
     setState((s) => {

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { type Page, type WebSocketRoute, expect, test } from "@playwright/test";
 import { uuidV5 } from "../src/lib/uuidV5";
 import { FLOW_ID, mockApi } from "./mockApi";
 
@@ -279,3 +280,5 @@ test.describe("editor", () => {
     await expect(banner).toHaveCount(0);
   });
 });
+
+  async function openEditor(page: Page, executions: unknown[]) {

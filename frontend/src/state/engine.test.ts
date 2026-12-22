@@ -343,6 +343,10 @@ describe("engine events for a loaded deployed flow", () => {
         error: "Aggregator expects an array payload",
       });
     });
+            status === "error"
+              ? "Aggregator expects an array payload"
+              : undefined,
+          expect(failedNode?.error).toBe("Aggregator expects an array payload");
 
     it("refuses a run that has no node log", () => {
       const { engine } = loadDeployed();
@@ -396,4 +400,18 @@ describe("engine events for a loaded deployed flow", () => {
     flush();
     expect(editor.meta.nodeStatus).toEqual({});
   });
+        type: "flow_started",
+        flow_id: FLOW_ID,
+        trace_id: "new",
+      });
+      engine.addLog({
+      engine.addLog({
+        type: "flow_started",
+        flow_id: OTHER_FLOW,
+        trace_id: "x",
+      });
+      expect(engine.state.trace).toBe("t1");
+      const interrupted = rec("t1", "interrupted");
+      engine.reconcileExecutionHistory([interrupted]);
+      flush();
 });
