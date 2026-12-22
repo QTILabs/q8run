@@ -757,7 +757,12 @@ async fn oidc_sign_in_scenarios() {
     assert!(!after_link.to_string().contains("sub-linked"));
     assert!(!after_link.to_string().contains(&issuer));
     assert_eq!(me(&app, &plain_token).await["oidc_linked"], false);
-    let r = get(&app, "/api/v1/auth/session", &[session_cookie(&local_token)]).await;
+    let r = get(
+        &app,
+        "/api/v1/auth/session",
+        &[session_cookie(&local_token)],
+    )
+    .await;
     assert!(r.body.get("oidc_linked").is_none() && r.body["user"].get("oidc_linked").is_none());
     let r = login(&app, &mock, "/", &linked).await;
     let t = assert_signed_in(&r, "/");

@@ -3336,7 +3336,7 @@ impl UserRepository for PgStorage {
         let (linked,): (bool,) = sqlx::query_as(
             "SELECT EXISTS (SELECT 1 FROM oidc_identities WHERE user_id = $1 AND issuer = $2)",
         )
-        .bind(user_id)
+        .bind(user_id.to_string())
         .bind(issuer)
         .fetch_one(&mut *conn)
         .await?;
