@@ -487,21 +487,6 @@ fn validate_canvas(payload: &serde_json::Value) -> Result<(), ApiError> {
                         "Resonate bearerToken must be a non-reserved workspace vault reference",
                     ));
                 }
-                if action == "invoke" && bearer.is_empty() {
-                    return Err(ApiError::bad_request(
-                        "Resonate invoke requires a workspace vault bearerToken reference",
-                    ));
-                }
-                if action == "resolve"
-                    && config
-                        .get("promiseId")
-                        .and_then(serde_json::Value::as_str)
-                        .is_none_or(str::is_empty)
-                {
-                    return Err(ApiError::bad_request(
-                        "Resonate resolve requires a configured promiseId",
-                    ));
-                }
             }
         }
     }
@@ -3680,6 +3665,59 @@ mod tests {
         assert!(validate_canvas(&flow("plaintext-secret")).is_err());
         assert!(validate_canvas(&flow("vault:mcp-token")).is_ok());
         assert!(validate_canvas(&flow("")).is_ok());
+    }
+
+    #[test]
+    fn validate_canvas_accepts_unconfigured_resonate_node() {
+        let canvas = |config: serde_json::Value| json!({"canvas_nodes": [{"id": "r", "data": {"type": "resonate", "config": config}}]});
+        assert!(validate_canvas(&canvas(
+            json!({"action": "invoke", "bearerToken": "", "function": ""})
+        ))
+        .is_ok());
+        let resolve = json!({
+            "canvas_nodes": [
+                {"id": "cb", "data": {"type": "webhook-trigger", "config": {"authType": "hmac-sha256-replay", "authToken": "vault:cb"}}},
+                {"id": "r", "data": {"type": "resonate", "config": {"action": "resolve", "promiseId": ""}}}
+            ],
+            "canvas_edges": [{"source": "cb", "target": "r"}]
+        });
+        assert!(validate_canvas(&resolve).is_ok());
+        assert!(validate_canvas(&canvas(
+            json!({"action": "invoke", "bearerToken": "plaintext"})
+        ))
+        .is_err());
+        assert!(validate_canvas(&canvas(
+            json!({"action": "invoke", "bearerToken": "vault:__integrations/x"})
+        ))
+        .is_err());
+        assert!(validate_canvas(&canvas(json!({"action": "bogus"}))).is_err());
+    }
+
+    #[tokio::test]
+    async fn canvas_to_flow_rejects_resonate_invoke_without_token() {
+        use q8run_storage::credential_vault::SqliteCredentialVault;
+
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let vault = SqliteCredentialVault::new(pool, "resonate-config-test");
+        let mut flow = Flow::new("resonate canvas config");
+        flow.metadata.positions.insert(
+            "canvas_nodes".into(),
+            json!([{
+                "id": "r",
+                "data": {"type": "resonate", "config": {"action": "invoke", "bearerToken": ""}}
+            }]),
+        );
+        let error = canvas_to_flow(&flow, Uuid::now_v7(), &vault, &[])
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.message,
+            "Resonate invoke requires a workspace vault bearerToken reference"
+        );
     }
 
     #[test]
