@@ -323,30 +323,36 @@ describe("engine events for a loaded deployed flow", () => {
       });
     });
 
-    it("shows a node an old failed run left as running as the one that failed", () => {
-      const { editor, engine } = loadDeployed();
-      engine.showRun({
-        ...record({
-          version: 1,
-          nodes: {
-            [ENGINE_A]: { status: "completed" },
-            [ENGINE_B]: { status: "running" },
-          },
-          edges: {},
-        }),
-        error: "Aggregator expects an array payload",
-      });
-      flush();
-      expect(editor.meta.nodeStatus.node_b).toBe("error");
-      expect(engine.state.nodeRuns[1]).toMatchObject({
-        status: "error",
-        error: "Aggregator expects an array payload",
-      });
-    });
+    it.each(["error", "stopped", "interrupted"])(
+      "shows a node an old %s run left as running as failed",
+      (status) => {
+        const { editor, engine } = loadDeployed();
+        engine.showRun({
+          ...record({
+            version: 1,
+            nodes: {
+              [ENGINE_A]: { status: "completed" },
+              [ENGINE_B]: { status: "running" },
+            },
+            edges: {},
+          }),
+          status,
+          error:
             status === "error"
               ? "Aggregator expects an array payload"
               : undefined,
+        });
+        flush();
+        expect(editor.meta.nodeStatus.node_b).toBe("error");
+        const failedNode = engine.state.nodeRuns.find(
+          (run) => run.canvasId === "node_b",
+        );
+        expect(failedNode?.status).toBe("error");
+        if (status === "error") {
           expect(failedNode?.error).toBe("Aggregator expects an array payload");
+        }
+      },
+    );
 
     it("refuses a run that has no node log", () => {
       const { engine } = loadDeployed();
@@ -400,18 +406,126 @@ describe("engine events for a loaded deployed flow", () => {
     flush();
     expect(editor.meta.nodeStatus).toEqual({});
   });
+
+  describe("realtime trace selection", () => {
+    const OTHER_FLOW = "11111111-2222-4333-8444-555566667777";
+
+    it("ignores other flows, stale traces and untagged frames", () => {
+      const { editor, engine } = loadDeployed();
+      engine.addLog({
         type: "flow_started",
         flow_id: FLOW_ID,
         trace_id: "new",
       });
       engine.addLog({
+        type: "node_completed",
+        node_id: ENGINE_A,
+        trace_id: "new",
+        output: { fresh: true },
+      });
+      flush();
+
       engine.addLog({
         type: "flow_started",
         flow_id: OTHER_FLOW,
         trace_id: "x",
       });
+      engine.addLog({ type: "node_error", node_id: ENGINE_A, trace_id: "x" });
+      engine.addLog({ type: "node_error", node_id: ENGINE_A, trace_id: "old" });
+      engine.addLog({ type: "node_error", node_id: ENGINE_A });
+      engine.addLog({ type: "stream_chunk", node_id: ENGINE_A, chunk: "hi" });
+      engine.addLog({ type: "flow_error", flow_id: FLOW_ID, trace_id: "old" });
+      engine.addLog({
+        type: "flow_completed",
+        flow_id: OTHER_FLOW,
+        trace_id: "new",
+      });
+      flush();
+
+      expect(engine.state.running).toBe(true);
+      expect(editor.meta.nodeStatus.node_a).toBe("success");
+      expect(engine.state.nodeRuns).toMatchObject([
+        { canvasId: "node_a", output: { fresh: true } },
+      ]);
+      // Workspace log keeps the other flow's frames; the run on show does not.
+      expect(engine.state.logs.some((l) => l.event.trace_id === "x")).toBe(
+        true,
+      );
+      expect(engine.liveLogs().map((l) => l.event.type)).toEqual([
+        "flow_started",
+        "node_completed",
+      ]);
+    });
+
+    it("keeps the run on a same-trace resume and drops it for a new trace", () => {
+      const { engine } = loadDeployed();
+      engine.addLog({ type: "flow_started", flow_id: FLOW_ID, trace_id: "t1" });
+      engine.addLog({
+        type: "node_completed",
+        node_id: ENGINE_A,
+        trace_id: "t1",
+      });
+      engine.addLog({ type: "flow_started", flow_id: FLOW_ID, trace_id: "t1" });
+      flush();
+      expect(engine.state.nodeRuns).toHaveLength(1);
+      expect(engine.liveLogs()).toHaveLength(3);
+
+      engine.addLog({ type: "flow_started", flow_id: FLOW_ID, trace_id: "t2" });
+      flush();
+      expect(engine.state.nodeRuns).toEqual([]);
+      expect(engine.liveLogs()).toHaveLength(1);
+    });
+
+    it("sends execution_changed to the cache only", () => {
+      const seen: string[] = [];
+      const { engine } = createRoot((dispose) => {
+        disposers.push(dispose);
+        const engine = createEngineState({
+          setNodeStatus: () => {},
+          resetAllNodeStatus: () => {},
+          canvasNodes: () => [],
+          flowId: () => FLOW_ID,
+          onEvent: (e) => seen.push(e.type),
+        });
+        return { engine };
+      });
+      engine.addLog({
+        type: "execution_changed",
+        flow_id: FLOW_ID,
+        trace_id: "t1",
+      });
+      expect(seen).toEqual(["execution_changed"]);
+      expect(engine.state.logs).toEqual([]);
+    });
+
+    it("clears a busy UI only from a terminal saved record of the same run", () => {
+      vi.useFakeTimers();
+      const { engine } = loadDeployed();
+      engine.addLog({ type: "flow_started", flow_id: FLOW_ID, trace_id: "t1" });
+      flush();
       expect(engine.state.trace).toBe("t1");
+      const rec = (trace_id: string, status: string, flow_id = FLOW_ID) =>
+        ({
+          id: `${trace_id}-${status}`,
+          flow_id,
+          trace_id,
+          status,
+          started_at: "2026-12-20T10:00:00Z",
+        }) as never;
+
+      engine.reconcileExecutionHistory([
+        rec("t1", "running"),
+        rec("t2", "completed"),
+        rec("t1", "completed", OTHER_FLOW),
+      ]);
+      expect(engine.state.running).toBe(true);
+
       const interrupted = rec("t1", "interrupted");
       engine.reconcileExecutionHistory([interrupted]);
       flush();
+      expect(engine.state.running).toBe(false);
+      expect(engine.state.replay).toBeNull();
+      vi.runOnlyPendingTimers();
+    });
+  });
 });
