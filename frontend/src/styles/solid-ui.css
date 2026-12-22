@@ -38,6 +38,7 @@
 @custom-variant data-unchecked (&:where([data-unchecked]:not([data-unchecked="false"])));
 @custom-variant data-disabled (&:where([data-disabled]:not([data-disabled="false"])));
 @custom-variant data-active (&:where([data-active]:not([data-active="false"])));
+@custom-variant data-current (&:where([data-current]:not([data-current="false"])));
 @custom-variant data-horizontal (&:where([data-orientation="horizontal"]));
 @custom-variant data-vertical (&:where([data-orientation="vertical"]));
 

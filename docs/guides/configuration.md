@@ -128,6 +128,7 @@ OIDC turns on when the provider settings are present. `Q8_OIDC_REDIRECT_URI` mus
 | `Q8_OIDC_GROUPS_CLAIM` | `groups` | ID-token claim holding group names (1-64 characters). |
 | `Q8_OIDC_ONLY` | `false` | Disable local password login and registration. Requires OIDC to be configured. Unset it and restart to recover. |
 | `Q8_OIDC_AUTO_PROVISION` | `true` | Create users on first OIDC sign-in. Accepts `true/1/yes` and `false/0/no`; anything else fails startup. |
+| `Q8_OIDC_AUTO_LINK` | unset | JSON array of `{"issuer","subject","user_id"}`; issuer must equal `Q8_OIDC_ISSUER`. Links that exact verified identity to the existing user when that user's email matches. Invalid JSON, unknown fields, other issuers, blank subjects, nil or duplicate entries fail startup; setting it without OIDC fails startup. |
 | `Q8_OIDC_BUTTON_LABEL` | `Continue with single sign-on` | Sign-in button text (1-64 characters). |
 
 ## Cluster mode

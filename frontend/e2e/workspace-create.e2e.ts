@@ -21,14 +21,33 @@ for (const role of [...managerRoles, ...nonManagerRoles]) {
     });
     await page.goto("/workspace/settings");
 
+    await expect(page.locator('a[href="/workspace/settings"]')).toBeVisible();
     const admin = page.getByRole("link", { name: "Admin" });
-    if (role === "owner" || role === "admin") {
+    if ((managerRoles as readonly string[]).includes(role)) {
       await expect(admin).toBeVisible();
     } else {
       await expect(admin).toHaveCount(0);
     }
   });
 }
+
+test("owner sees only one of Workspace settings and Admin highlighted", async ({
+  page,
+}) => {
+  await mockApi(page, {
+    workspaces: [{ id: "w1", name: "Ops", slug: "ops", role: "owner" }],
+  });
+  const settings = page.locator('a[href="/workspace/settings"]');
+  const admin = page.getByRole("link", { name: "Admin" });
+
+  await page.goto("/workspace/settings");
+  await expect(settings).toHaveAttribute("data-current", "");
+  await expect(admin).not.toHaveAttribute("data-current");
+
+  await page.goto("/workspace/settings?tab=members");
+  await expect(admin).toHaveAttribute("data-current", "");
+  await expect(settings).not.toHaveAttribute("data-current");
+});
 
 test("Admin opens Members and promotes an existing developer", async ({
   page,

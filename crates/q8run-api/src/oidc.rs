@@ -389,9 +389,7 @@ impl OidcProvider {
     }
 
     pub(crate) fn auto_link_user_id(&self, identity: &OidcIdentity) -> Option<Uuid> {
-        (identity.issuer == self.config.issuer)
-            .then(|| self.config.auto_link.get(&identity.subject).copied())
-            .flatten()
+        self.config.auto_link.get(&identity.subject).copied()
     }
 
     /// Login-page behaviour configured by the operator.

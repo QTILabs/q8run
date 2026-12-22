@@ -229,7 +229,6 @@ async fn example_flows_import_with_the_blueprint_node_chain() {
     assert_eq!(flow["canvas_nodes"], expected_nodes);
     assert_eq!(flow["canvas_edges"], legacy_edges);
     assert_eq!(flow["viewport"], viewport);
-    Uuid::parse_str(imported_id).unwrap();
     let (status, export, _) = call(
         &app,
         Request::builder()

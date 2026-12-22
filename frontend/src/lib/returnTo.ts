@@ -20,6 +20,9 @@ export function canEdit(role: string | null | undefined): boolean {
   return role === "owner" || role === "admin" || role === "developer";
 }
 
+/** Settings tabs only owners and admins see. */
+export const MANAGER_TABS = ["invites", "groups", "activity"] as const;
+
 /** Whether the role may manage members, invites and group mappings. */
 export function canManage(role: string | null | undefined): boolean {
   return role === "owner" || role === "admin";

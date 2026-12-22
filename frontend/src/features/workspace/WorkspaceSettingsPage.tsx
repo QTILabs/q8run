@@ -39,7 +39,7 @@ import {
   GroupMappingFormSchema,
 } from "~/lib/formSchemas";
 import { formInput } from "~/lib/formisch";
-import { canManage } from "~/lib/returnTo";
+import { MANAGER_TABS, canManage } from "~/lib/returnTo";
 import type { GrantableRole, GroupMapping, Workspace } from "~/lib/schemas";
 import { useGroupMappings } from "~/queries/hooks";
 import { qk } from "~/queries/keys";
@@ -58,26 +58,14 @@ export function WorkspaceSettingsPage() {
     if (tab === "general" || tab === "members") return tab;
     if (
       isManager() &&
-      (tab === "invites" || tab === "groups" || tab === "activity")
+      typeof tab === "string" &&
+      (MANAGER_TABS as readonly string[]).includes(tab)
     )
       return tab;
     return "general";
   };
   const selectTab = (tab: string | null) => {
     if (tab === null) return;
-    if (
-      tab !== "general" &&
-      tab !== "members" &&
-      tab !== "invites" &&
-      tab !== "groups" &&
-      tab !== "activity"
-    )
-      return;
-    if (
-      !isManager() &&
-      (tab === "invites" || tab === "groups" || tab === "activity")
-    )
-      return;
     setSearchParams(
       { tab: tab === "general" ? undefined : tab },
       { replace: true, scroll: false },
