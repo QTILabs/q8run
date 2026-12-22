@@ -109,7 +109,10 @@ export function AppSidebar() {
                       <SidebarMenuButton
                         as="a"
                         href={item.href}
-                        isActive={item.active(location.pathname)}
+                        isActive={item.active(
+                          location.pathname,
+                          location.search,
+                        )}
                         tooltip={item.label}
                         aria-current={
                           item.active(location.pathname, location.search)

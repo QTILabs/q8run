@@ -127,9 +127,8 @@ export async function mockApi(
     : me;
   await page.route("**/api/v1/**", (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (path.endsWith("/auth/session"))
-      return route.fulfill(json({ user: me }));
-    if (path.endsWith("/auth/me")) return route.fulfill(json(me));
+    if (path.endsWith("/auth/session")) return route.fulfill(json({ user }));
+    if (path.endsWith("/auth/me")) return route.fulfill(json(user));
     if (path.endsWith("/auth/config"))
       return route.fulfill(
         json({
