@@ -1463,9 +1463,7 @@ async fn plugin_node_config(
     Ok(config)
 }
 
-/// Node types that exist only on the editor canvas (annotations): never part
-/// of a flow, never executed, and ignored by deploy, hooks and schedules.
-const CANVAS_ONLY_NODE_TYPES: &[&str] = &["sticky_note"];
+/// Canvas saved by z8run used the "z8node" renderer; the editor only registers "q8node".
 fn normalize_canvas_node_renderers(nodes: &mut serde_json::Value) {
     if let Some(nodes) = nodes.as_array_mut() {
         for node in nodes {
@@ -1476,6 +1474,9 @@ fn normalize_canvas_node_renderers(nodes: &mut serde_json::Value) {
     }
 }
 
+/// Node types that exist only on the editor canvas (annotations): never part
+/// of a flow, never executed, and ignored by deploy, hooks and schedules.
+const CANVAS_ONLY_NODE_TYPES: &[&str] = &["sticky_note"];
 
 fn canvas_node_type(node: &serde_json::Value) -> &str {
     node["data"]["type"]
