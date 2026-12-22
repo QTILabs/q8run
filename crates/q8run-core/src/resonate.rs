@@ -16,6 +16,8 @@ pub struct ResonateInvokeRequest {
     pub group: String,
     pub args: Value,
     pub timeout_ms: u64,
+    /// Block until the promise settles or `timeout_ms` elapses.
+    pub wait: bool,
 }
 
 /// Public result of creating or reusing a Resonate promise.
@@ -23,6 +25,8 @@ pub struct ResonateInvokeRequest {
 pub struct ResonateInvokeResult {
     pub promise_id: String,
     pub state: String,
+    /// Settlement value; `Null` while pending.
+    pub value: Value,
 }
 
 /// Storage- and transport-independent operations required by Resonate nodes.

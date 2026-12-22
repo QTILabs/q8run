@@ -79,7 +79,7 @@ function isHidden(
   if (nodeType === "resonate") {
     const hidden =
       config.action === "resolve"
-        ? ["function", "group", "args"]
+        ? ["function", "group", "args", "mode"]
         : ["promiseId", "value", "resolution"];
     if (hidden.includes(key)) return true;
   }

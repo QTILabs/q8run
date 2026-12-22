@@ -19,6 +19,7 @@ const PROTOCOL_VERSION: &str = "2026-04-01";
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_TIMEOUT_MS: u64 = 300_000;
+const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 #[derive(Clone)]
 pub struct ApiResonateGateway {
@@ -354,6 +355,7 @@ impl ResonateGateway for ApiResonateGateway {
             "tags": { "resonate:target": target },
         });
         let timeout = Duration::from_millis(request.timeout_ms);
+        let deadline = tokio::time::Instant::now() + timeout;
         let response = self
             .send_envelope(
                 &binding.server_url,
@@ -363,7 +365,7 @@ impl ResonateGateway for ApiResonateGateway {
                 timeout,
             )
             .await;
-        let record = match response {
+        let mut record = match response {
             Ok(response) if response.status == 200 && response.http_status.is_success() => {
                 response.promise()
             }
@@ -380,6 +382,16 @@ impl ResonateGateway for ApiResonateGateway {
         if !promise_matches_request(&record, &promise_id, &param, &target) {
             return Err("Resonate promise ID is already bound to different parameters".into());
         }
+        while request.wait && record["state"].as_str() == Some("pending") {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err("Resonate promise did not settle within timeoutMs".into());
+            }
+            tokio::time::sleep(remaining.min(POLL_INTERVAL)).await;
+            record = self
+                .get_promise(&binding, &token, &promise_id, remaining)
+                .await?;
+        }
         let state = record["state"]
             .as_str()
             .filter(|state| {
@@ -389,9 +401,11 @@ impl ResonateGateway for ApiResonateGateway {
                 )
             })
             .ok_or_else(|| "Resonate response promise state is invalid".to_string())?;
+        let state = state.to_string();
         Ok(ResonateInvokeResult {
             promise_id,
-            state: state.to_string(),
+            state,
+            value: promise_value(&record)?,
         })
     }
 
@@ -466,6 +480,17 @@ fn promise_matches_request(record: &Value, id: &str, param: &Value, target: &str
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .is_some_and(|existing| existing == *param)
+}
+
+fn promise_value(record: &Value) -> Result<Value, String> {
+    let Some(data) = record["value"]["data"].as_str() else {
+        return Ok(Value::Null);
+    };
+    let bytes = BASE64
+        .decode(data)
+        .map_err(|_| "Resonate promise value is invalid".to_string())?;
+    Ok(serde_json::from_slice(&bytes)
+        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned())))
 }
 
 fn promise_matches_settlement(record: &Value, id: &str, state: &str, value: &Value) -> bool {

@@ -19,6 +19,7 @@ const MAX_TIMEOUT_MS: u64 = 300_000;
 pub struct ResonateNode {
     gateway: Arc<dyn ResonateGateway>,
     action: String,
+    mode: String,
     server_url: String,
     bearer_token: String,
     function: String,
@@ -38,6 +39,7 @@ impl ResonateNode {
         Self {
             gateway,
             action: "invoke".into(),
+            mode: "async".into(),
             server_url: String::new(),
             bearer_token: String::new(),
             function: String::new(),
@@ -66,7 +68,8 @@ impl ResonateNode {
                     );
                 };
                 let args = resolve_template_value(&self.args, &msg.payload);
-                self.gateway
+                let result = self
+                    .gateway
                     .invoke(
                         workspace_id,
                         flow_id,
@@ -79,15 +82,33 @@ impl ResonateNode {
                             group: self.group.clone(),
                             args,
                             timeout_ms: self.timeout_ms,
+                            wait: self.mode == "sync",
                         },
                     )
-                    .await
-                    .map(|result| {
-                        json!({
-                            "promiseId": result.promise_id,
-                            "state": result.state,
-                        })
-                    })
+                    .await;
+                match result {
+                    Ok(result) if self.mode == "sync" && result.state != "resolved" => {
+                        return error_output_with_context(
+                            &msg,
+                            &format!("Resonate promise {}", result.state),
+                            json!({
+                                "action": self.action,
+                                "promiseId": result.promise_id,
+                                "value": result.value,
+                            }),
+                        );
+                    }
+                    Ok(result) if self.mode == "sync" => Ok(json!({
+                        "promiseId": result.promise_id,
+                        "state": result.state,
+                        "value": result.value,
+                    })),
+                    Ok(result) => Ok(json!({
+                        "promiseId": result.promise_id,
+                        "state": result.state,
+                    })),
+                    Err(error) => Err(error),
+                }
             }
             "resolve" => {
                 let Some(workspace_id) = self.workspace_id else {
@@ -141,6 +162,7 @@ impl NodeExecutor for ResonateNode {
     async fn configure(&mut self, config: Value) -> Q8Result<()> {
         configure_fields!(config, self,
             "action" => action: str,
+            "mode" => mode: str,
             "serverUrl" => server_url: str,
             "bearerToken" => bearer_token: str,
             "function" => function: str,
@@ -170,6 +192,9 @@ impl NodeExecutor for ResonateNode {
         }
         match self.action.as_str() {
             "invoke" => {
+                if !matches!(self.mode.as_str(), "async" | "sync") {
+                    return Err(invalid("Resonate mode must be async or sync"));
+                }
                 validate_server_url(&self.server_url).map_err(|_| {
                     invalid("Resonate serverUrl must be an absolute HTTP(S) origin")
                 })?;
@@ -283,6 +308,7 @@ mod tests {
     #[derive(Default)]
     struct RecordingGateway {
         invocation: Mutex<Option<RecordedInvocation>>,
+        reply: Mutex<Option<ResonateInvokeResult>>,
     }
 
     #[async_trait::async_trait]
@@ -297,9 +323,13 @@ mod tests {
         ) -> Result<ResonateInvokeResult, String> {
             *self.invocation.lock().unwrap() =
                 Some((workspace_id, flow_id, trace_id, node_id, request));
+            if let Some(reply) = self.reply.lock().unwrap().take() {
+                return Ok(reply);
+            }
             Ok(ResonateInvokeResult {
                 promise_id: "q8/promise".into(),
                 state: "pending".into(),
+                value: Value::Null,
             })
         }
 
@@ -368,5 +398,53 @@ mod tests {
         assert_eq!(invocation.3, node_id);
         assert_eq!(invocation.4.bearer_token_ref, "vault:token");
         assert_eq!(invocation.4.args, json!({"order": "42"}));
+        assert!(!invocation.4.wait);
+    }
+
+    #[tokio::test]
+    async fn sync_invoke_emits_value_and_routes_rejection_to_error() {
+        let gateway = Arc::new(RecordingGateway::default());
+        let factory = ResonateNodeFactory::new(gateway.clone());
+        let config = |mode: &str| {
+            json!({
+                "action": "invoke",
+                "mode": mode,
+                "serverUrl": "https://resonate.example",
+                "bearerToken": "vault:token",
+                "function": "approve",
+                "group": "workers",
+                "args": {},
+                "timeoutMs": 10_000,
+                "__q8_workspace": Uuid::now_v7(),
+                "__q8_flow": Uuid::now_v7(),
+                "__q8_node": Uuid::now_v7(),
+            })
+        };
+        let input = || FlowMessage::new(Uuid::now_v7(), "input", json!({}), Uuid::now_v7());
+        let executor = factory.create(config("sync")).await.unwrap();
+
+        *gateway.reply.lock().unwrap() = Some(ResonateInvokeResult {
+            promise_id: "q8/promise".into(),
+            state: "resolved".into(),
+            value: json!({"ok": true}),
+        });
+        let messages = executor.process(input()).await.unwrap();
+        assert_eq!(messages[0].source_port, "output");
+        assert_eq!(
+            messages[0].payload,
+            json!({"promiseId": "q8/promise", "state": "resolved", "value": {"ok": true}})
+        );
+        assert!(gateway.invocation.lock().unwrap().take().unwrap().4.wait);
+
+        *gateway.reply.lock().unwrap() = Some(ResonateInvokeResult {
+            promise_id: "q8/promise".into(),
+            state: "rejected".into(),
+            value: Value::Null,
+        });
+        let messages = executor.process(input()).await.unwrap();
+        assert_eq!(messages[0].source_port, "error");
+        assert_eq!(messages[0].payload["error"], "Resonate promise rejected");
+
+        assert!(factory.create(config("bogus")).await.is_err());
     }
 }

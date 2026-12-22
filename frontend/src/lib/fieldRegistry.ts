@@ -1002,6 +1002,14 @@ export const FIELD_REGISTRY: Record<FieldKey, FieldDescriptor> = {
       { value: "resolve", label: "Resolve" },
     ],
   },
+  "resonate:mode": {
+    type: "select",
+    defaultValue: "async",
+    options: [
+      { value: "async", label: "Async (return promise ID)" },
+      { value: "sync", label: "Sync (wait for result)" },
+    ],
+  },
   "resonate:serverUrl": {
     type: "text",
     placeholder: "http://resonate:8001",

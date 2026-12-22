@@ -208,6 +208,7 @@ async fn invoke_is_stable_and_child_settlement_is_workspace_scoped() {
         group: "workers".into(),
         args: json!({"item": "order-7"}),
         timeout_ms: 10_000,
+        wait: false,
     };
 
     let first = gateway
@@ -499,6 +500,114 @@ async fn invoke_is_stable_and_child_settlement_is_workspace_scoped() {
         child.parent_promise_id.as_deref(),
         Some(first.promise_id.as_str())
     );
+
+    server.abort();
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn sync_invoke_waits_for_settlement() {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let storage = Arc::new(SqliteStorage::from_pool(pool.clone()));
+    storage.migrate().await.unwrap();
+    let vault = Arc::new(SqliteCredentialVault::new(pool, "resonate-test-vault-key"));
+
+    let owner_id = Uuid::now_v7();
+    storage
+        .create_user(&UserRecord {
+            id: owner_id,
+            email: format!("{owner_id}@example.test"),
+            username: format!("owner-{}", owner_id.simple()),
+            password_hash: "unused".into(),
+            roles: vec!["user".into()],
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+        })
+        .await
+        .unwrap();
+    let workspace_id = personal_workspace_id(owner_id);
+    let flow = Flow::new("Resonate sync");
+    storage
+        .save_flow_in_workspace(workspace_id, &flow, Some(owner_id))
+        .await
+        .unwrap();
+    vault
+        .store_in_workspace(
+            workspace_id,
+            "resonate-token",
+            "resonate-token",
+            Some(owner_id),
+        )
+        .await
+        .unwrap();
+
+    let fake = FakeResonate::default();
+    let app = Router::new()
+        .route("/", post(handle_envelope))
+        .with_state(fake.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let storage_trait: Arc<dyn FlowRepository> = storage.clone();
+    let vault_trait: Arc<dyn CredentialVault> = vault.clone();
+    let client = Arc::new(EgressClient::new_no_redirects(EgressPolicy::permissive()));
+    let gateway = ApiResonateGateway::with_client(storage_trait, vault_trait, client);
+    let trace_id = Uuid::now_v7();
+    let node_id = Uuid::now_v7();
+    let request = ResonateInvokeRequest {
+        server_url: format!("http://{address}"),
+        bearer_token_ref: "vault:resonate-token".into(),
+        function: "approve".into(),
+        group: "workers".into(),
+        args: json!({"item": "order-7"}),
+        timeout_ms: 5_000,
+        wait: true,
+    };
+
+    let promise_id = format!("q8/{workspace_id}/{}/{trace_id}/{node_id}", flow.id);
+    let settle = {
+        let promises = fake.promises.clone();
+        let promise_id = promise_id.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let mut promises = promises.lock().unwrap();
+            let promise = promises.get_mut(&promise_id).unwrap();
+            promise["state"] = json!("resolved");
+            promise["value"] = json!({
+                "data": BASE64.encode(serde_json::to_vec(&json!({"answer": 42})).unwrap())
+            });
+        })
+    };
+    let result = gateway
+        .invoke(workspace_id, flow.id, trace_id, node_id, request.clone())
+        .await
+        .unwrap();
+    settle.await.unwrap();
+    assert_eq!(result.state, "resolved");
+    assert_eq!(result.value, json!({"answer": 42}));
+    assert!(fake
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|envelope| envelope["kind"] == "promise.get"));
+
+    let timed_out = ResonateInvokeRequest {
+        timeout_ms: 300,
+        ..request
+    };
+    let error = gateway
+        .invoke(workspace_id, flow.id, trace_id, Uuid::now_v7(), timed_out)
+        .await
+        .unwrap_err();
+    assert_eq!(error, "Resonate promise did not settle within timeoutMs");
 
     server.abort();
     let _ = server.await;

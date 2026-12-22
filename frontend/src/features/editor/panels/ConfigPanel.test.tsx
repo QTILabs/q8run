@@ -70,6 +70,7 @@ describe("Resonate config form", () => {
     expect(markup).toContain("Function");
     expect(markup).toContain("Group");
     expect(markup).toContain("Args");
+    expect(markup).toContain("Mode");
     expect(markup).toContain(
       'aria-label="Resonate bearer token: select from vault"',
     );
@@ -89,6 +90,7 @@ describe("Resonate config form", () => {
     expect(markup).not.toContain("Function");
     expect(markup).not.toContain("Group");
     expect(markup).not.toContain("Args");
+    expect(markup).not.toContain("Mode");
   });
 
   it("shows the rejected resolution when it is chosen", () => {
