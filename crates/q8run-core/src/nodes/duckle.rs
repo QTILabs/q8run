@@ -545,7 +545,12 @@ mod tests {
         let mut scalar_nodes = valid_response("ok", Value::Null);
         scalar_nodes["nodes"] = json!("invalid");
 
-        for body in [json!({"status": "ok"}), missing_nodes, null_nodes, scalar_nodes] {
+        for body in [
+            json!({"status": "ok"}),
+            missing_nodes,
+            null_nodes,
+            scalar_nodes,
+        ] {
             let response = json_response("200 OK", body);
             let (port, _) = mock(move |_| Some(response.clone())).await;
             let output = node(port, 5000).run(&client(1024), msg()).await;
