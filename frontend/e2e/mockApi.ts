@@ -111,8 +111,20 @@ const json = (body: unknown, status = 200) => ({
 /** Signed-in session with a small, fixed workspace. No network leaves the page. */
 export async function mockApi(
   page: Page,
-  options: { executions?: unknown[]; flow?: unknown } = {},
+  options: {
+    executions?: unknown[];
+    flow?: unknown;
+    workspaces?: typeof me.workspaces;
+  } = {},
 ) {
+  const user = options.workspaces
+    ? {
+        ...me,
+        workspaces: options.workspaces,
+        default_workspace_slug:
+          options.workspaces[0]?.slug ?? me.default_workspace_slug,
+      }
+    : me;
   await page.route("**/api/v1/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/auth/session"))
@@ -128,7 +140,7 @@ export async function mockApi(
         }),
       );
     if (path === "/api/v1/workspaces")
-      return route.fulfill(json({ workspaces: me.workspaces }));
+      return route.fulfill(json({ workspaces: user.workspaces }));
     if (path.endsWith("/plugins")) return route.fulfill(json({ plugins: [] }));
     if (path.endsWith("/executions"))
       return route.fulfill(

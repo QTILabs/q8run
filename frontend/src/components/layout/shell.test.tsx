@@ -11,6 +11,7 @@ import { GlobalSearch } from "./GlobalSearch";
 import { initials } from "./UserMenu";
 
 const navigate = vi.fn();
+let activeRole = "viewer";
 vi.mock("@solidjs/router", () => ({
   useNavigate: () => navigate,
   useLocation: () => ({ pathname: "/" }),
@@ -19,7 +20,7 @@ const logout = vi.fn();
 vi.mock("~/state/auth", () => ({
   useAuth: () => ({
     activeSlug: () => "test-workspace",
-    activeRole: () => "viewer",
+    activeRole: () => activeRole,
     logout: { mutate: logout },
   }),
 }));
@@ -29,6 +30,7 @@ afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
   document.body.innerHTML = "";
   navigate.mockClear();
+  activeRole = "viewer";
 });
 
 function openSearch() {
@@ -68,6 +70,22 @@ describe("global search", () => {
     await user.type(openSearch(), "settings");
     await user.keyboard("{Enter}");
     expect(navigate).toHaveBeenCalledWith("/workspace/settings");
+  });
+  it("jumps to Admin for workspace managers", async () => {
+    activeRole = "admin";
+    const user = userEvent.setup();
+    await user.type(openSearch(), "admin");
+    await user.keyboard("{Enter}");
+    expect(navigate).toHaveBeenCalledWith("/workspace/settings?tab=members");
+  });
+
+  it("hides Admin from workspace non-managers", () => {
+    activeRole = "developer";
+    openSearch();
+    const labels = [...document.querySelectorAll('[role="option"]')].map(
+      (option) => option.textContent,
+    );
+    expect(labels.some((label) => label?.includes("Admin"))).toBe(false);
   });
 
   it("hides the vault from viewers", async () => {

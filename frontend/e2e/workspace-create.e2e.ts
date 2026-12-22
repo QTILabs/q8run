@@ -11,6 +11,8 @@ const createdWorkspace = {
   slug: "operations",
   role: "owner",
 };
+const managerRoles = ["owner", "admin"] as const;
+const nonManagerRoles = ["developer", "viewer"] as const;
 
 async function createWorkspaceAt(
   page: Page,
