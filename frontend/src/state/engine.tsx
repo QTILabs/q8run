@@ -312,6 +312,11 @@ export function createEngineState(deps: EngineDeps) {
           -MAX_LOG_ENTRIES,
         );
       }
+    } else if (
+      event.type === "flow_queue_stopped" &&
+      event.flow_id === deps.flowId()
+    ) {
+      finishRun();
     }
     deps.onEvent?.(event);
   };
@@ -319,12 +324,13 @@ export function createEngineState(deps: EngineDeps) {
   /** Log rows of the run on show, for the output panel. */
   const liveLogs = createMemo(() => {
     const flowId = deps.flowId();
+    if (!flowId) return [];
     const trace = state.trace;
-    if (!flowId || !trace) return [];
-    return state.logs.filter(
-      ({ event }) =>
-        event.trace_id === trace &&
-        (!event.flow_id || event.flow_id === flowId),
+    return state.logs.filter(({ event }) =>
+      event.trace_id
+        ? event.trace_id === trace &&
+          (!event.flow_id || event.flow_id === flowId)
+        : event.flow_id === flowId,
     );
   });
 

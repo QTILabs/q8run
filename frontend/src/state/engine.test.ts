@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { createRoot, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { FlowDetail } from "~/lib/schemas";
+import type { EngineEvent, FlowDetail } from "~/lib/schemas";
 import { createEditorState } from "./editor";
 import { createEngineState } from "./engine";
 
@@ -89,12 +89,33 @@ describe("external execution status", () => {
     engine.addLog({
       type: "flow_queue_stopped",
       flow_id: "flow-1",
-      trace_id: "t1",
     });
     flush();
 
     expect(engine.state.running).toBe(false);
     vi.runOnlyPendingTimers();
+  });
+
+  it("shows untraced rows of the open flow in the run output", () => {
+    const { engine } = setup();
+    engine.addLog({ type: "flow_started", flow_id: "flow-1", trace_id: "t1" });
+    engine.addLog({
+      type: "routes_registered",
+      flow_id: "flow-1",
+      routes: "GET /hook",
+    } as EngineEvent);
+    engine.addLog({
+      type: "routes_registered",
+      flow_id: "flow-2",
+      routes: "GET /other",
+    } as EngineEvent);
+    flush();
+
+    const types = engine.liveLogs().map((l) => l.event.flow_id);
+    expect(engine.liveLogs().map((l) => l.event.type)).toContain(
+      "routes_registered",
+    );
+    expect(types).not.toContain("flow-2");
   });
 });
 
