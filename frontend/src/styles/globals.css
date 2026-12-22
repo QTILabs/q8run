@@ -184,15 +184,22 @@
     calc(2rem - 2px);
 }
 
-/* Larger canvas controls (the library's 26 px buttons are small to hit). */
+/* Compact controls on fine pointers; touch keeps the larger target. */
 .solid-flow__controls-button {
-  width: 36px;
-  height: 36px;
-  padding: 8px;
+  width: 32px;
+  height: 32px;
+  padding: 7px;
 }
 .solid-flow__controls-button svg {
-  max-width: 18px;
-  max-height: 18px;
+  max-width: 16px;
+  max-height: 16px;
+}
+@media (pointer: coarse) {
+  .solid-flow__controls-button {
+    width: 36px;
+    height: 36px;
+    padding: 8px;
+  }
 }
 
 /* The flow library fills control icons; ours are stroked line icons. */
