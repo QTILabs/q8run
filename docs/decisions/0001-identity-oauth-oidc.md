@@ -13,7 +13,7 @@ z8run remains a standalone product with its own users, workspaces, memberships, 
 - z8run owns users, workspaces, memberships, and roles.
 - OIDC over OAuth 2.0 authorization code with PKCE is the only external login protocol.
 - Map external identities by `(issuer, sub)`.
-- A verified-email collision requires an authenticated explicit link; never link accounts by email alone.
+- A verified-email collision requires an authenticated explicit link or an exact, operator-preauthorized `(issuer, sub) → user UUID` binding whose target account email matches; never link accounts by email alone.
 - IdP access tokens do not authorize z8run APIs; z8run-issued sessions do.
 - Workspace membership is the only authorization source.
 - Broker SAML through the IdP into OIDC rather than adding SAML login to z8run.

@@ -4,7 +4,7 @@
 
 - q8run remains a standalone product. ADR 0001 covers identity; ADR 0002 covers generic plugins and connectors. The roadmap targets future local-environment integrations; none are shipped.
 - Workspace tenancy and role-checked flow/vault authorization are implemented.
-- Local-password authentication remains available; optional OIDC sign-in and explicit account linking are implemented.
+- Local-password authentication remains available; optional OIDC sign-in, explicit account linking, and operator-preauthorized OIDC identity-to-account linking are implemented.
 - q8run implements immutable deployment bindings, generic signed durable connector ingress and run processing, and workspace-scoped run status.
 - [ADR 0001](decisions/0001-identity-oauth-oidc.md) (identity) and [ADR 0002](decisions/0002-generic-connectors-and-capability-plugins.md) (plugins and connectors) are accepted.
 - Flow editor saves use optimistic revisions; SQLite presence is process-local and advisory, while PostgreSQL deployments share advisory presence with a 15s TTL; presence never authorizes ([ADR 0007](decisions/0007-flow-revisions-and-presence.md), accepted).

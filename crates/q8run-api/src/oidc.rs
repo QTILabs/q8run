@@ -10,9 +10,11 @@ use openidconnect::{
     PkceCodeVerifier, RedirectUrl, Scope, SignatureVerificationError, TokenResponse,
 };
 use reqwest::redirect::Policy;
-use std::{sync::Arc, time::Duration};
+use serde::Deserialize;
+use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::RwLock;
 use url::Url;
+use uuid::Uuid;
 
 type OidcClient = CoreClient<
     EndpointSet,
@@ -33,11 +35,13 @@ pub struct OidcConfig {
     groups_claim: String,
     only: bool,
     auto_provision: bool,
+    auto_link: HashMap<String, Uuid>,
     button_label: String,
 }
 
 /// Raw optional login-mode settings (`Q8_OIDC_SCOPES`, `Q8_OIDC_GROUPS_CLAIM`,
-/// `Q8_OIDC_ONLY`, `Q8_OIDC_BUTTON_LABEL`).
+/// `Q8_OIDC_ONLY`, `Q8_OIDC_AUTO_PROVISION`, `Q8_OIDC_AUTO_LINK`,
+/// `Q8_OIDC_BUTTON_LABEL`).
 #[derive(Default)]
 pub struct OidcOptions {
     pub scopes: Option<String>,
@@ -45,6 +49,7 @@ pub struct OidcOptions {
     pub only: Option<String>,
     /// `Q8_OIDC_AUTO_PROVISION`: unset means true.
     pub auto_provision: Option<String>,
+    pub auto_link: Option<String>,
     pub button_label: Option<String>,
 }
 
@@ -61,6 +66,35 @@ fn all_chars(value: &str, max: usize, allowed: impl Fn(char) -> bool) -> bool {
     (1..=max).contains(&value.len()) && value.chars().all(allowed)
 }
 
+fn exchange_failure(stage: &'static str) -> anyhow::Error {
+    tracing::warn!(oidc_stage = stage, "OIDC provider exchange failed");
+    anyhow!("OIDC provider exchange failed")
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AutoLinkBinding {
+    issuer: String,
+    subject: String,
+    user_id: Uuid,
+}
+
+fn parse_auto_link(value: &str, issuer: &str) -> Result<HashMap<String, Uuid>> {
+    let bindings: Vec<AutoLinkBinding> = serde_json::from_str(value)
+        .map_err(|_| anyhow!("Invalid Q8_OIDC_AUTO_LINK configuration"))?;
+    let mut users = HashMap::with_capacity(bindings.len());
+    for binding in bindings {
+        if binding.issuer != issuer
+            || binding.subject.trim().is_empty()
+            || binding.user_id.is_nil()
+            || users.insert(binding.subject, binding.user_id).is_some()
+        {
+            bail!("Invalid Q8_OIDC_AUTO_LINK configuration");
+        }
+    }
+    Ok(users)
+}
+
 impl OidcConfig {
     /// Loads OIDC settings from the environment, rejecting incomplete configuration.
     pub fn from_env() -> Result<Option<Self>> {
@@ -75,6 +109,7 @@ impl OidcConfig {
                 groups_claim: std::env::var("Q8_OIDC_GROUPS_CLAIM").ok(),
                 only: std::env::var("Q8_OIDC_ONLY").ok(),
                 auto_provision: std::env::var("Q8_OIDC_AUTO_PROVISION").ok(),
+                auto_link: std::env::var("Q8_OIDC_AUTO_LINK").ok(),
                 button_label: std::env::var("Q8_OIDC_BUTTON_LABEL").ok(),
             },
         )
@@ -102,11 +137,18 @@ impl OidcConfig {
                 _ => bail!("Q8_OIDC_AUTO_PROVISION must be true or false"),
             },
         };
+        let auto_link = options
+            .auto_link
+            .as_deref()
+            .filter(|value| !value.trim().is_empty());
         if issuer.is_none()
             && client_id.is_none()
             && client_secret.is_none()
             && redirect_uri.is_none()
         {
+            if auto_link.is_some() {
+                bail!("Q8_OIDC_AUTO_LINK requires OIDC to be configured");
+            }
             if only {
                 bail!("Q8_OIDC_ONLY requires OIDC to be configured");
             }
@@ -176,6 +218,10 @@ impl OidcConfig {
             }
             None => DEFAULT_BUTTON_LABEL.to_owned(),
         };
+        let auto_link = auto_link
+            .map(|value| parse_auto_link(value, &issuer))
+            .transpose()?
+            .unwrap_or_default();
 
         Ok(Some(Self {
             issuer,
@@ -186,6 +232,7 @@ impl OidcConfig {
             groups_claim,
             only,
             auto_provision,
+            auto_link,
             button_label,
         }))
     }
@@ -341,6 +388,12 @@ impl OidcProvider {
         self.config.auto_provision
     }
 
+    pub(crate) fn auto_link_user_id(&self, identity: &OidcIdentity) -> Option<Uuid> {
+        (identity.issuer == self.config.issuer)
+            .then(|| self.config.auto_link.get(&identity.subject).copied())
+            .flatten()
+    }
+
     /// Login-page behaviour configured by the operator.
     pub fn login_mode(&self) -> LoginMode {
         LoginMode {
@@ -413,23 +466,26 @@ impl OidcProvider {
             .set_pkce_verifier(PkceCodeVerifier::new(pkce_verifier.to_owned()))
             .request_async(&self.http_client)
             .await
-            .context("OIDC authorization code exchange failed")?;
+            .map_err(|_| exchange_failure("code_exchange"))?;
         let id_token = token_response
             .id_token()
-            .ok_or_else(|| anyhow!("OIDC token response has no ID token"))?;
+            .ok_or_else(|| exchange_failure("missing_id_token"))?;
         let nonce = Nonce::new(nonce.to_owned());
         let claims = match id_token.claims(&client.id_token_verifier(), &nonce) {
             Ok(claims) => claims,
             Err(ClaimsVerificationError::SignatureVerification(
                 SignatureVerificationError::NoMatchingKey,
             )) => {
-                let refreshed = self.refresh_jwks().await?;
+                let refreshed = self
+                    .refresh_jwks()
+                    .await
+                    .map_err(|_| exchange_failure("jwks_refresh"))?;
                 let refreshed_claims = id_token
                     .claims(&refreshed.id_token_verifier(), &nonce)
-                    .map_err(|_| anyhow!("OIDC ID token validation failed after JWKS refresh"))?;
+                    .map_err(|_| exchange_failure("id_token_validation_after_refresh"))?;
                 refreshed_claims
             }
-            Err(_) => bail!("OIDC ID token validation failed"),
+            Err(_) => return Err(exchange_failure("id_token_validation")),
         };
 
         let subject = claims.subject().as_str();
@@ -437,13 +493,13 @@ impl OidcProvider {
             .email()
             .map(|value| value.as_str())
             .filter(|value| !value.is_empty())
-            .ok_or_else(|| anyhow!("OIDC ID token is missing a subject or email"))?;
+            .ok_or_else(|| exchange_failure("missing_identity_claims"))?;
         if subject.is_empty() {
-            bail!("OIDC ID token is missing a subject or email");
+            return Err(exchange_failure("missing_identity_claims"));
         }
 
         if claims.email_verified() != Some(true) {
-            bail!("OIDC email is not verified");
+            return Err(exchange_failure("email_not_verified"));
         }
 
         Ok(OidcIdentity {
@@ -560,6 +616,92 @@ mod tests {
     }
 
     #[test]
+    fn auto_link_bindings_are_validated() {
+        assert!(config(OidcOptions::default())
+            .unwrap()
+            .unwrap()
+            .auto_link
+            .is_empty());
+        assert!(config(OidcOptions {
+            auto_link: Some(" \n\t".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .unwrap()
+        .auto_link
+        .is_empty());
+        assert!(config(OidcOptions {
+            auto_link: Some("[]".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .unwrap()
+        .auto_link
+        .is_empty());
+
+        let valid = config(OidcOptions {
+            auto_link: Some(
+                r#"[{"issuer":"https://issuer.example","subject":"sub-a","user_id":"019b4500-0000-7000-8000-000000000001"}]"#.into(),
+            ),
+            ..Default::default()
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            valid.auto_link["sub-a"].to_string(),
+            "019b4500-0000-7000-8000-000000000001"
+        );
+
+        let invalid = |value: &str| {
+            config(OidcOptions {
+                auto_link: Some(value.into()),
+                ..Default::default()
+            })
+            .err()
+            .unwrap()
+            .to_string()
+        };
+        let error = "Invalid Q8_OIDC_AUTO_LINK configuration";
+        assert_eq!(invalid("["), error);
+        assert_eq!(
+            invalid(
+                r#"[{"issuer":"https://issuer.example","subject":"s","user_id":"019b4500-0000-7000-8000-000000000001","extra":true}]"#
+            ),
+            error
+        );
+        assert_eq!(
+            invalid(
+                r#"[{"issuer":"https://other.example","subject":"s","user_id":"019b4500-0000-7000-8000-000000000001"}]"#
+            ),
+            error
+        );
+        assert_eq!(
+            invalid(
+                r#"[{"issuer":"https://issuer.example","subject":"  ","user_id":"019b4500-0000-7000-8000-000000000001"}]"#
+            ),
+            error
+        );
+        assert_eq!(
+            invalid(
+                r#"[{"issuer":"https://issuer.example","subject":"s","user_id":"not-a-uuid"}]"#
+            ),
+            error
+        );
+        assert_eq!(
+            invalid(
+                r#"[{"issuer":"https://issuer.example","subject":"s","user_id":"00000000-0000-0000-0000-000000000000"}]"#
+            ),
+            error
+        );
+        assert_eq!(
+            invalid(
+                r#"[{"issuer":"https://issuer.example","subject":"s","user_id":"019b4500-0000-7000-8000-000000000001"},{"issuer":"https://issuer.example","subject":"s","user_id":"019b4500-0000-7000-8000-000000000002"}]"#
+            ),
+            error
+        );
+    }
+
+    #[test]
     fn groups_are_read_from_array_or_string_and_bounded() {
         let groups = |payload| groups_from_id_token(&token(payload), "groups");
         assert_eq!(
@@ -615,5 +757,24 @@ mod tests {
         )
         .unwrap()
         .is_some());
+
+        let auto_link_without_oidc = OidcConfig::from_values(
+            None,
+            None,
+            None,
+            None,
+            None,
+            OidcOptions {
+                auto_link: Some("[]".into()),
+                ..Default::default()
+            },
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert_eq!(
+            auto_link_without_oidc,
+            "Q8_OIDC_AUTO_LINK requires OIDC to be configured"
+        );
     }
 }
