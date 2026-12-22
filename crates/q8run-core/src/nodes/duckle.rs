@@ -363,7 +363,9 @@ fn validate_run_response(response: &Value) -> Result<&str, String> {
         || !object
             .get("error")
             .is_some_and(|error| error.is_null() || error.is_string())
-        || !object.get("nodes").is_some_and(Value::is_object)
+        || !object
+            .get("nodes")
+            .is_some_and(|nodes| nodes.is_object() || nodes.is_array())
         || (status == "ok" && !object["error"].is_null())
     {
         return Err("Duckle API returned an invalid run response".into());
@@ -456,14 +458,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn array_nodes_response_preserves_duckle_payload() {
+        let fixture = json!({
+            "id": "p_mxy7g8g1_4uoz1",
+            "runId": "run-manual-p_mxy7g8g1_4uoz1-1797915237549",
+            "status": "ok",
+            "durationMs": 3900,
+            "error": null,
+            "nodes": [{
+                "id": "n_mxy7gpra_9ee0r",
+                "status": "ok",
+                "rows": 42,
+                "durationMs": 1043,
+                "error": null
+            }]
+        });
+        let response = json_response("200 OK", fixture.clone());
+        let (port, _) = mock(move |_| Some(response.clone())).await;
+        let output = node(port, 5000).run(&client(1024), msg()).await;
+
+        assert_eq!(output.len(), 1);
+        assert_eq!(output[0].source_port, "output");
+        assert_eq!(output[0].payload, fixture);
+    }
+
+    #[tokio::test]
     async fn error_and_cancelled_statuses_use_error_port_even_on_http_200() {
-        for (status, message) in [("error", "bad SQL"), ("cancelled", "stopped")] {
-            let response = json_response("200 OK", valid_response(status, json!(message)));
-            let (port, _) = mock(move |_| Some(response.clone())).await;
-            let output = node(port, 5000).run(&client(1024), msg()).await;
-            assert_eq!(output[0].source_port, "error");
-            assert_eq!(output[0].payload["error"], message);
-            assert_eq!(output[0].payload["status"], status);
+        for nodes in [json!({}), json!([])] {
+            for (status, message) in [("error", "bad SQL"), ("cancelled", "stopped")] {
+                let mut body = valid_response(status, json!(message));
+                body["nodes"] = nodes.clone();
+                let response = json_response("200 OK", body);
+                let (port, _) = mock(move |_| Some(response.clone())).await;
+                let output = node(port, 5000).run(&client(1024), msg()).await;
+                assert_eq!(output[0].source_port, "error");
+                assert_eq!(output[0].payload["error"], message);
+                assert_eq!(output[0].payload["status"], status);
+            }
         }
     }
 
@@ -507,15 +538,24 @@ mod tests {
 
     #[tokio::test]
     async fn invalid_response_body_goes_to_error_port() {
-        let (port, _) =
-            mock(|_| Some(http("200 OK", "application/json", "", r#"{"status":"ok"}"#))).await;
-        let output = node(port, 5000).run(&client(1024), msg()).await;
+        let mut missing_nodes = valid_response("ok", Value::Null);
+        missing_nodes.as_object_mut().unwrap().remove("nodes");
+        let mut null_nodes = valid_response("ok", Value::Null);
+        null_nodes["nodes"] = Value::Null;
+        let mut scalar_nodes = valid_response("ok", Value::Null);
+        scalar_nodes["nodes"] = json!("invalid");
 
-        assert_eq!(output[0].source_port, "error");
-        assert_eq!(
-            output[0].payload["error"],
-            "Duckle API returned an invalid run response"
-        );
+        for body in [json!({"status": "ok"}), missing_nodes, null_nodes, scalar_nodes] {
+            let response = json_response("200 OK", body);
+            let (port, _) = mock(move |_| Some(response.clone())).await;
+            let output = node(port, 5000).run(&client(1024), msg()).await;
+
+            assert_eq!(output[0].source_port, "error");
+            assert_eq!(
+                output[0].payload["error"],
+                "Duckle API returned an invalid run response"
+            );
+        }
     }
 
     #[tokio::test]
