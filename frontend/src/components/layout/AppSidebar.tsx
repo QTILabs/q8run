@@ -13,7 +13,7 @@ import {
   SidebarMenuItem,
   SidebarRail,
 } from "~/components/ui/sidebar";
-import { canEdit, canManage } from "~/lib/returnTo";
+import { MANAGER_TABS, canEdit, canManage } from "~/lib/returnTo";
 import { useAuth } from "~/state/auth";
 import { Logo } from "./Logo";
 import { UserMenu } from "./UserMenu";
@@ -44,9 +44,7 @@ export function AppSidebar() {
       canManage(auth.activeRole()) &&
       tabs.length === 1 &&
       (tabs[0] === "members" ||
-        tabs[0] === "invites" ||
-        tabs[0] === "groups" ||
-        tabs[0] === "activity")
+        (MANAGER_TABS as readonly string[]).includes(tabs[0] ?? ""))
     );
   };
 
