@@ -111,10 +111,15 @@ pub enum EngineEvent {
     /// A flow started executing.
     FlowStarted { flow_id: Uuid, trace_id: Uuid },
     /// A node started processing.
-    NodeStarted { flow_id: Uuid, node_id: Uuid },
+    NodeStarted {
+        flow_id: Uuid,
+        trace_id: Uuid,
+        node_id: Uuid,
+    },
     /// A node finished processing.
     NodeCompleted {
         flow_id: Uuid,
+        trace_id: Uuid,
         node_id: Uuid,
         duration_us: u64,
         /// Truncated output payload for UI display (first output message).
@@ -122,20 +127,34 @@ pub enum EngineEvent {
     },
 
     /// A node invocation is waiting for an external operation to finish.
-    NodeWaitingExternal { flow_id: Uuid, node_id: Uuid },
+    NodeWaitingExternal {
+        flow_id: Uuid,
+        trace_id: Uuid,
+        node_id: Uuid,
+    },
     /// An external node invocation resolved and its flow is resuming.
-    NodeExternalResolved { flow_id: Uuid, node_id: Uuid },
+    NodeExternalResolved {
+        flow_id: Uuid,
+        trace_id: Uuid,
+        node_id: Uuid,
+    },
     /// A node was skipped (received no message in a conditional branch).
-    NodeSkipped { flow_id: Uuid, node_id: Uuid },
+    NodeSkipped {
+        flow_id: Uuid,
+        trace_id: Uuid,
+        node_id: Uuid,
+    },
     /// A node failed.
     NodeError {
         flow_id: Uuid,
+        trace_id: Uuid,
         node_id: Uuid,
         error: String,
     },
     /// A message was sent between nodes.
     MessageSent {
         flow_id: Uuid,
+        trace_id: Uuid,
         from_node: Uuid,
         to_node: Uuid,
         message_id: Uuid,
@@ -190,6 +209,23 @@ impl EngineEvent {
             | EngineEvent::FlowCompleted { flow_id, .. }
             | EngineEvent::FlowError { flow_id, .. }
             | EngineEvent::FlowStopped { flow_id, .. } => *flow_id,
+        }
+    }
+    /// Returns the trace of an execution event; raw streaming chunks are untagged.
+    pub fn trace_id(&self) -> Option<Uuid> {
+        match self {
+            EngineEvent::FlowStarted { trace_id, .. }
+            | EngineEvent::NodeStarted { trace_id, .. }
+            | EngineEvent::NodeCompleted { trace_id, .. }
+            | EngineEvent::NodeWaitingExternal { trace_id, .. }
+            | EngineEvent::NodeExternalResolved { trace_id, .. }
+            | EngineEvent::NodeSkipped { trace_id, .. }
+            | EngineEvent::NodeError { trace_id, .. }
+            | EngineEvent::MessageSent { trace_id, .. }
+            | EngineEvent::FlowCompleted { trace_id, .. }
+            | EngineEvent::FlowError { trace_id, .. }
+            | EngineEvent::FlowStopped { trace_id, .. } => Some(*trace_id),
+            EngineEvent::StreamChunk { .. } => None,
         }
     }
 }
@@ -534,12 +570,14 @@ async fn dispatch_outputs(
     out_channels: &[(String, Uuid, mpsc::Sender<FlowMessage>)],
     event_tx: &broadcast::Sender<EngineEvent>,
     flow_id: Uuid,
+    trace_id: Uuid,
     node_id: Uuid,
 ) {
     for msg in messages {
         for (port, to_node, tx) in out_channels {
             if msg.source_port == *port {
                 let _ = event_tx.send(EngineEvent::MessageSent {
+                    trace_id,
                     flow_id,
                     from_node: node_id,
                     to_node: *to_node,
@@ -775,9 +813,11 @@ impl FlowEngine {
         tokio::spawn(async move {
             let start = std::time::Instant::now();
             for node_id in resolved_external_nodes {
-                let _ = engine
-                    .event_tx
-                    .send(EngineEvent::NodeExternalResolved { flow_id, node_id });
+                let _ = engine.event_tx.send(EngineEvent::NodeExternalResolved {
+                    flow_id,
+                    trace_id,
+                    node_id,
+                });
             }
 
             let result = engine
@@ -1018,12 +1058,19 @@ impl FlowEngine {
                             let Some(first_msg) = receiver.recv().await else {
                                 // Channel closed with no message: inactive branch.
                                 debug!(node_id = %node_id, "Node skipped (no message received)");
-                                let _ =
-                                    event_tx.send(EngineEvent::NodeSkipped { flow_id, node_id });
+                                let _ = event_tx.send(EngineEvent::NodeSkipped {
+                                    flow_id,
+                                    trace_id,
+                                    node_id,
+                                });
                                 return Ok(Vec::new());
                             };
 
-                            let _ = event_tx.send(EngineEvent::NodeStarted { flow_id, node_id });
+                            let _ = event_tx.send(EngineEvent::NodeStarted {
+                                flow_id,
+                                trace_id,
+                                node_id,
+                            });
 
                             let reg = registry.read().await;
                             let factory = reg.get(&node_type_str).ok_or_else(|| {
@@ -1063,6 +1110,7 @@ impl FlowEngine {
                                             &out_channels,
                                             &event_tx,
                                             flow_id,
+                                            trace_id,
                                             node_id,
                                         )
                                         .await;
@@ -1079,7 +1127,11 @@ impl FlowEngine {
                             }
                         } else {
                             // Root node: always processes a single trigger message.
-                            let _ = event_tx.send(EngineEvent::NodeStarted { flow_id, node_id });
+                            let _ = event_tx.send(EngineEvent::NodeStarted {
+                                flow_id,
+                                trace_id,
+                                node_id,
+                            });
 
                             let reg = registry.read().await;
                             let factory = reg.get(&node_type_str).ok_or_else(|| {
@@ -1126,6 +1178,7 @@ impl FlowEngine {
                                         &out_channels,
                                         &event_tx,
                                         flow_id,
+                                        trace_id,
                                         node_id,
                                     )
                                     .await;
@@ -1143,13 +1196,17 @@ impl FlowEngine {
                         if suspended.is_empty() {
                             let _ = event_tx.send(EngineEvent::NodeCompleted {
                                 flow_id,
+                                trace_id,
                                 node_id,
                                 duration_us: start.elapsed().as_micros() as u64,
                                 output_preview,
                             });
                         } else {
-                            let _ = event_tx
-                                .send(EngineEvent::NodeWaitingExternal { flow_id, node_id });
+                            let _ = event_tx.send(EngineEvent::NodeWaitingExternal {
+                                flow_id,
+                                trace_id,
+                                node_id,
+                            });
                         }
 
                         Ok::<Vec<SuspendedNodeInvocation>, Q8Error>(suspended)
@@ -1158,6 +1215,7 @@ impl FlowEngine {
                     if let Err(error) = &outcome {
                         let _ = event_tx.send(EngineEvent::NodeError {
                             flow_id,
+                            trace_id,
                             node_id,
                             error: error.to_string(),
                         });

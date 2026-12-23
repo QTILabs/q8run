@@ -99,9 +99,14 @@ describe("Run output", () => {
     const container = mount();
     expect(container.textContent).toContain("Nothing has run yet");
 
-    holder.engine.addLog({ type: "flow_started", flow_id: FLOW_ID });
+    holder.engine.addLog({
+      type: "flow_started",
+      flow_id: FLOW_ID,
+      trace_id: "t1",
+    });
     holder.engine.addLog({
       type: "node_completed",
+      trace_id: "t1",
       node_id: ENGINE_A,
       duration_us: 2500,
       output: { order: 1234 },
@@ -119,14 +124,20 @@ describe("Run output", () => {
 
   it("opens on the failed node, with its error", () => {
     const container = mount();
-    holder.engine.addLog({ type: "flow_started", flow_id: FLOW_ID });
+    holder.engine.addLog({
+      type: "flow_started",
+      flow_id: FLOW_ID,
+      trace_id: "t1",
+    });
     holder.engine.addLog({
       type: "node_completed",
+      trace_id: "t1",
       node_id: ENGINE_A,
       duration_us: 10,
     });
     holder.engine.addLog({
       type: "node_error",
+      trace_id: "t1",
       node_id: ENGINE_B,
       error: "connection refused",
     });
@@ -139,9 +150,22 @@ describe("Run output", () => {
 
   it("follows the node selected on the canvas", () => {
     const container = mount();
-    holder.engine.addLog({ type: "flow_started", flow_id: FLOW_ID });
-    holder.engine.addLog({ type: "node_completed", node_id: ENGINE_A });
-    holder.engine.addLog({ type: "node_completed", node_id: ENGINE_B });
+    const started = {
+      type: "flow_started",
+      flow_id: FLOW_ID,
+      trace_id: "t1",
+    } as const;
+    holder.engine.addLog(started);
+    holder.engine.addLog({
+      type: "node_completed",
+      trace_id: "t1",
+      node_id: ENGINE_A,
+    });
+    holder.engine.addLog({
+      type: "node_completed",
+      trace_id: "t1",
+      node_id: ENGINE_B,
+    });
     flush();
 
     holder.editor.selectNode("node_b");
@@ -179,5 +203,48 @@ describe("Run output", () => {
     );
     expect(container.querySelector("[data-testid=replay-banner]")).toBeNull();
     expect(container.textContent).toContain("Nothing has run yet");
+  });
+});
+
+describe("Run output with concurrent traces", () => {
+  it("shows a new node preview before the end and ignores other traces and flows", () => {
+    const container = mount();
+    holder.engine.addLog({
+      type: "flow_started",
+      flow_id: FLOW_ID,
+      trace_id: "t2",
+    });
+    holder.engine.addLog({
+      type: "node_completed",
+      trace_id: "t2",
+      node_id: ENGINE_A,
+      output: { fresh: "yes" },
+    });
+    flush();
+    click(rowFor(container, "Parse order"));
+    expect(container.textContent).toContain('"fresh": "yes"');
+
+    // An older run and another flow cannot overwrite or end what is on show.
+    holder.engine.addLog({
+      type: "node_completed",
+      trace_id: "t1",
+      node_id: ENGINE_A,
+      output: { stale: true },
+    });
+    holder.engine.addLog({
+      type: "flow_started",
+      flow_id: "11111111-2222-4333-8444-555566667777",
+      trace_id: "t3",
+    });
+    holder.engine.addLog({
+      type: "flow_completed",
+      flow_id: FLOW_ID,
+      trace_id: "t1",
+    });
+    flush();
+
+    expect(container.textContent).toContain('"fresh": "yes"');
+    expect(container.textContent).not.toContain("stale");
+    expect(holder.engine.state.running).toBe(true);
   });
 });

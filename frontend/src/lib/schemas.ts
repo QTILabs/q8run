@@ -226,7 +226,7 @@ export type FlowDetail = v.InferOutput<typeof FlowDetailSchema>;
  */
 export const NodeLogsSchema = v.looseObject({
   version: v.optional(v.number()),
-  /** Events of an overlapping run of the same flow may be missing. */
+  /** Some run data was not recorded. */
   partial: v.optional(v.boolean()),
   /** The log was too large to keep the output previews. */
   outputs_dropped: v.optional(v.boolean()),

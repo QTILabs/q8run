@@ -408,7 +408,7 @@ export function RunOutput(props: { resolve: ResolveFn }) {
   );
   // Follow the newest event while the raw log is on show.
   createEffect(
-    () => engine.state.logs.length,
+    () => engine.liveLogs().length,
     () => {
       if (eventsScroller && selected() === EVENTS)
         eventsScroller.scrollTop = eventsScroller.scrollHeight;
@@ -439,8 +439,7 @@ export function RunOutput(props: { resolve: ResolveFn }) {
             </Show>
             <Show when={r().partial}>
               <span class="text-warning">
-                Partial: another run of this flow overlapped, so some nodes may
-                be missing.
+                Partial: some run data was not recorded.
               </span>
             </Show>
             <Show when={r().unplaced > 0}>
@@ -479,8 +478,8 @@ export function RunOutput(props: { resolve: ResolveFn }) {
               >
                 <MessageSquare class="size-3 shrink-0 text-muted-foreground" />
                 <span class="flex-1 font-medium">All events</span>
-                <Show when={engine.state.logs.length > 0}>
-                  <Badge variant="secondary">{engine.state.logs.length}</Badge>
+                <Show when={engine.liveLogs().length > 0}>
+                  <Badge variant="secondary">{engine.liveLogs().length}</Badge>
                 </Show>
               </button>
             </li>
@@ -538,7 +537,7 @@ export function RunOutput(props: { resolve: ResolveFn }) {
             when={selectedRun()}
             fallback={
               <Show
-                when={engine.state.logs.length > 0}
+                when={engine.liveLogs().length > 0}
                 fallback={
                   <p class="px-4 py-6 text-center text-xs text-muted-foreground">
                     Nothing has run yet. Press <strong>Run</strong> to start the
@@ -546,7 +545,7 @@ export function RunOutput(props: { resolve: ResolveFn }) {
                   </p>
                 }
               >
-                <For each={engine.state.logs}>
+                <For each={engine.liveLogs()}>
                   {(entry) => (
                     <LogEntry entry={entry} resolve={props.resolve} />
                   )}
@@ -583,6 +582,13 @@ export function ExecutionLog() {
   const executions = () =>
     history.status === "success" ? history.data.executions : [];
   const resolve: ResolveFn = (uuid) => engine.resolveNode(uuid);
+  // A terminal saved record clears a busy UI whose terminal frame was missed.
+  createEffect(
+    () => (history.status === "success" ? history.data.executions : null),
+    (rows) => {
+      if (rows) engine.reconcileExecutionHistory(rows);
+    },
+  );
 
   const startResize = (e: MouseEvent) => {
     e.preventDefault();
@@ -633,9 +639,9 @@ export function ExecutionLog() {
           <TabsList variant="line">
             <TabsTrigger value="live" onClick={() => setExpanded(true)}>
               Run output
-              <Show when={engine.state.logs.length > 0}>
+              <Show when={engine.liveLogs().length > 0}>
                 <Badge variant="secondary" class="ml-1">
-                  {engine.state.logs.length}
+                  {engine.liveLogs().length}
                 </Badge>
               </Show>
             </TabsTrigger>
@@ -645,7 +651,7 @@ export function ExecutionLog() {
           </TabsList>
         </Tabs>
         <div class="flex-1" />
-        <Show when={tab() === "live" && engine.state.logs.length > 0}>
+        <Show when={tab() === "live" && engine.liveLogs().length > 0}>
           <Button
             type="button"
             variant="ghost"

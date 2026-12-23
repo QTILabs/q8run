@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { type Page, type WebSocketRoute, expect, test } from "@playwright/test";
 import { uuidV5 } from "../src/lib/uuidV5";
 import { FLOW_ID, mockApi } from "./mockApi";
 
@@ -277,5 +277,115 @@ test.describe("editor", () => {
       "idle",
     );
     await expect(banner).toHaveCount(0);
+  });
+});
+
+test.describe("realtime run panels", () => {
+  const LIVE = "a0000000-0000-4000-8000-0000000000aa";
+  const OLD = "a0000000-0000-4000-8000-0000000000bb";
+  const OTHER_FLOW = "f2222222-2222-4222-8222-222222222222";
+
+  /** Opens the editor with a socket the test controls; nothing reaches a server. */
+  async function openEditor(page: Page, executions: unknown[]) {
+    await mockApi(page, { executions });
+    const sockets: WebSocketRoute[] = [];
+    await page.routeWebSocket("**/ws/engine?*", (ws) => {
+      sockets.push(ws);
+    });
+    await page.goto(`/flow/${FLOW_ID}`);
+    await expect(page.locator(".solid-flow__node")).toHaveCount(3);
+    await expect.poll(() => sockets.length).toBe(1);
+    const emit = (frame: Record<string, unknown>, index = sockets.length - 1) =>
+      sockets[index].send(JSON.stringify(frame));
+    return { sockets, emit };
+  }
+
+  test("past runs follow storage, not the terminal frame, and refresh after a reconnect", async ({
+    page,
+  }) => {
+    const executions: unknown[] = [
+      {
+        ...pastRun,
+        id: "e0000000-0000-4000-8000-0000000000a1",
+        trace_id: LIVE,
+        status: "running",
+        error: null,
+        completed_at: null,
+        duration_ms: null,
+      },
+    ];
+    const { sockets, emit } = await openEditor(page, executions);
+    await page.getByRole("tab", { name: "Past runs" }).click();
+    const row = page.getByRole("listitem").filter({ hasText: LIVE });
+    await expect(row).toContainText("running");
+
+    emit({ type: "flow_started", flow_id: FLOW_ID, trace_id: LIVE });
+    // The terminal frame beats the storage write: history still says running.
+    emit({ type: "flow_completed", flow_id: FLOW_ID, trace_id: LIVE });
+    await expect(row).toContainText("running");
+
+    executions[0] = {
+      ...(executions[0] as object),
+      status: "completed",
+      completed_at: "2026-12-19T09:30:01Z",
+      duration_ms: 900,
+    };
+    emit({ type: "execution_changed", flow_id: FLOW_ID, trace_id: LIVE });
+    await expect(row).toContainText("completed");
+    await expect(
+      row.getByRole("button", { name: "Show on canvas" }),
+    ).toBeEnabled();
+
+    // A run finishes while the socket is down and nothing is broadcast.
+    sockets[0].close();
+    executions.unshift({
+      ...pastRun,
+      id: "e0000000-0000-4000-8000-0000000000a2",
+      trace_id: OLD,
+      status: "completed",
+      error: null,
+    });
+    await expect(
+      page.getByRole("listitem").filter({ hasText: OLD }),
+    ).toContainText("completed", { timeout: 15_000 });
+    expect(sockets.length).toBe(2);
+  });
+
+  test("a run's node preview shows live and is not overwritten by another trace or flow", async ({
+    page,
+  }) => {
+    const { emit } = await openEditor(page, []);
+    emit({ type: "flow_started", flow_id: FLOW_ID, trace_id: LIVE });
+    emit({
+      type: "node_completed",
+      trace_id: LIVE,
+      node_id: engineId("n2"),
+      duration_us: 1200,
+      output: { preview: "fresh" },
+    });
+    await page.getByRole("button", { name: "Expand output" }).click();
+    const nodes = page.getByRole("list", { name: "Nodes in this run" });
+    await nodes.getByRole("button", { name: /Validate/ }).click();
+    const detail = page.getByTestId("node-run-detail");
+    await expect(detail).toContainText('"preview": "fresh"');
+
+    emit({
+      type: "node_completed",
+      trace_id: OLD,
+      node_id: engineId("n2"),
+      output: { preview: "stale" },
+    });
+    emit({ type: "flow_started", flow_id: OTHER_FLOW, trace_id: OLD });
+    emit({ type: "flow_error", flow_id: FLOW_ID, trace_id: OLD });
+    // Frames are handled in order: a later marker proves the stale ones landed.
+    emit({
+      type: "node_completed",
+      trace_id: LIVE,
+      node_id: engineId("n3"),
+      output: { preview: "marker" },
+    });
+    await expect(nodes.getByRole("button", { name: /Notify/ })).toBeVisible();
+    await expect(detail).toContainText('"preview": "fresh"');
+    await expect(detail).not.toContainText("stale");
   });
 });

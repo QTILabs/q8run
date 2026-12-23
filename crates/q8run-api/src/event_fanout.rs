@@ -130,6 +130,23 @@ pub(crate) fn spawn(
     });
 }
 
+pub(crate) async fn publish(
+    events: &broadcast::Sender<Value>,
+    cluster: Option<&PgClusterCoordinator>,
+    flow_id: Uuid,
+    payload: Value,
+) {
+    let _ = events.send(payload.clone());
+    if let Some(cluster) = cluster {
+        if let Err(error) = cluster
+            .publish_engine_event(bound_cluster_event(payload))
+            .await
+        {
+            warn!(%error, %flow_id, "Could not publish execution history change to PostgreSQL");
+        }
+    }
+}
+
 fn bound_cluster_event(mut event: Value) -> Value {
     sanitize_value(&mut event, None);
     if serde_json::to_vec(&event).map_or(true, |json| json.len() > MAX_EVENT_BYTES) {

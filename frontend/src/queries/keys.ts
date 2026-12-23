@@ -13,8 +13,10 @@ export const qk = {
   openApiSpecs: (slug: string) => ["openapi-specs", slug] as const,
   openApiOperations: (slug: string, specId: string) =>
     ["openapi-operations", slug, specId] as const,
+  /** Prefix of every flow's history in a workspace. */
+  executionHistory: (slug: string) => ["executions", slug] as const,
   executions: (slug: string, flowId: string) =>
-    ["executions", slug, flowId] as const,
+    [...qk.executionHistory(slug), flowId] as const,
   me: () => ["auth", "me"] as const,
   /** GET /auth/me, read fresh for the account page (`me` holds the session probe). */
   profile: () => ["auth", "profile"] as const,
