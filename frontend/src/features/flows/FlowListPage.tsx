@@ -185,7 +185,7 @@ export function FlowListPage() {
         data = JSON.parse(await file.text());
       } catch {
         throw new Error(
-          "That file is not valid JSON. Pick a .q8flow.json export from q8run.",
+          "That file is not valid JSON. Pick a .q8flow.json or .z8flow.json export from q8run.",
         );
       }
       if (!data.flow) throw new Error("Invalid q8run export file");
@@ -224,7 +224,7 @@ export function FlowListPage() {
           fileInput = el;
         }}
         type="file"
-        accept=".json,.q8flow.json,application/json"
+        accept=".json,.q8flow.json,.z8flow.json,application/json"
         class="hidden"
         aria-label="Import flow file"
         onChange={onImportChosen}
@@ -239,7 +239,7 @@ export function FlowListPage() {
               variant="outline"
               disabled={!editable() || importFlow.isPending}
               onClick={() => fileInput?.click()}
-              title="Import a .q8flow.json export"
+              title="Import a .q8flow.json or .z8flow.json export"
             >
               {importFlow.isPending ? <Spinner /> : <Upload />} Import
             </Button>

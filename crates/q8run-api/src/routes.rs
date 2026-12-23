@@ -756,12 +756,13 @@ async fn get_flow(
         .map_err(ApiError::from)?;
 
     // Extract canvas state from metadata for the frontend
-    let canvas_nodes = flow
+    let mut canvas_nodes = flow
         .metadata
         .positions
         .get("canvas_nodes")
         .cloned()
         .unwrap_or(serde_json::json!([]));
+    normalize_canvas_node_renderers(&mut canvas_nodes);
     let canvas_edges = flow
         .metadata
         .positions
@@ -1460,6 +1461,17 @@ async fn plugin_node_config(
         );
     }
     Ok(config)
+}
+
+/// Canvas saved by z8run used the "z8node" renderer; the editor only registers "q8node".
+fn normalize_canvas_node_renderers(nodes: &mut serde_json::Value) {
+    if let Some(nodes) = nodes.as_array_mut() {
+        for node in nodes {
+            if node.get("type").and_then(serde_json::Value::as_str) == Some("z8node") {
+                node["type"] = serde_json::Value::String("q8node".to_string());
+            }
+        }
+    }
 }
 
 /// Node types that exist only on the editor canvas (annotations): never part
@@ -3272,7 +3284,7 @@ async fn export_flow(
         .await
         .map_err(ApiError::from)?;
 
-    let canvas_nodes = flow
+    let mut canvas_nodes = flow
         .metadata
         .positions
         .get("canvas_nodes")
@@ -3290,6 +3302,7 @@ async fn export_flow(
         .get("viewport")
         .cloned()
         .unwrap_or(serde_json::json!({"x": 0, "y": 0, "zoom": 1}));
+    normalize_canvas_node_renderers(&mut canvas_nodes);
 
     let export = serde_json::json!({
         "q8run_version": env!("CARGO_PKG_VERSION"),
@@ -3419,11 +3432,12 @@ async fn import_flow(
     flow.description = description.to_string();
     flow.version = version.to_string();
 
-    // Restore canvas state into metadata
     if let Some(nodes) = flow_data.get("canvas_nodes") {
+        let mut nodes = nodes.clone();
+        normalize_canvas_node_renderers(&mut nodes);
         flow.metadata
             .positions
-            .insert("canvas_nodes".to_string(), nodes.clone());
+            .insert("canvas_nodes".to_string(), nodes);
     }
     if let Some(edges) = flow_data.get("canvas_edges") {
         flow.metadata
@@ -3508,6 +3522,44 @@ mod tests {
             "canvas_edges": [{"source": "n1"}]
         }))
         .is_err());
+    }
+    #[test]
+    fn legacy_canvas_normalizes_only_top_level_renderer_types() {
+        let mut nodes = json!([
+            {
+                "id": "legacy",
+                "type": "z8node",
+                "position": {"x": 9, "y": 18},
+                "data": {
+                    "type": "webhook",
+                    "disabled": true,
+                    "config": {"path": "/hook"}
+                }
+            },
+            {"id": "current", "type": "q8node", "data": {"type": "database"}},
+            {"id": "other", "type": "custom", "data": {"type": "http-out"}},
+            {"id": "missing", "data": {"type": "debug"}},
+            "malformed"
+        ]);
+        normalize_canvas_node_renderers(&mut nodes);
+        assert_eq!(nodes[0]["type"], "q8node");
+        assert_eq!(nodes[0]["position"], json!({"x": 9, "y": 18}));
+        assert_eq!(
+            nodes[0]["data"],
+            json!({
+                "type": "webhook",
+                "disabled": true,
+                "config": {"path": "/hook"}
+            })
+        );
+        assert_eq!(nodes[1]["type"], "q8node");
+        assert_eq!(nodes[2]["type"], "custom");
+        assert!(nodes[3].get("type").is_none());
+        assert_eq!(nodes[4], "malformed");
+
+        let mut non_array = json!({"type": "z8node"});
+        normalize_canvas_node_renderers(&mut non_array);
+        assert_eq!(non_array, json!({"type": "z8node"}));
     }
 
     #[test]
@@ -3954,6 +4006,66 @@ header = "Authorization"
         canvas_to_flow(flow, Uuid::now_v7(), &vault, &[])
             .await
             .unwrap_or_else(|error| panic!("{}", error.message))
+    }
+    #[tokio::test]
+    async fn legacy_canvas_preserves_historical_edge_handles() {
+        let stored = canvas_flow(
+            json!([
+                {
+                    "id": "webhook",
+                    "type": "z8node",
+                    "data": {
+                        "type": "webhook",
+                        "inputs": [],
+                        "outputs": [{"id": "payload", "type": "object"}]
+                    }
+                },
+                {
+                    "id": "database",
+                    "type": "z8node",
+                    "data": {
+                        "type": "database",
+                        "inputs": [{"id": "query", "type": "string"}],
+                        "outputs": [{"id": "results", "type": "array"}]
+                    }
+                },
+                {
+                    "id": "http-out",
+                    "type": "z8node",
+                    "data": {
+                        "type": "http-out",
+                        "inputs": [{"id": "input", "type": "any"}],
+                        "outputs": []
+                    }
+                }
+            ]),
+            json!([
+                {
+                    "id": "edge-1",
+                    "source": "webhook",
+                    "sourceHandle": "payload",
+                    "target": "database",
+                    "targetHandle": "query"
+                },
+                {
+                    "id": "edge-2",
+                    "source": "database",
+                    "sourceHandle": "results",
+                    "target": "http-out",
+                    "targetHandle": "input"
+                }
+            ]),
+        );
+        let (compiled, ids) = compile_canvas(&stored).await;
+        assert_eq!(compiled.edges.len(), 2);
+        assert_eq!(compiled.edges[0].from_node, ids["webhook"]);
+        assert_eq!(compiled.edges[0].from_port, "payload");
+        assert_eq!(compiled.edges[0].to_node, ids["database"]);
+        assert_eq!(compiled.edges[0].to_port, "query");
+        assert_eq!(compiled.edges[1].from_node, ids["database"]);
+        assert_eq!(compiled.edges[1].from_port, "results");
+        assert_eq!(compiled.edges[1].to_node, ids["http-out"]);
+        assert_eq!(compiled.edges[1].to_port, "input");
     }
 
     /// What these nodes remember is scoped by the server's binding of the flow,

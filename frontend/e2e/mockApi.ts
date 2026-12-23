@@ -111,7 +111,7 @@ const json = (body: unknown, status = 200) => ({
 /** Signed-in session with a small, fixed workspace. No network leaves the page. */
 export async function mockApi(
   page: Page,
-  options: { executions?: unknown[] } = {},
+  options: { executions?: unknown[]; flow?: unknown } = {},
 ) {
   await page.route("**/api/v1/**", (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -138,7 +138,8 @@ export async function mockApi(
           total: options.executions?.length ?? 0,
         }),
       );
-    if (path.endsWith(`/flows/${FLOW_ID}`)) return route.fulfill(json(flow));
+    if (path.endsWith(`/flows/${FLOW_ID}`))
+      return route.fulfill(json(options.flow ?? flow));
     if (path.endsWith("/flows"))
       return route.fulfill(
         json({

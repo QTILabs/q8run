@@ -2,6 +2,83 @@ import { expect, test } from "@playwright/test";
 import { uuidV5 } from "../src/lib/uuidV5";
 import { FLOW_ID, mockApi } from "./mockApi";
 
+const legacyFlow = {
+  id: FLOW_ID,
+  name: "Legacy connection graph",
+  description: "",
+  version: "0.1.0",
+  status: "idle",
+  revision: 1,
+  deployed: false,
+  nodes: [],
+  edges: [],
+  created_at: "2026-12-01T00:00:00Z",
+  updated_at: "2026-12-02T00:00:00Z",
+  updated_by: null,
+  viewport: { x: 40, y: 40, zoom: 0.8 },
+  config: {},
+  canvas_nodes: [
+    {
+      id: "legacy-webhook",
+      type: "q8node",
+      position: { x: 80, y: 120 },
+      data: {
+        label: "Webhook",
+        type: "webhook",
+        category: "input",
+        config: { path: "/legacy" },
+        status: "idle",
+        inputs: [],
+        outputs: [{ id: "payload", name: "Payload", type: "object" }],
+      },
+    },
+    {
+      id: "legacy-database",
+      type: "q8node",
+      position: { x: 360, y: 160 },
+      data: {
+        label: "Database",
+        type: "database",
+        category: "data",
+        config: { dbType: "postgres" },
+        status: "idle",
+        inputs: [{ id: "query", name: "Query", type: "string" }],
+        outputs: [{ id: "results", name: "Results", type: "array" }],
+      },
+    },
+    {
+      id: "legacy-http-out",
+      type: "q8node",
+      position: { x: 640, y: 120 },
+      data: {
+        label: "HTTP Response",
+        type: "http-out",
+        category: "output",
+        config: { statusCode: 200 },
+        status: "idle",
+        inputs: [{ id: "input", name: "Input", type: "any" }],
+        outputs: [],
+      },
+    },
+  ],
+  canvas_edges: [
+    {
+      id: "edge-1",
+      source: "legacy-webhook",
+      sourceHandle: "payload",
+      target: "legacy-database",
+      targetHandle: "query",
+    },
+    {
+      id: "edge-2",
+      source: "legacy-database",
+      sourceHandle: "results",
+      target: "legacy-http-out",
+      targetHandle: "input",
+    },
+  ],
+};
+
 const engineId = (canvasId: string) => uuidV5(canvasId, FLOW_ID) as string;
 
 const pastRun = {
@@ -52,31 +129,53 @@ test.describe("editor", () => {
     await expect(page.locator(".solid-flow__node")).toHaveCount(3);
   });
 
-  test("the node tools stay visible when the node list is collapsed", async ({
+  test("the desktop palette opens by default and stays toggleable", async ({
     page,
   }, info) => {
     const rail = page.getByRole("navigation", { name: "Node tools" });
     await expect(rail).toBeVisible();
-    await expect(
-      page.getByRole("complementary", { name: "Node palette" }),
-    ).toHaveCount(0);
+    const palette = page.getByRole("complementary", { name: "Node palette" });
+    await expect(palette).toBeVisible();
+    const control = page.locator(".solid-flow__controls-button").first();
+    await expect(control).toHaveCSS("width", "32px");
+    await expect(control).toHaveCSS("height", "32px");
+
+    await rail.getByRole("button", { name: "Hide node list" }).click();
+    await expect(palette).toHaveCount(0);
+    await expect(rail).toBeVisible();
 
     await rail.getByRole("button", { name: "Show node list" }).click();
-    await expect(
-      page.getByRole("complementary", { name: "Node palette" }),
-    ).toBeVisible();
+    await expect(palette).toBeVisible();
     await expect(rail).toBeVisible();
     await page.screenshot({
       path: `/tmp/q8run-shots/${info.project.name}-editor-palette-open.png`,
     });
 
-    await rail.getByRole("button", { name: "Hide node list" }).click();
+    await rail.getByRole("button", { name: "Add node" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+  test("a fresh narrow editor starts with the palette collapsed", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 640, height: 800 });
+    await page.reload();
     await expect(
       page.getByRole("complementary", { name: "Node palette" }),
     ).toHaveCount(0);
+  });
 
-    await rail.getByRole("button", { name: "Add node" }).click();
-    await expect(page.getByRole("dialog")).toBeVisible();
+  test("legacy graph connections render from the canonicalized flow", async ({
+    page,
+  }) => {
+    await mockApi(page, { flow: legacyFlow });
+    await page.goto(`/flow/${FLOW_ID}`);
+    await expect(page.getByTestId("node-legacy-webhook")).toBeVisible();
+    await expect(page.getByTestId("node-legacy-database")).toBeVisible();
+    await expect(page.getByTestId("node-legacy-http-out")).toBeVisible();
+    const edges = page.locator(".solid-flow__edge .q8-edge-path");
+    await expect(edges).toHaveCount(2);
+    await expect(edges.nth(0)).toBeVisible();
+    await expect(edges.nth(1)).toBeVisible();
   });
 
   test("a node can be deactivated from its toolbar and from the keyboard", async ({

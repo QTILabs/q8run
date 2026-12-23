@@ -83,8 +83,10 @@ export function EditorPage() {
 
   const editable = () => canEdit(auth.activeRole());
   const [canvas, setCanvas] = createSignal<CanvasApi | null>(null);
-  // Canvas first: the left palette is opt-in; the node creator panel is the main way to add.
-  const [paletteOpen, setPaletteOpen] = createSignal(false);
+  const [paletteOpen, setPaletteOpen] = createSignal(
+    typeof window !== "undefined" &&
+      window.matchMedia("(min-width: 768px)").matches,
+  );
   const [pickerOpen, setPickerOpen] = createSignal(false);
   const [renaming, setRenaming] = createSignal(false);
   // One-time hint that nodes open with a double-click; gone after 8 s or on first open.
