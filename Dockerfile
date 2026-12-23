@@ -27,6 +27,7 @@ COPY --from=frontend-builder /build/frontend/dist /build/frontend/dist
 
 # Cache dependencies first
 COPY Cargo.toml Cargo.lock ./
+COPY vendor/ vendor/
 COPY crates/q8run-core/Cargo.toml       crates/q8run-core/Cargo.toml
 COPY crates/q8run-api/Cargo.toml        crates/q8run-api/Cargo.toml
 COPY crates/q8run-storage/Cargo.toml    crates/q8run-storage/Cargo.toml
