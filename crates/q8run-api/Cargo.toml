@@ -51,3 +51,4 @@ url = { workspace = true }
 [dev-dependencies]
 futures-util = { workspace = true }
 rsa = "0.9"
+tracing-subscriber = { workspace = true }

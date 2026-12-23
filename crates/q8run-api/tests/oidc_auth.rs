@@ -8,7 +8,8 @@
 #[path = "common/oidc_mock.rs"]
 mod oidc_mock;
 
-use std::sync::Arc;
+use std::io::{self, Write};
+use std::sync::{Arc, Mutex};
 
 use axum::body::{to_bytes, Body};
 use axum::http::{HeaderMap, Request, StatusCode};
@@ -16,6 +17,7 @@ use axum::Router;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
+use tracing::instrument::WithSubscriber;
 
 use oidc_mock::{pkce_challenge, Identity, MockConfig, MockOidc, Tamper};
 use q8run_api::oidc::{OidcConfig, OidcProvider};
@@ -28,6 +30,30 @@ const JWT_SECRET: &str = "oidc-auth-test-jwt-secret";
 const BASE: &str = "http://localhost:7700";
 const CLIENT_ID: &str = "test-client";
 const CLIENT_SECRET: &str = "mock-only-value";
+
+struct CaptureWriter(Arc<Mutex<Vec<u8>>>);
+
+#[derive(Clone)]
+struct CaptureMakeWriter(Arc<Mutex<Vec<u8>>>);
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CaptureMakeWriter {
+    type Writer = CaptureWriter;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        CaptureWriter(Arc::clone(&self.0))
+    }
+}
+
+impl Write for CaptureWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 
 struct Resp {
     status: StatusCode,
@@ -405,6 +431,8 @@ async fn oidc_sign_in_scenarios() {
         "Q8_OIDC_CLIENT_SECRET",
         "Q8_OIDC_REDIRECT_URI",
         "Q8_PUBLIC_BASE_URL",
+        "Q8_OIDC_AUTO_PROVISION",
+        "Q8_OIDC_AUTO_LINK",
     ] {
         std::env::remove_var(var);
     }
@@ -438,7 +466,8 @@ async fn oidc_sign_in_scenarios() {
         get(&plain, "/api/v1/auth/oidc/login", &[]).await.status,
         StatusCode::NOT_FOUND
     );
-    register(&plain, "plainuser").await;
+    let (plain_token, plain_id) = register(&plain, "plainuser").await;
+    let (_, auto_id) = register(&plain, "autolinkuser").await;
 
     let reserved = post_json(
         &plain,
@@ -889,6 +918,73 @@ async fn oidc_sign_in_scenarios() {
         "/",
     );
 
+    // Default-off auto-link keeps the existing email-collision rule; explicit
+    // linking from that same authenticated account remains available.
+    let plain_identity = Identity::new("sub-plain-link", "plainuser@example.com");
+    assert_denied(
+        &login(&app, &mock, "/", &plain_identity).await,
+        "/login?sso_error=conflict",
+    );
+    let s = start(&app, &mock, "/", Some(&plain_token)).await;
+    let cb = mock.approve(&s.authorize_url, &plain_identity).await;
+    let r = callback(&app, &cb, &[s.state_cookie, session_cookie(&plain_token)]).await;
+    assert!(r.status.is_redirection(), "link: {} {}", r.status, r.body);
+    assert_eq!(r.location(), "/");
+    assert!(r.session().is_none(), "link callback issued a new session");
+    let token = assert_signed_in(&login(&app, &mock, "/", &plain_identity).await, "/");
+    assert_eq!(session_user(&app, &token).await["id"], plain_id.as_str());
+
+    // Exchange failures expose only a fixed diagnostic stage to operators.
+    let code_sentinel = "unknown-code-log-sentinel";
+    let code_log = Arc::new(Mutex::new(Vec::new()));
+    let code_subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(CaptureMakeWriter(Arc::clone(&code_log)))
+        .finish();
+    let s = start(&app, &mock, "/", None).await;
+    let r = callback(
+        &app,
+        &format!(
+            "{BASE}/api/v1/auth/oidc/callback?code={code_sentinel}&state={}",
+            s.state
+        ),
+        &[s.state_cookie],
+    )
+    .with_subscriber(code_subscriber)
+    .await;
+    assert_denied(&r, "/login?sso_error=failed");
+    let logs = String::from_utf8(code_log.lock().unwrap().clone()).unwrap();
+    assert_eq!(logs.matches("oidc_stage=").count(), 1, "{logs}");
+    assert!(logs.contains("oidc_stage=\"code_exchange\""), "{logs}");
+    assert!(!logs.contains(code_sentinel), "{logs}");
+    assert!(!r.location().contains(code_sentinel));
+
+    let subject_sentinel = "sub-log-sentinel";
+    let email_sentinel = "email-log-sentinel@idp.example";
+    let claims_log = Arc::new(Mutex::new(Vec::new()));
+    let claims_subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(CaptureMakeWriter(Arc::clone(&claims_log)))
+        .finish();
+    let r = login(
+        &app,
+        &mock,
+        "/",
+        &Identity::new(subject_sentinel, email_sentinel).unverified(),
+    )
+    .with_subscriber(claims_subscriber)
+    .await;
+    assert_denied(&r, "/login?sso_error=failed");
+    let logs = String::from_utf8(claims_log.lock().unwrap().clone()).unwrap();
+    assert_eq!(logs.matches("oidc_stage=").count(), 1, "{logs}");
+    assert!(logs.contains("oidc_stage=\"email_not_verified\""), "{logs}");
+    assert!(!logs.contains(subject_sentinel), "{logs}");
+    assert!(!logs.contains(email_sentinel), "{logs}");
+    assert!(!r.location().contains(subject_sentinel));
+    assert!(!r.location().contains(email_sentinel));
+
     // --- Auto-provisioning off: only known identities or invites may sign in ---
     drop(app);
     std::env::set_var("Q8_OIDC_AUTO_PROVISION", "false");
@@ -958,4 +1054,105 @@ async fn oidc_sign_in_scenarios() {
 
     // An identity provisioned earlier still signs in.
     assert_signed_in(&login(&app, &mock, "/", &stranger).await, "/");
+
+    // Exact operator-approved bindings can link only a matching issuer/sub and
+    // the configured user's existing email; persisted links remain authoritative.
+    drop(app);
+    let bindings = json!([
+        {"issuer": issuer, "subject": "sub-autolink", "user_id": auto_id},
+        {"issuer": issuer, "subject": "sub-email-mismatch", "user_id": auto_id},
+        {
+            "issuer": issuer,
+            "subject": "sub-user-missing",
+            "user_id": "00000000-0000-0000-0000-000000000001"
+        },
+        {"issuer": issuer, "subject": "sub-plain-link", "user_id": auto_id}
+    ])
+    .to_string();
+    std::env::set_var("Q8_OIDC_AUTO_LINK", bindings);
+    let provider = OidcProvider::discover(OidcConfig::from_env().unwrap().unwrap())
+        .await
+        .expect("discover mock provider");
+    Arc::get_mut(&mut state)
+        .expect("router dropped, so the AppState has a single owner")
+        .oidc = Some(Arc::new(provider));
+    let app = build_router(Arc::clone(&state));
+
+    assert_denied(
+        &login(
+            &app,
+            &mock,
+            "/",
+            &Identity::new("sub-unapproved", "autolinkuser@example.com"),
+        )
+        .await,
+        "/login?sso_error=not_provisioned",
+    );
+    assert_denied(
+        &login(
+            &app,
+            &mock,
+            "/",
+            &Identity::new("sub-autolink", "autolinkuser@example.com").unverified(),
+        )
+        .await,
+        "/login?sso_error=failed",
+    );
+    assert_denied(
+        &login(
+            &app,
+            &mock,
+            "/",
+            &Identity::new("sub-email-mismatch", "plainuser@example.com"),
+        )
+        .await,
+        "/login?sso_error=conflict",
+    );
+    assert_denied(
+        &login(
+            &app,
+            &mock,
+            "/",
+            &Identity::new("sub-user-missing", "autolinkuser@example.com"),
+        )
+        .await,
+        "/login?sso_error=conflict",
+    );
+
+    let token = assert_signed_in(
+        &login(
+            &app,
+            &mock,
+            "/",
+            &Identity::new("sub-autolink", "AUTOLINKUSER@example.com"),
+        )
+        .await,
+        "/",
+    );
+    assert_eq!(session_user(&app, &token).await["id"], auto_id.as_str());
+    let token = assert_signed_in(&login(&app, &mock, "/", &plain_identity).await, "/");
+    let linked_user_id = session_user(&app, &token).await["id"].clone();
+    assert_eq!(linked_user_id, plain_id.as_str());
+    assert_ne!(linked_user_id, auto_id.as_str());
+
+    drop(app);
+    std::env::remove_var("Q8_OIDC_AUTO_LINK");
+    let provider = OidcProvider::discover(OidcConfig::from_env().unwrap().unwrap())
+        .await
+        .expect("discover mock provider");
+    Arc::get_mut(&mut state)
+        .expect("router dropped, so the AppState has a single owner")
+        .oidc = Some(Arc::new(provider));
+    let app = build_router(Arc::clone(&state));
+    let token = assert_signed_in(
+        &login(
+            &app,
+            &mock,
+            "/",
+            &Identity::new("sub-autolink", "AUTOLINKUSER@example.com"),
+        )
+        .await,
+        "/",
+    );
+    assert_eq!(session_user(&app, &token).await["id"], auto_id.as_str());
 }

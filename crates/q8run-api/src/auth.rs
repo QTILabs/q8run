@@ -706,9 +706,12 @@ async fn oidc_callback_inner(
             .exchange(code, &attempt.nonce, &attempt.pkce_verifier)
             .await
             .map_err(|_| ApiError::unauthorized("OIDC authentication failed"))?;
-        let allow_create = provider.auto_provision()
-            || invite_allows_sign_up(state, &attempt.return_to, &identity.email).await?;
-        let user = resolve_oidc_login_user(state, &identity, allow_create).await?;
+        let approved_user_id = provider.auto_link_user_id(&identity);
+        let allow_create = approved_user_id.is_none()
+            && (provider.auto_provision()
+                || invite_allows_sign_up(state, &attempt.return_to, &identity.email).await?);
+        let user =
+            resolve_oidc_login_user(state, &identity, allow_create, approved_user_id).await?;
         record_groups(state, &identity).await?;
         state
             .workspaces
@@ -776,12 +779,28 @@ async fn resolve_oidc_login_user(
     state: &AppState,
     identity: &crate::oidc::OidcIdentity,
     allow_create: bool,
+    approved_user_id: Option<Uuid>,
 ) -> Result<UserRecord, ApiError> {
     if let Some(user) = state
         .user_storage
         .get_user_by_oidc_identity(&identity.issuer, &identity.subject)
         .await?
     {
+        return Ok(user);
+    }
+
+    if let Some(user_id) = approved_user_id {
+        let user = match state.user_storage.get_user_by_id(user_id).await {
+            Ok(user) => user,
+            Err(q8run_storage::StorageError::UserNotFound(_)) => {
+                return Err(ApiError::conflict("OIDC auto-link account does not match"));
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if !user.email.eq_ignore_ascii_case(&identity.email) {
+            return Err(ApiError::conflict("OIDC auto-link account does not match"));
+        }
+        link_oidc_identity(state, user.id, identity).await?;
         return Ok(user);
     }
 
