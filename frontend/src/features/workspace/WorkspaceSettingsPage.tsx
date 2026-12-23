@@ -1,5 +1,6 @@
 import { Field, Form, createForm, reset } from "@formisch/solid/v2";
 import { Plus, Trash2 } from "@lucide/solid";
+import { useSearchParams } from "@solidjs/router";
 import { useMutation, useQueryClient } from "@tanstack/solid-query";
 import { HTTPError } from "ky";
 import { Errored, For, Loading, Show, createSignal, flush } from "solid-js";
@@ -38,7 +39,7 @@ import {
   GroupMappingFormSchema,
 } from "~/lib/formSchemas";
 import { formInput } from "~/lib/formisch";
-import { canManage } from "~/lib/returnTo";
+import { MANAGER_TABS, canManage } from "~/lib/returnTo";
 import type { GrantableRole, GroupMapping, Workspace } from "~/lib/schemas";
 import { useGroupMappings } from "~/queries/hooks";
 import { qk } from "~/queries/keys";
@@ -50,7 +51,26 @@ import { GRANTABLE_ROLES, MembersSection } from "./MembersSection";
 export function WorkspaceSettingsPage() {
   const auth = useAuth();
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams<{ tab?: string }>();
   const isManager = () => canManage(auth.activeRole());
+  const selectedTab = () => {
+    const tab = searchParams.tab;
+    if (tab === "general" || tab === "members") return tab;
+    if (
+      isManager() &&
+      typeof tab === "string" &&
+      (MANAGER_TABS as readonly string[]).includes(tab)
+    )
+      return tab;
+    return "general";
+  };
+  const selectTab = (tab: string | null) => {
+    if (tab === null) return;
+    setSearchParams(
+      { tab: tab === "general" ? undefined : tab },
+      { replace: true, scroll: false },
+    );
+  };
   const slug = () => auth.activeSlug() ?? "";
   const mappings = useGroupMappings(isManager);
   const [deleteTarget, setDeleteTarget] = createSignal<GroupMapping | null>(
@@ -144,7 +164,7 @@ export function WorkspaceSettingsPage() {
         }
       >
         {(activeSlug) => (
-          <Tabs defaultValue="general">
+          <Tabs value={selectedTab()} onValueChange={selectTab}>
             <TabsList aria-label="Workspace settings sections">
               <TabsTrigger value="general">General</TabsTrigger>
               <TabsTrigger value="members">Members</TabsTrigger>

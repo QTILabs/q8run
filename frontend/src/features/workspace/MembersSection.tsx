@@ -88,6 +88,13 @@ export function MembersSection(props: { slug: string; canManage: boolean }) {
         People with access to this workspace.
       </p>
       {props.canManage ? (
+        <p class="mb-4 max-w-prose text-sm text-muted-foreground">
+          To set up a workspace admin, enter an existing user's email and choose
+          admin. For someone without an account, create an admin invite or map
+          an SSO group.
+        </p>
+      ) : null}
+      {props.canManage ? (
         <Form
           of={form}
           class={`${FORM_GRID} mb-6`}

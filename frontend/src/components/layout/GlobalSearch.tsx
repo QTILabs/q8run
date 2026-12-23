@@ -3,6 +3,7 @@ import {
   LogOut,
   Moon,
   Settings,
+  Shield,
   Sun,
   UserRound,
   Workflow,
@@ -19,7 +20,7 @@ import {
   CommandItem,
   CommandList,
 } from "~/components/ui/command";
-import { canEdit } from "~/lib/returnTo";
+import { canEdit, canManage } from "~/lib/returnTo";
 import { useFlows } from "~/queries/hooks";
 import { useAuth } from "~/state/auth";
 import { theme, toggleTheme } from "~/state/theme";
@@ -49,6 +50,12 @@ export function GlobalSearch(props: {
       label: "Workspace settings",
       icon: Settings,
       show: true,
+    },
+    {
+      href: "/workspace/settings?tab=members",
+      label: "Admin",
+      icon: Shield,
+      show: !!auth.activeSlug() && canManage(auth.activeRole()),
     },
     { href: "/account", label: "Account", icon: UserRound, show: true },
   ];

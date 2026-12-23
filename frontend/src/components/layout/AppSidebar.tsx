@@ -1,4 +1,4 @@
-import { KeyRound, Settings, UserRound, Workflow } from "@lucide/solid";
+import { KeyRound, Settings, Shield, UserRound, Workflow } from "@lucide/solid";
 import { useLocation } from "@solidjs/router";
 import { For, Show } from "solid-js";
 import {
@@ -13,7 +13,7 @@ import {
   SidebarMenuItem,
   SidebarRail,
 } from "~/components/ui/sidebar";
-import { canEdit } from "~/lib/returnTo";
+import { MANAGER_TABS, canEdit, canManage } from "~/lib/returnTo";
 import { useAuth } from "~/state/auth";
 import { Logo } from "./Logo";
 import { UserMenu } from "./UserMenu";
@@ -24,7 +24,7 @@ interface NavItem {
   label: string;
   icon: typeof Workflow;
   /** Whether a path belongs to this section. */
-  active: (path: string) => boolean;
+  active: (path: string, search: string) => boolean;
   show?: () => boolean;
 }
 
@@ -36,6 +36,17 @@ const within = (path: string, base: string) =>
 export function AppSidebar() {
   const auth = useAuth();
   const location = useLocation();
+
+  const isAdminRoute = (path: string, search: string) => {
+    const tabs = new URLSearchParams(search).getAll("tab");
+    return (
+      path === "/workspace/settings" &&
+      canManage(auth.activeRole()) &&
+      tabs.length === 1 &&
+      (tabs[0] === "members" ||
+        (MANAGER_TABS as readonly string[]).includes(tabs[0] ?? ""))
+    );
+  };
 
   const items: NavItem[] = [
     {
@@ -55,7 +66,15 @@ export function AppSidebar() {
       href: "/workspace/settings",
       label: "Workspace settings",
       icon: Settings,
-      active: (p) => within(p, "/workspace"),
+      active: (p, search) =>
+        within(p, "/workspace") && !isAdminRoute(p, search),
+    },
+    {
+      href: "/workspace/settings?tab=members",
+      label: "Admin",
+      icon: Shield,
+      active: isAdminRoute,
+      show: () => !!auth.activeSlug() && canManage(auth.activeRole()),
     },
     {
       href: "/account",
@@ -88,10 +107,15 @@ export function AppSidebar() {
                       <SidebarMenuButton
                         as="a"
                         href={item.href}
-                        isActive={item.active(location.pathname)}
+                        isActive={item.active(
+                          location.pathname,
+                          location.search,
+                        )}
                         tooltip={item.label}
                         aria-current={
-                          item.active(location.pathname) ? "page" : undefined
+                          item.active(location.pathname, location.search)
+                            ? "page"
+                            : undefined
                         }
                       >
                         <item.icon />
