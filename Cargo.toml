@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["vendor"]
 members = [
     "crates/q8run-core",
     "crates/q8run-storage",
@@ -131,3 +132,6 @@ strip = false
 [profile.dev]
 opt-level = 0
 debug = true
+
+[patch.crates-io]
+zen-engine = { path = "vendor/zen-engine" }
