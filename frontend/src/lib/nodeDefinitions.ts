@@ -307,6 +307,7 @@ export const NODE_DEFINITIONS: NodeDefinition[] = [
     ],
     defaultConfig: {
       action: "invoke",
+      mode: "async",
       serverUrl: "",
       bearerToken: "",
       function: "",
