@@ -7,6 +7,7 @@
   "ignore": [
     "**/node_modules/**",
     "**/target/**",
+    "**/vendor/**",
     "**/dist/**",
     "**/*.lock",
     "**/Cargo.lock",

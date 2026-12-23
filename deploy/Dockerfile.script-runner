@@ -4,6 +4,7 @@ ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.9.11
 FROM rust:1.95-bookworm AS runner-build
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
+COPY vendor/ vendor/
 COPY crates/q8run-core/Cargo.toml crates/q8run-core/Cargo.toml
 COPY crates/q8run-api/Cargo.toml crates/q8run-api/Cargo.toml
 COPY crates/q8run-storage/Cargo.toml crates/q8run-storage/Cargo.toml
