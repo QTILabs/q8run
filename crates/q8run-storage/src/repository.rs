@@ -1383,6 +1383,13 @@ pub trait UserRepository: Send + Sync {
         subject: &str,
     ) -> Result<Option<UserRecord>, StorageError>;
 
+    /// Whether `user_id` has any identity linked at `issuer`.
+    async fn has_oidc_identity_for_user(
+        &self,
+        user_id: Uuid,
+        issuer: &str,
+    ) -> Result<bool, StorageError>;
+
     /// Stores a short-lived OIDC attempt, pruning expired attempts atomically.
     async fn create_oidc_attempt(
         &self,

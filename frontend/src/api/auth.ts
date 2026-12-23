@@ -1,6 +1,6 @@
 import ky from "ky";
 import { parse } from "valibot";
-import { AuthConfigSchema, UserInfoSchema } from "~/lib/schemas";
+import { AuthConfigSchema, ProfileSchema } from "~/lib/schemas";
 import {
   assertAuthResponse,
   assertSessionResponse,
@@ -46,7 +46,7 @@ export const authService = {
     authApi
       .get("me")
       .json<unknown>()
-      .then((v) => parse(UserInfoSchema, v)),
+      .then((v) => parse(ProfileSchema, v)),
 
   // Session probe used on load: always 200 with { user } (null if not signed
   // in), so the browser console stays clean.

@@ -763,6 +763,18 @@ async fn workspace_repository_registration_and_oidc_are_atomic() {
         pg.link_oidc_identity(user.id, &issuer, "sub-2").await,
         Err(StorageError::Conflict(_))
     ));
+    // Link state is scoped to both the user and the issuer.
+    let other_issuer = format!("https://other.example/{}", Uuid::now_v7());
+    assert!(pg
+        .has_oidc_identity_for_user(user.id, &issuer)
+        .await
+        .unwrap());
+    assert!(pg.has_oidc_identity_for_user(alice, &issuer).await.unwrap());
+    assert!(!pg
+        .has_oidc_identity_for_user(user.id, &other_issuer)
+        .await
+        .unwrap());
+    assert!(!pg.has_oidc_identity_for_user(dup, &issuer).await.unwrap());
 }
 #[tokio::test]
 async fn workspace_slugs_are_derived_unique_and_resolvable() {

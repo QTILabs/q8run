@@ -3234,6 +3234,21 @@ impl UserRepository for SqliteStorage {
         .await?;
         row.map(user_record).transpose()
     }
+
+    async fn has_oidc_identity_for_user(
+        &self,
+        user_id: Uuid,
+        issuer: &str,
+    ) -> Result<bool, StorageError> {
+        let (linked,): (bool,) = sqlx::query_as(
+            "SELECT EXISTS (SELECT 1 FROM oidc_identities WHERE user_id = ?1 AND issuer = ?2)",
+        )
+        .bind(user_id.to_string())
+        .bind(issuer)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(linked)
+    }
     async fn create_oidc_attempt(
         &self,
         state_hash: &str,

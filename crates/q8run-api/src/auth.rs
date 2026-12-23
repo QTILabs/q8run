@@ -434,9 +434,28 @@ async fn login(
 async fn me(
     State(state): State<Arc<AppState>>,
     axum::Extension(claims): axum::Extension<Claims>,
-) -> Result<Json<UserInfo>, ApiError> {
+) -> Result<Json<ProfileResponse>, ApiError> {
     let user = state.user_storage.get_user_by_id(claims.sub).await?;
-    Ok(Json(UserInfo::load(&state, &user).await?))
+    let oidc_linked = match &state.oidc {
+        Some(oidc) => Some(
+            state
+                .user_storage
+                .has_oidc_identity_for_user(user.id, oidc.issuer())
+                .await?,
+        ),
+        None => None,
+    };
+    Ok(Json(ProfileResponse {
+        user: UserInfo::load(&state, &user).await?,
+        oidc_linked,
+    }))
+}
+
+#[derive(Serialize)]
+struct ProfileResponse {
+    #[serde(flatten)]
+    user: UserInfo,
+    oidc_linked: Option<bool>,
 }
 
 /// Public session probe used on app load.
