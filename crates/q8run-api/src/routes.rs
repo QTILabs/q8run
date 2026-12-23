@@ -487,21 +487,6 @@ fn validate_canvas(payload: &serde_json::Value) -> Result<(), ApiError> {
                         "Resonate bearerToken must be a non-reserved workspace vault reference",
                     ));
                 }
-                if action == "invoke" && bearer.is_empty() {
-                    return Err(ApiError::bad_request(
-                        "Resonate invoke requires a workspace vault bearerToken reference",
-                    ));
-                }
-                if action == "resolve"
-                    && config
-                        .get("promiseId")
-                        .and_then(serde_json::Value::as_str)
-                        .is_none_or(str::is_empty)
-                {
-                    return Err(ApiError::bad_request(
-                        "Resonate resolve requires a configured promiseId",
-                    ));
-                }
             }
         }
     }
@@ -527,7 +512,6 @@ fn validate_canvas(payload: &serde_json::Value) -> Result<(), ApiError> {
         }
     }
 
-    validate_resonate_callback_origins(payload)?;
     Ok(())
 }
 fn validate_duckle_node_config(config: &serde_json::Value) -> Result<(), ApiError> {
@@ -570,27 +554,18 @@ fn validate_script_canvas_config(config: &serde_json::Value) -> Result<(), ApiEr
     Ok(())
 }
 
-fn validate_resonate_callback_origins(payload: &serde_json::Value) -> Result<(), ApiError> {
-    let Some(nodes) = payload
-        .get("canvas_nodes")
-        .and_then(serde_json::Value::as_array)
-    else {
-        return Ok(());
-    };
+fn validate_resonate_callback_origins(
+    nodes: &[serde_json::Value],
+    edges: &[serde_json::Value],
+) -> Result<(), ApiError> {
     let ids: HashMap<&str, &serde_json::Value> = nodes
         .iter()
         .filter_map(|node| Some((node.get("id")?.as_str()?, node)))
         .collect();
     let mut incoming: HashMap<&str, Vec<&str>> = HashMap::new();
-    if let Some(edges) = payload
-        .get("canvas_edges")
-        .and_then(serde_json::Value::as_array)
-    {
-        for edge in edges {
-            if let (Some(source), Some(target)) = (edge["source"].as_str(), edge["target"].as_str())
-            {
-                incoming.entry(target).or_default().push(source);
-            }
+    for edge in edges {
+        if let (Some(source), Some(target)) = (edge["source"].as_str(), edge["target"].as_str()) {
+            incoming.entry(target).or_default().push(source);
         }
     }
 
@@ -1593,6 +1568,7 @@ pub(crate) async fn canvas_to_flow(
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
+    validate_resonate_callback_origins(stored_nodes, &stored_edges)?;
 
     // Notes are dropped and disabled nodes bridged before conversion.
     let EffectiveCanvas {
@@ -3683,6 +3659,84 @@ mod tests {
     }
 
     #[test]
+    fn validate_canvas_accepts_unconfigured_resonate_node() {
+        let canvas = |config: serde_json::Value| json!({"canvas_nodes": [{"id": "r", "data": {"type": "resonate", "config": config}}]});
+        assert!(validate_canvas(&canvas(
+            json!({"action": "invoke", "bearerToken": "", "function": ""})
+        ))
+        .is_ok());
+        assert!(validate_canvas(&canvas(json!({"action": "resolve", "promiseId": ""}))).is_ok());
+        assert!(validate_canvas(&canvas(
+            json!({"action": "invoke", "bearerToken": "plaintext"})
+        ))
+        .is_err());
+        assert!(validate_canvas(&canvas(
+            json!({"action": "invoke", "bearerToken": "vault:__integrations/x"})
+        ))
+        .is_err());
+        assert!(validate_canvas(&canvas(json!({"action": "bogus"}))).is_err());
+    }
+
+    #[tokio::test]
+    async fn canvas_to_flow_rejects_resonate_invoke_without_token() {
+        use q8run_storage::credential_vault::SqliteCredentialVault;
+
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let vault = SqliteCredentialVault::new(pool, "resonate-config-test");
+        let mut flow = Flow::new("resonate canvas config");
+        flow.metadata.positions.insert(
+            "canvas_nodes".into(),
+            json!([{
+                "id": "r",
+                "data": {"type": "resonate", "config": {"action": "invoke", "bearerToken": ""}}
+            }]),
+        );
+        let error = canvas_to_flow(&flow, Uuid::now_v7(), &vault, &[])
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.message,
+            "Resonate invoke requires a workspace vault bearerToken reference"
+        );
+    }
+
+    #[tokio::test]
+    async fn canvas_to_flow_enforces_resonate_resolve_callback_origin() {
+        use q8run_storage::credential_vault::SqliteCredentialVault;
+
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let vault = SqliteCredentialVault::new(pool, "resonate-origin-test");
+        let resolve = json!({"id": "r", "data": {"type": "resonate", "config": {"action": "resolve", "promiseId": "p"}}});
+        let message = "Every upstream root of a Resonate resolve path must be a replay-protected HMAC webhook trigger";
+        for (nodes, edges) in [
+            (json!([resolve.clone()]), json!([])),
+            (
+                json!([
+                    {"id": "cb", "data": {"type": "webhook-trigger", "config": {"authType": "hmac", "authToken": "vault:cb"}}},
+                    resolve.clone()
+                ]),
+                json!([{"source": "cb", "target": "r"}]),
+            ),
+        ] {
+            let mut flow = Flow::new("resolve origin");
+            flow.metadata.positions.insert("canvas_nodes".into(), nodes);
+            flow.metadata.positions.insert("canvas_edges".into(), edges);
+            let error = canvas_to_flow(&flow, Uuid::now_v7(), &vault, &[])
+                .await
+                .unwrap_err();
+            assert_eq!(error.message, message);
+        }
+    }
+
+    #[test]
     fn resonate_resolve_requires_vault_backed_replay_protected_trigger() {
         let flow = |auth_type: &str, token: &str| {
             json!({
@@ -3707,7 +3761,7 @@ mod tests {
         };
 
         assert!(validate_canvas(&flow("hmac-sha256-replay", "vault:callback-secret")).is_ok());
-        assert!(validate_canvas(&flow("hmac", "vault:callback-secret")).is_err());
+        assert!(validate_canvas(&flow("hmac", "vault:callback-secret")).is_ok());
         assert!(validate_canvas(&flow("hmac-sha256-replay", "plaintext-secret")).is_err());
         assert!(validate_canvas(&flow("hmac-sha256-replay", "vault:")).is_err());
         assert!(validate_canvas(&flow("hmac-sha256-replay", "vault:__integrations/key")).is_err());
