@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 rust-version = "1.94"
 license = "Apache-2.0 OR MIT"
@@ -22,10 +22,10 @@ categories = ["development-tools", "visualization"]
 
 [workspace.dependencies]
 # Internal crates (path for local dev, version for crates.io publish)
-q8run-core = { path = "crates/q8run-core", version = "0.2.1" }
-q8run-storage = { path = "crates/q8run-storage", version = "0.2.1" }
-q8run-runtime = { path = "crates/q8run-runtime", version = "0.2.1" }
-q8run-api = { path = "crates/q8run-api", version = "0.2.1" }
+q8run-core = { path = "crates/q8run-core", version = "0.2.2" }
+q8run-storage = { path = "crates/q8run-storage", version = "0.2.2" }
+q8run-runtime = { path = "crates/q8run-runtime", version = "0.2.2" }
+q8run-api = { path = "crates/q8run-api", version = "0.2.2" }
 
 # Async runtime
 tokio = { version = "1.50", features = ["full"] }
